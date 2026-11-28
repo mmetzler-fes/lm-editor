@@ -25,6 +25,7 @@ const CORE = [
   'src/labs/plant-core.js',
   'src/labs/plant-images.js',
   'src/labs/plant-library.js',
+  'src/labs/plant-library-ui.js',
   'src/import/nrbf.js',
   'src/import/plclab.js',
   'src/labs/plant-ui.js',

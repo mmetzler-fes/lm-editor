@@ -126,5 +126,9 @@
 .plant-lib-twisty { background: none; border: 0; padding: 2px 0; font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
 .plant-lib-tools { margin-left: auto; display: inline-flex; gap: 3px; align-items: center; }
 .plant-lib-move { font-size: 12px; max-width: 7em; }
+.plant-lib-preview { margin: 4px 0 6px; }
+.plant-lib-preview svg { width: 100%; max-height: 260px; border: 1px solid var(--border, #e2e8f0); border-radius: 4px; background: #fff; }
+.plant-lib-wide { max-width: 980px; }
+.plant-lib-wide .plant-lib-preview svg { max-height: 420px; }
 .plant-lib-drop { outline: 2px dashed #2563eb; background: #eff6ff; }
 .plant-lib-item[draggable="true"], .plant-lib-folder[draggable="true"] { cursor: grab; }

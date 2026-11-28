@@ -113,3 +113,30 @@ test('TIA-Variablentabelle (.xml) → Zuordnungstabelle (E/A → I/Q)', () => {
   const rows = tagTableToIo('<?xml version="1.0"?><Tagtable name="x"><Tag type="BOOL" remark="Lüfter 1" addr="%E0.0">L1</Tag><Tag type="BOOL" remark="" addr="%A0.2">Grün</Tag></Tagtable>');
   assert.deepEqual(rows.map((x) => [x.kind, x.name, x.addr, x.desc]), [['in', 'L1', '%I0.0', 'Lüfter 1'], ['out', 'Grün', '%Q0.2', '']]);
 });
+
+test('PLC-Lab → SPS-Labor: Flüssigkeit wird zum Behälter (Zuläufe, Ablass, Bereiche, Rechenobjekt, Heizung, Rührwerk)', () => {
+  const sy = (n, area, byte, bit) => ({ device: 'Advanced', name: n, area, byte, bit, bits: 1, type: 'Boolean', comment: '' });
+  const model = {
+    symbols: [sy('Q1', 'Q', 0, 1), sy('Q2', 'Q', 0, 2), sy('Q3', 'Q', 0, 3), sy('Heizung', 'Q', 0, 5), sy('M1', 'Q', 0, 6), sy('B1', 'I', 0, 1), sy('B2', 'I', 0, 2), sy('B3', 'I', 0, 3)],
+    objects: [
+      obj(21, 'Flüssigkeits-Objekt', 400, 300, 160, 280, {
+        'LiquidObject.WaterSupply01PropertyOperandStr': '0-10 bool Advanced.Q1', 'LiquidObject.WaterSupply02PropertyOperandStr': '0-10 bool Advanced.Q2',
+        'LiquidObject.WaterDrain01PropertyOperandStr': '0-20 bool Advanced.Q3', 'LiquidObject.MaxFillLevelIncrements': 1000,
+        'LiquidObject.FillLevelPropertyOperandStr': 'IM.MW5', 'LiquidObject.FillLevelAreaBit1PropertyOperandStr': '0-10 bool Advanced.B1',
+        'LiquidObject.FillLevelAreaBit2PropertyOperandStr': '980-1000 bool Advanced.B3', 'LiquidObject.StartingFillLevelInPercent': 5 }),
+      obj(1, 'Rechteck', 380, 280, 200, 320), // Gefäßwand
+      obj(1, 'Rechteck', 380, 450, 20, 90, { SwitchFillColorOperandStr: 'Advanced.Heizung' }),
+      obj(20, 'Rohrleitung', 300, 200, 100, 50, { TubeOperandStr: 'Advanced.Q1' }),
+      obj(18, 'Grafisches Textfeld', 600, 300, 40, 25, { GraphicLabelHeaderText: 'B3', GraphicLabelOperandStr: 'Advanced.B3' }),
+      obj(8, undefined, undefined, undefined, undefined, undefined, { 'WheelJoints.MoveClockwiseOperandStr': 'Advanced.M1' }),
+      obj(23, 'Calculator-Objekt', 700, 400, 100, 20, { 'Calculate.Input1OperandStr': 'IM.MW5', 'Calculate.Input2OperandStr': '500', 'Calculate.OutputOperandStr': 'Advanced.B2' }),
+    ],
+  };
+  const r = plclabToSps(model);
+  const tank = r.plant.items.find((x) => x.type === 'tank');
+  assert.deepEqual([tank.in1, tank.in2, tank.drain, tank.heat, tank.stir, tank.empty, tank.mid, tank.full], ['Q1', 'Q2', 'Q3', 'Heizung', 'M1', 'B1', 'B2', 'B3']);
+  assert.deepEqual([tank.emptyAt, tank.midAt, tank.fullAt, tank.rate, tank.drainRate, tank.startLevel], [0.01, 0.5, 0.98, 0.1, 0.2, 0.05]);
+  assert.equal(r.plant.items.length, 1, 'Wand, Heizfläche, Rohr und Beschriftung B3 gehen im Behälter auf');
+  assert.ok(!r.notes.some((n) => /Rad-Verbindung|Rechenobjekt|Rohrleitung|Flüssigkeit/.test(n)), r.notes.join(' | '));
+  assert.match(r.notes.join(' '), /IM\.MW5/);
+});

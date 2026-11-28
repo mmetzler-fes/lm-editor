@@ -41,7 +41,7 @@
 // Behälter (Seitenansicht, wie „Mischbehälter“ in PLC-Lab): Flüssigkeit statt Körper.
 //   { type: 'tank', x, y, w, h, in1: 'Q1', in2?: 'Q2', drain: 'Q3', heat?: 'Q4', stir?: 'Q5',
 //     empty?: 'B1', mid?: 'B2', full?: 'B3', temp?: 'xTemp', level?: 'iFuellstand', levelMax?: 27648,
-//     rate?: 0.05, drainRate?: 0.1, midAt?: 0.5, fullAt?: 0.95, tempTarget?: 60, heatRate?: 5, label? }
+//     rate?: 0.05, drainRate?: 0.1, emptyAt?: 0.005, midAt?: 0.5, fullAt?: 0.95, startLevel?: 0, tempTarget?: 60, heatRate?: 5, label? }
 //   Zuläufe und Ablass ändern den Füllstand (Anteil 0…1 je Sekunde), die Heizung die Temperatur (K/s,
 //   nur mit Flüssigkeit; ohne Heizung kühlt sie langsam ab). Eingänge: empty (leer), mid (Niveau midAt
 //   erreicht), full (fullAt erreicht – „voll = 0“ als Öffner in der Zuordnungstabelle), temp (tempTarget
@@ -194,7 +194,7 @@ function tankStep(it, st, out, h) {
 function tankSignals(it, st) {
   const lv = st.level;
   return [
-    [it.empty, lv <= 0.005 ? 1 : 0],
+    [it.empty, lv <= Math.max(0.005, num(it.emptyAt, 0.005)) + 1e-9 ? 1 : 0],
     [it.mid, lv >= num(it.midAt, 0.5) - 1e-9 ? 1 : 0],
     [it.full, lv >= num(it.fullAt, 0.95) - 1e-9 ? 1 : 0],
     [it.temp, st.temp >= num(it.tempTarget, 60) - 1e-9 ? 1 : 0],

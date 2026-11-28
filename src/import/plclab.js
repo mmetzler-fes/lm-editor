@@ -267,6 +267,77 @@ export function plclabToSps(model, opts = {}) {
     done.add(tpl);
   }
 
+  // Flüssigkeit (Behälter wie „Reaktionsbehälter“) → 🛢 Behälter des SPS-Labors. Was in PLC-Lab den Behälter
+  // ausmacht – Gefäßwände, Rohre, Heizflächen, Rührwerk (Rad-Verbindung), Rechenobjekt „Füllstand ≥ Wert“ –,
+  // geht im Behälter auf und erscheint nicht noch einmal einzeln.
+  const handled = new Set(); // Verbindungen/Rechenobjekte, die der Behälter übernommen hat
+  for (const liq of objs.filter((o) => T(o) === 21)) {
+    // „0-10 bool Advanced.Q1“ → { lo, hi, op }
+    const part = (str) => {
+      const m = /^\s*(-?[\d.,]+)\s*-\s*(-?[\d.,]+)\s+\S+\s+(.+)$/.exec(String(str ?? ''));
+      return m ? { lo: Number(m[1].replace(',', '.')), hi: Number(m[2].replace(',', '.')), op: m[3].trim() } : { op: String(str ?? '').trim() };
+    };
+    const max = Number(liq['LiquidObject.MaxFillLevelIncrements']) || 1000;
+    const sup = [1, 2, 3].map((k) => part(liq[`LiquidObject.WaterSupply0${k}PropertyOperandStr`])).filter((x) => sym(x.op, 'out'));
+    const drn = [1, 2, 3].map((k) => part(liq[`LiquidObject.WaterDrain0${k}PropertyOperandStr`])).filter((x) => sym(x.op, 'out'));
+    const lb = turned(box(liq));
+    // Gebiet des Behälters: Flüssigkeit, etwas Rand (Wände, Heizung) und die Rohre seiner Ventile
+    const tankOps = new Set([...sup, ...drn].map((x) => x.op));
+    const pipes = objs.filter((o) => T(o) === 20 && tankOps.has(String(o.TubeOperandStr ?? '').trim()));
+    const area = { x0: lb.x - 1.5 * PX, y0: lb.y - 1.2 * PX, x1: lb.x + lb.w + 1.5 * PX, y1: lb.y + lb.h + 1.2 * PX };
+    for (const pp of pipes) { const q = turned(box(pp)); area.x0 = Math.min(area.x0, q.x); area.y0 = Math.min(area.y0, q.y); area.x1 = Math.max(area.x1, q.x + q.w); area.y1 = Math.max(area.y1, q.y + q.h); }
+    const inside = (o) => { const q = turned(box(o)); const cx = q.x + q.w / 2; const cy = q.y + q.h / 2; return cx >= area.x0 && cx <= area.x1 && cy >= area.y0 && cy <= area.y1; };
+    // Heizung: Fläche im Gebiet, deren Farbe ein Signal mit „heiz“ umschaltet
+    const heatObj = objs.find((o) => [1, 2].includes(T(o)) && inside(o) && /heiz/i.test(String(o.SwitchFillColorOperandStr ?? '')));
+    const heat = heatObj ? sym(heatObj.SwitchFillColorOperandStr, 'out') : '';
+    // Rührwerk: Rad-Verbindung, deren Teile im Gebiet liegen
+    let stir = '';
+    for (const j of objs.filter((o) => T(o) === 8)) {
+      const m = members(j, 'SpsVisuWheelJointSpecific.JointMembersGuids');
+      const op = j['WheelJoints.MoveClockwiseOperandStr'];
+      if ((!m.length || m.some(inside)) && sym(op, 'out') && (!m.length ? objs.some((o) => [1, 2].includes(T(o)) && inside(o)) : true)) { stir = sym(op, 'out'); handled.add(j); break; }
+    }
+    // Füllstandsmeldungen: Bereich unten = leer, oben = voll; Rechenobjekt „Füllstand ≥ Wert“ = Niveau
+    const fillOp = String(liq['LiquidObject.FillLevelPropertyOperandStr'] ?? '').trim();
+    const bits = [1, 2].map((k) => ({ ...part(liq[`LiquidObject.FillLevelAreaBit${k}PropertyOperandStr`]), nc: !!liq[`LiquidObject.FillLevelAreaBit${k}IsOpener`] })).filter((x) => x.op && x.op !== '0');
+    const tank = { id: id('tank'), type: 'tank', in1: sym(sup[0]?.op, 'out'), ...(sup[1] ? { in2: sym(sup[1].op, 'out') } : {}), ...(drn[0] ? { drain: sym(drn[0].op, 'out') } : {}), ...(heat ? { heat } : {}), ...(stir ? { stir } : {}) };
+    for (const bt of bits) {
+      const name = sym(bt.op, 'in');
+      if (!name) continue;
+      const u2 = used.get(name);
+      if (u2 && bt.nc) u2.contact = 'NC';
+      if (bt.lo <= 0) { tank.empty = name; if (bt.hi > 0) tank.emptyAt = r2(bt.hi / max); }
+      else if (bt.hi >= max) { tank.full = name; tank.fullAt = r2(bt.lo / max); } else { tank.mid = name; tank.midAt = r2(bt.lo / max); }
+    }
+    for (const c of objs.filter((o) => T(o) === 23)) {
+      const v = Number(String(c['Calculate.Input2OperandStr'] ?? '').replace(',', '.'));
+      if (fillOp && String(c['Calculate.Input1OperandStr'] ?? '').trim() === fillOp && Number.isFinite(v) && !tank.mid) {
+        const name = sym(c['Calculate.OutputOperandStr'], 'in');
+        if (name) { tank.mid = name; tank.midAt = r2(v / max); handled.add(c); }
+      }
+    }
+    if (fillOp && !/^IM\./.test(fillOp)) { tank.level = sym(fillOp, 'in'); tank.levelMax = max; } else if (fillOp) notes.push(`Füllstand ${fillOp} ist ein interner Wert von PLC-Lab – der Behälter meldet ihn nicht an die SPS.`);
+    // Mengen: PLC-Lab rechnet je 100 ms in Schritten von MaxFillLevelIncrements
+    const per = (x) => r2(Math.max(0.005, ((Number.isFinite(x?.hi) ? x.hi : 10) / max) * 10));
+    tank.rate = per(sup[0]);
+    if (drn[0]) tank.drainRate = per(drn[0]);
+    const start = Number(liq['LiquidObject.StartingFillLevelInPercent']);
+    if (start > 0) tank.startLevel = r2(start / 100);
+    // Gefäß des SPS-Labors (plant-core tankSvg: innen x+1,2 … x+w−1,8, y+2,4 … y+h−2) genau auf die Flüssigkeit
+    const vb = U(lb);
+    Object.assign(tank, { x: r2(vb.x - 1.2), y: r2(Math.max(0, vb.y - 2.4)), w: r2(Math.max(5, vb.w + 3)), h: r2(Math.max(7, vb.h + 4.4)) });
+    items.push(tank);
+    // Was im Gebiet nur Bild war, geht im Behälter auf
+    const tankSyms = new Set([tank.in1, tank.in2, tank.drain, tank.heat, tank.stir, tank.empty, tank.mid, tank.full].filter(Boolean));
+    for (const o of objs) {
+      if (o === liq || done.has(o)) continue;
+      if ([1, 2, 4].includes(T(o)) && inside(o) && !sym(o.LimitSwitchPropertyOperandStr, 'in')) done.add(o);
+      if (T(o) === 20 && (pipes.includes(o) || inside(o))) done.add(o);
+      if (T(o) === 18 && tankSyms.has(String(o.GraphicLabelOperandStr ?? '').replace(/^[^.]+\./, '')) && !String(o.GraphicLabelTextOperandStr ?? '0').replace('0', '')) done.add(o);
+    }
+    done.add(liq);
+  }
+
   for (const o of objs) {
     if (done.has(o)) continue;
     const t = T(o);
@@ -338,13 +409,13 @@ export function plclabToSps(model, opts = {}) {
       case 5: case 10: case 9: case 22: break; // Gruppe, schon verarbeitet
       case 6: skip('Distanz-Verbindung'); break;
       case 7: skip('Gelenk-Verbindung (Drehung)'); break;
-      case 8: skip('Rad-Verbindung (Drehung)'); break;
+      case 8: if (!handled.has(o)) skip('Rad-Verbindung (Drehung)'); break;
       case 12: skip('Schweiß-Verbindung'); break;
       case 14: skip('Tacho-Anzeige'); break;
       case 15: skip('Schieberegler'); break;
       case 20: skip('Rohrleitung'); break;
       case 21: skip('Flüssigkeit (Behälter: im SPS-Labor als 🛢 Behälter neu anlegen)'); break;
-      case 23: skip('Rechenobjekt (Calculator)'); break;
+      case 23: if (!handled.has(o)) skip('Rechenobjekt (Calculator)'); break;
       case 24: skip('Digital-Anzeige'); break;
       case 25: skip('Mehrfachschalter'); break;
       default: skip(`Objekttyp ${t}`);

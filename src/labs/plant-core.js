@@ -25,7 +25,8 @@
 //   { type: 'destroyer', x, y, w, h }
 // plant.view: 'top' – Draufsicht: keine Schwerkraft; ein Band mit dir ('up'|'down'|'left'|'right', Maß w × h)
 //   nimmt mit, was mit der Mitte darauf liegt; daneben bleibt ein Teil liegen.
-// Objekte: deco (Fläche ohne Widerstand, z. B. Prüfstation, Bedienfeld), label, look: 'rim' (Felge).
+// Objekte: deco (Fläche ohne Widerstand, z. B. Prüfstation, Bedienfeld), label, look: 'rim' (Felge),
+//   'text' (Textfeld: Text mittig, fontSize) bzw. 'panel' (Rahmen) – so kommen PLC-Lab-Anlagen herein.
 // Zylinder: ghost (wirkt nicht auf Teile – z. B. Prüfzylinder von oben), press: 'BG10' mit pressDelay (s):
 //   meldet nach dieser Zeit in der vorderen Endlage (bei anliegendem Signal) „Druck erreicht“.
 //   { type: 'gate', x, y, w, h, travel: 8, speed: 2, open: 'QM1', close: 'QM2', isOpen: 'BG1', isClosed: 'BG2',
@@ -900,6 +901,12 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
       }
       case 'object':
         if (it.look === 'rim') { g += rimSvg(x, y, w, hh, it.color); break; }
+        // Textfeld und Rahmen (z. B. aus PLC-Lab): Fläche ohne Schraffur, Text mittig
+        if (it.look === 'text' || it.look === 'panel') {
+          if (it.color || it.look === 'panel') g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="0.08" fill="${it.color || 'none'}" stroke="${it.look === 'panel' ? '#64748b' : it.color ? '#94a3b8' : 'none'}" stroke-width="${it.look === 'panel' ? 0.08 : 0.03}"/>`;
+          if (it.label) { const fs = Math.max(0.25, Math.min(Number(it.fontSize) || 0.4, hh * 0.8)); g += txt(x + w / 2, y + hh / 2 + fs * 0.35, it.label, fs, '#1e293b'); }
+          break;
+        }
         if (imgOk(it.img)) {
           g += imgSvg(it.img, x, y, w, hh);
           if (it.label) g += txt(x + w / 2, y + 0.5, it.label, 0.36, '#334155');

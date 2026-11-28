@@ -4,6 +4,7 @@
 // Steuerung läuft; aufbauen (Elemente aus der Leiste, ziehen, antippen → Eigenschaften) geht, solange
 // sie steht. Taster und Sensoren hängen über ihr Symbol an der Zuordnungstabelle.
 
+import { plclabUnzip, plclabRead, plclabToSps, tagTableToIo } from '../import/plclab.js';
 import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody } from './plant-core.js';
 import { spsWalk, spsIsStep, spsInsertIo, spsNextAddr } from './lab-core.js';
 import { h, field, svgPoint } from './labs.js';
@@ -118,6 +119,7 @@ export function mountPlant(host, ctx) {
       bar.replaceChildren(
         h('button', { type: 'button', class: 'lab-btn', title: 'Mitgelieferte, eigene und geteilte Anlagen – fehlende Einträge kommen in die Zuordnungstabelle', onclick: (e) => popLibrary(e) }, '📚 Anlage aus der Bibliothek'),
         h('button', { type: 'button', class: 'lab-btn', onclick: () => { getSt().plant = plantDefault(); changed(); } }, '🏭 Leere Anlage'),
+        h('button', { type: 'button', class: 'lab-btn', title: 'PLC-Lab-Datei (.plclab) einlesen – Bilder daneben und TIA-Variablentabelle (.xml) mit auswählen', onclick: importPlcLab }, '📂 PLC-Lab-Datei…'),
         h('span', { class: 'lab-hint', text: 'Anlage neben der Kette: Taster, Lampen, Bänder, Zylinder, Werkstücke, Sensoren (wie in PLC-Lab).' }));
       return;
     }
@@ -206,6 +208,58 @@ export function mountPlant(host, ctx) {
     changed();
     const used = Object.entries(map).filter(([x, y]) => x !== y);
     say(`🏭 „${entry.title}“ eingesetzt${used.length ? ` – vorhandene Symbole verwendet: ${used.map(([x, y]) => `${y} für ${x}`).join(', ')}` : ''}.`);
+  }
+
+  /**
+   * 📂 PLC-Lab: .plclab-Datei (Anlage + Symbole), dazu wahlweise die Bilder daneben (Boerdel.bmp …) und eine
+   * TIA-Variablentabelle (.xml) – alles zusammen auswählen. Nur .xml: Symbole in die Zuordnungstabelle.
+   */
+  function importPlcLab() {
+    const inp = h('input', { type: 'file', multiple: true, accept: '.plclab,.xml,.bmp,.png,.jpg,.jpeg,.gif,.svg', style: { display: 'none' } });
+    inp.addEventListener('change', async () => {
+      const files = [...(inp.files || [])];
+      inp.remove();
+      if (!files.length) return;
+      try {
+        const lab = files.find((f) => /\.plclab$/i.test(f.name));
+        const xmls = files.filter((f) => /\.xml$/i.test(f.name));
+        const images = {};
+        for (const f of files.filter((x) => /\.(bmp|png|jpe?g|gif|svg)$/i.test(x.name))) {
+          const url = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r.readAsDataURL(f); });
+          images[f.name] = /\.svg$/i.test(f.name) ? url : (await toPng(url, /\.bmp$/i.test(f.name))).src; // BMP: Weiß durchsichtig, alles höchstens 800 px
+        }
+        let rows = [];
+        for (const f of xmls) rows = rows.concat(tagTableToIo(await f.text()));
+        if (!lab) {
+          if (!rows.length) { say('⚠️ Keine .plclab-Datei und keine Symbole gefunden.'); return; }
+          useRows(rows);
+          return;
+        }
+        const r = plclabToSps(plclabRead(await plclabUnzip(new Uint8Array(await lab.arrayBuffer()))), { images });
+        // Variablentabelle (.xml) ergänzt bzw. berichtigt Adressen und Kommentare
+        for (const x of rows) {
+          const have = r.io.find((y) => y.name === x.name);
+          if (have) { if (x.addr) have.addr = x.addr; if (x.desc) have.desc = x.desc; } else r.io.push(x);
+        }
+        if (plant() && !confirm(`Die jetzige Anlage durch „${lab.name}“ ersetzen?`)) return;
+        useEntry({ title: lab.name.replace(/\.plclab$/i, ''), data: { plant: r.plant, io: r.io, ...(r.init ? { init: r.init } : {}) } });
+        if (r.notes.length) say(`🏭 PLC-Lab: ${r.notes.join(' · ')}`);
+      } catch (err) { say(`⚠️ PLC-Lab-Datei: ${err.message || err}`); }
+    });
+    document.body.appendChild(inp);
+    inp.click();
+  }
+  /** Nur Symbole (Variablentabelle): fehlende Zeilen in die Zuordnungstabelle, vorhandene behalten. */
+  function useRows(rows) {
+    const io = (getSt().io ||= []);
+    let added = 0;
+    for (const row of rows) {
+      if (io.some((x) => String(x.name ?? '').trim() === row.name)) continue;
+      spsInsertIo(io, { ...row, id: uid('io') });
+      added++;
+    }
+    changed();
+    say(`📋 ${added} Symbol${added === 1 ? '' : 'e'} in die Zuordnungstabelle übernommen.`);
   }
 
   /** 📚 Bibliothek: mitgelieferte, eigene und geteilte Anlagen. */
@@ -447,7 +501,8 @@ export function mountPlant(host, ctx) {
       teacher ? h('label', { class: 'lab-check' }, h('input', { type: 'checkbox', checked: !!p.locked, onchange: (ev) => { if (ev.target.checked) p.locked = true; else delete p.locked; changed(); } }), ' 🔒 Für Schüler fest (sie bedienen sie nur)') : null,
       h('div', { class: 'lab-row' },
         store() ? h('button', { type: 'button', class: 'lab-mini', onclick: () => popSave(e) }, '📚 In der Bibliothek ablegen') : null,
-        h('button', { type: 'button', class: 'lab-mini', onclick: () => popLibrary(e) }, '📚 Andere Anlage einsetzen')),
+        h('button', { type: 'button', class: 'lab-mini', onclick: () => popLibrary(e) }, '📚 Andere Anlage einsetzen'),
+        h('button', { type: 'button', class: 'lab-mini', title: 'PLC-Lab-Datei (.plclab) einlesen – Bilder daneben und TIA-Variablentabelle (.xml) mit auswählen', onclick: () => { closePop(); importPlcLab(); } }, '📂 PLC-Lab-Datei…')),
       h('div', { class: 'lab-row' }, h('button', { type: 'button', class: 'lab-mini lab-del', onclick: () => {
         if (!confirm('Die ganze Anlage entfernen?')) return;
         delete getSt().plant;

@@ -1,0 +1,115 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { deflateRawSync } from 'node:zlib';
+import { nrbfParse, nrbfParseAll, nrbfList } from '../src/import/nrbf.js';
+import { plclabUnzip, plclabRead, plclabToSps, tagTableToIo } from '../src/import/plclab.js';
+
+// ---------- kleiner NRBF-Schreiber für die Tests ----------
+const enc = new TextEncoder();
+function w() {
+  const b = [];
+  const o = {
+    u8: (v) => { b.push(v & 0xff); return o; },
+    i32: (v) => { const x = new DataView(new ArrayBuffer(4)); x.setInt32(0, v, true); b.push(...new Uint8Array(x.buffer)); return o; },
+    f64: (v) => { const x = new DataView(new ArrayBuffer(8)); x.setFloat64(0, v, true); b.push(...new Uint8Array(x.buffer)); return o; },
+    str: (s) => { const e = enc.encode(s); let n = e.length; do { let c = n & 0x7f; n >>= 7; if (n) c |= 0x80; b.push(c); } while (n); b.push(...e); return o; },
+    bytes: () => new Uint8Array(b),
+  };
+  return o;
+}
+/** Ein Datenstrom: Kopf, Bibliothek, Klasse { Name: String, X: Double, Liste: Byte[] , Selbst: Verweis }, Ende. */
+function stream(name, x) {
+  return w().u8(0).i32(1).i32(-1).i32(1).i32(0) // Kopf, Wurzel = 1
+    .u8(12).i32(2).str('Lib, Version=1.0')
+    .u8(5).i32(1).str('My.Thing').i32(4).str('Name').str('X').str('Liste').str('Selbst')
+    .u8(1).u8(0).u8(7).u8(2) // String, Primitive, PrimitiveArray, Object
+    .u8(6).u8(2) // Double, Byte
+    .i32(2)
+    .u8(6).i32(3).str(name) // Name
+    .f64(x) // X
+    .u8(9).i32(4) // Liste → Verweis 4
+    .u8(9).i32(1) // Selbst → Verweis auf sich
+    .u8(15).i32(4).i32(3).u8(2).u8(255).u8(1).u8(2) // Byte[] {255,1,2}
+    .u8(11)
+    .bytes();
+}
+
+test('NRBF: Klasse mit Typen, Verweisen und Byte-Array; mehrere Ströme hintereinander', () => {
+  const a = stream('Lüfter', 1.5);
+  const o = nrbfParse(a);
+  assert.equal(o.$class, 'My.Thing');
+  assert.equal(o.Name, 'Lüfter');
+  assert.equal(o.X, 1.5);
+  assert.deepEqual([...o.Liste], [255, 1, 2]);
+  assert.equal(o.Selbst, o, 'Verweis aufgelöst');
+  const both = new Uint8Array([...a, ...stream('B', 2)]);
+  assert.deepEqual(nrbfParseAll(both).map((x) => x.Name), ['Lüfter', 'B']);
+  assert.deepEqual(nrbfList({ _items: new Uint8Array([1, 2, 3]), _size: 2 }), [1, 2]);
+});
+
+test('PLC-Lab: Zip entpacken (deflate) und Inhalt lesen', async () => {
+  const raw = stream('X', 3);
+  const data = deflateRawSync(raw);
+  const name = enc.encode('PLC-Lab Zip-Entry V1.0');
+  const head = new Uint8Array(30);
+  const dv = new DataView(head.buffer);
+  dv.setUint32(0, 0x04034b50, true); dv.setUint16(8, 8, true); dv.setUint16(26, name.length, true);
+  const zip = new Uint8Array([...head, ...name, ...data, ...new Uint8Array(40)]); // dahinter: Verzeichnis (hier Nullen)
+  assert.deepEqual([...(await plclabUnzip(zip))], [...raw]);
+  assert.equal(plclabRead(raw).objects.length, 0);
+});
+
+// ---------- Umsetzung (Modell wie aus plclabRead) ----------
+const guid = (n) => ({ $class: 'System.Guid', _a: n, _b: 0, _c: 0, _d: 0, _e: 0, _f: 0, _g: 0, _h: 0, _i: 0, _j: 0, _k: 0 });
+const color = (a, r, g, b) => ({ SerializeColor: { aRgbBytes: { _items: new Uint8Array([a, r, g, b]), _size: 4 } } });
+const obj = (type, desc, x, y, w, h, extra = {}) => ({ $class: 'Mhj.SpsVisu.Ui.SpsVisuObjects.SpsVisuObject', SpsVisuObjType: { value__: type }, 'SizePos.ObjectDescription': desc, LeftPos: x, TopPos: y, SvoWidth: w, SvoHeight: h, RotateAngleDegrees: 0, ...extra });
+const symbols = [
+  { device: 'Advanced', name: 'S1', area: 'I', byte: 0, bit: 0, bits: 1, type: 'Boolean', comment: 'Start' },
+  { device: 'Advanced', name: 'H1', area: 'Q', byte: 0, bit: 1, bits: 1, type: 'Boolean', comment: '' },
+  { device: 'Advanced', name: 'Y1', area: 'Q', byte: 0, bit: 0, bits: 1, type: 'Boolean', comment: '' },
+  { device: 'Advanced', name: 'B0', area: 'I', byte: 0, bit: 1, bits: 1, type: 'Boolean', comment: '' },
+  { device: 'Advanced', name: 'B1', area: 'I', byte: 0, bit: 2, bits: 1, type: 'Boolean', comment: '' },
+  { device: 'Advanced', name: 'Anzeige', area: 'Q', byte: 100, bit: 0, bits: 16, type: 'UInt16', comment: '' },
+];
+
+test('PLC-Lab → SPS-Labor: Taster, Lampe, Text, Zylinder mit Endlagen, Symbole mit Adressen', () => {
+  const body = obj(1, 'Zylinder', 400, 200, 100, 40, { RotateAngleDegrees: 180, BodyTypeOfObject: { value__: 0 }, IsPhysicObject: true, 'SpsVisuObjData.ObjectGuid': guid(1) });
+  const rod = obj(1, 'Rechteck', 390, 210, 110, 20, { RotateAngleDegrees: 180, BodyTypeOfObject: { value__: 2 }, IsPhysicObject: true, 'SpsVisuObjData.ObjectGuid': guid(2) });
+  const model = {
+    symbols,
+    objects: [
+      obj(16, 'Grafischer Schalter', 40, 40, 60, 60, { GraphicButtonOperandStr: 'Advanced.S1', GraphicButtonText: 'Start', GraphicButtonIsToggleButton: true, GraphicButtonIsOpener: false }),
+      obj(17, 'Lampe', 140, 40, 40, 40, { LampOperandStr: 'Advanced.H1', FillColorBrushHigh_SolidColorBrush: color(255, 255, 27, 32) }),
+      obj(18, 'Grafisches Textfeld', 40, 120, 200, 30, { GraphicLabelHeaderText: 'Presse', fillColorBrush_SolidColorBrush: color(255, 255, 253, 140), FontSizeGraphicLabel: 20 }),
+      obj(18, 'Grafisches Textfeld', 420, 160, 60, 30, { GraphicLabelHeaderText: 'MM1' }),
+      body, rod,
+      { ...obj(9, undefined, undefined, undefined, undefined, undefined), 'Joints.ObjectDescription': 'Prismen-Gelenk', 'PrismaticJoints.LengthPrismaticJoint': 100,
+        'PrismaticJoints.MoveToMaximumOperandStr': 'Advanced.Y1', 'PrismaticJoints.MoveToMinimumOperandStr': '0',
+        'PrismaticJoints.MaximumSensorPropertyOperandStr': 'Advanced.B1', 'PrismaticJoints.MinimumSensorPropertyOperandStr': 'Advanced.B0',
+        'SpsVisuPrismaticJointSpecific.JointMembersGuids': { _items: [guid(1), guid(2)], _size: 2 } },
+      obj(8, undefined, undefined, undefined, undefined, undefined, { 'Joints.ObjectDescription': 'Rad-Verbindung' }),
+    ],
+  };
+  const r = plclabToSps(model);
+  const by = (t) => r.plant.items.filter((x) => x.type === t);
+  assert.equal(by('button')[0].in, 'S1');
+  assert.equal(by('button')[0].label, 'Start');
+  assert.equal(by('lamp')[0].color, 'red');
+  const text = r.plant.items.find((x) => x.look === 'text');
+  assert.equal(text.label, 'Presse');
+  assert.equal(text.color, '#fffd8c');
+  const [cyl] = by('cylinder');
+  assert.deepEqual([cyl.id, cyl.dir, cyl.out, cyl.ret, cyl.ext, cyl.home, cyl.label], ['mm1', 'left', 'Y1', undefined, 'B1', 'B0', 'MM1']);
+  assert.ok(!r.plant.items.some((x) => x.type === 'object' && x.look === 'text' && x.label === 'MM1'), 'Beschriftung am Zylinder, nicht doppelt');
+  assert.ok(!r.plant.items.some((x) => x.type === 'object' && !x.look), 'Gehäuse und Stange stecken im Zylinder');
+  const row = (n) => r.io.find((x) => x.name === n);
+  assert.deepEqual([row('S1').kind, row('S1').addr, row('S1').contact, row('S1').desc], ['in', '%I0.0', 'NO', 'Start']);
+  assert.deepEqual([row('Y1').kind, row('Y1').addr], ['out', '%Q0.0']);
+  assert.equal(row('Anzeige').addr, '%QW100', 'Symbol ohne Anlage kommt mit');
+  assert.match(r.notes.join(' '), /Rad-Verbindung/);
+});
+
+test('TIA-Variablentabelle (.xml) → Zuordnungstabelle (E/A → I/Q)', () => {
+  const rows = tagTableToIo('<?xml version="1.0"?><Tagtable name="x"><Tag type="BOOL" remark="Lüfter 1" addr="%E0.0">L1</Tag><Tag type="BOOL" remark="" addr="%A0.2">Grün</Tag></Tagtable>');
+  assert.deepEqual(rows.map((x) => [x.kind, x.name, x.addr, x.desc]), [['in', 'L1', '%I0.0', 'Lüfter 1'], ['out', 'Grün', '%Q0.2', '']]);
+});

@@ -526,6 +526,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     openPop: (e, title, ...rows) => openPop(e, title, ...rows), closePop: () => closePop(),
     running: () => !!rt,
     onPress: press,
+    fullEl: el, // ⛶ Vollbild: das ganze Labor (Start/Stopp, Kette, Anlage, Tabelle)
   });
   function renderAll() { renderBar(); renderPanel(); }
 

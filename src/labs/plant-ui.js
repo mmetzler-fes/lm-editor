@@ -86,8 +86,104 @@ export function mountPlant(host, ctx) {
 
   // ---------- Zeichnen (plantSvg in plant-core.js – dasselbe Bild wie im Druck) ----------
   function svg() {
-    return plantSvg(plant(), { world, vars, io: getSt().io || [], pressed, edit: canEdit(), sel, cls: true });
+    const out = plantSvg(plant(), { world, vars, io: getSt().io || [], pressed, edit: canEdit(), sel, cls: true });
+    const v = viewBox();
+    return v ? out.replace(/viewBox="[^"]*"/, `viewBox="${v}"`) : out;
   }
+
+  // ---------- Zoom und Ausschnitt (nur Ansicht: nicht im Dokument, nicht im Druck) ----------
+  // view.z: Vergrößerung (1 = ganze Anlage), view.cx/cy: Mitte des Ausschnitts in Einheiten der Anlage.
+  const ZMIN = 1;
+  const ZMAX = 8;
+  const view = { z: 1, cx: 0, cy: 0 };
+  const size = () => { const p = plant(); return [p?.w || 24, p?.h || 12]; };
+  function clampView() {
+    const [W, H] = size();
+    view.z = Math.max(ZMIN, Math.min(ZMAX, view.z));
+    const vw = W / view.z;
+    const vh = H / view.z;
+    view.cx = Math.max(vw / 2, Math.min(W - vw / 2, view.cx || W / 2));
+    view.cy = Math.max(vh / 2, Math.min(H - vh / 2, view.cy || H / 2));
+  }
+  /** viewBox des Ausschnitts – oder null (ganze Anlage). */
+  function viewBox() {
+    if (view.z <= 1.001) return null;
+    clampView();
+    const [W, H] = size();
+    const vw = W / view.z;
+    const vh = H / view.z;
+    const r = (x) => Math.round(x * 1000) / 1000;
+    return `${r(view.cx - vw / 2)} ${r(view.cy - vh / 2)} ${r(vw)} ${r(vh)}`;
+  }
+  /** Zoomen um den Punkt (px, py) der Anlage (Standard: Mitte des Ausschnitts) – er bleibt, wo er ist. */
+  function zoomTo(z, px, py) {
+    const [W, H] = size();
+    if (view.z <= 1.001) { view.cx = W / 2; view.cy = H / 2; }
+    const old = view.z;
+    const next = Math.max(ZMIN, Math.min(ZMAX, z));
+    if (px !== undefined) {
+      view.cx = px - ((px - view.cx) * old) / next;
+      view.cy = py - ((py - view.cy) * old) / next;
+    }
+    view.z = next;
+    clampView();
+    paintStage();
+    renderZoom();
+  }
+  const fit = () => { view.z = 1; paintStage(); renderZoom(); };
+  function paintStage() {
+    if (!plant()) return;
+    stage.innerHTML = svg();
+    stage.classList.toggle('plant-zoomed', view.z > 1.001);
+  }
+  // Knöpfe (in der Anlagenleiste, auch im Lauf und für Schüler)
+  const zoomBox = h('span', { class: 'plant-zoom' });
+  function renderZoom() {
+    zoomBox.replaceChildren(
+      h('button', { type: 'button', class: 'lab-mini', title: 'Verkleinern (Strg + Mausrad)', disabled: view.z <= 1.001, onclick: () => zoomTo(view.z / 1.25) }, '−'),
+      h('button', { type: 'button', class: 'lab-mini plant-zoom-pct', title: 'Ganze Anlage zeigen (Einpassen)', onclick: fit }, `${Math.round(view.z * 100)} %`),
+      h('button', { type: 'button', class: 'lab-mini', title: 'Vergrößern (Strg + Mausrad, zwei Finger auseinander) – Ausschnitt verschieben: auf freier Fläche ziehen bzw. mit zwei Fingern', disabled: view.z >= ZMAX, onclick: () => zoomTo(view.z * 1.25) }, '+'),
+      ctx.fullEl ? h('button', { type: 'button', class: `lab-mini${isFull() ? ' lab-on' : ''}`, title: isFull() ? 'Vollbild beenden (Esc)' : 'Vollbild – Labor über den ganzen Bildschirm (Tafel, Beamer)', onclick: toggleFull }, isFull() ? '✕ Vollbild' : '⛶ Vollbild') : null);
+  }
+
+  // ---------- Vollbild: das ganze Labor (Kette, Anlage, Tabelle) ----------
+  const isFull = () => !!ctx.fullEl?.classList.contains('sps-full');
+  let placeholder = null; // Platz im Blatt, solange das Labor im Vollbild direkt an der Seite hängt
+  function setFull(on) {
+    const el = ctx.fullEl;
+    if (!el) return;
+    // Verkleinertes Blatt (Stift-Editor: transform) hielte „position: fixed“ fest – darum an die Seite hängen
+    if (on && !placeholder && el.parentNode) {
+      placeholder = document.createComment('sps-full');
+      el.parentNode.insertBefore(placeholder, el);
+      document.body.appendChild(el);
+    } else if (!on && placeholder) {
+      placeholder.parentNode?.insertBefore(el, placeholder);
+      placeholder.remove();
+      placeholder = null;
+    }
+    el.classList.toggle('sps-full', on);
+    document.documentElement.classList.toggle('sps-full-open', on);
+    renderZoom();
+  }
+  function toggleFull() {
+    const el = ctx.fullEl;
+    if (!el) return;
+    const doc = document;
+    if (isFull()) {
+      setFull(false);
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) { try { const r = (doc.exitFullscreen || doc.webkitExitFullscreen)?.call(doc); r?.catch?.(() => {}); } catch (_) { /* schon zu */ } }
+      return;
+    }
+    // Echter Vollbildmodus, wo es geht; sonst (iPad) füllt das Labor das Fenster
+    setFull(true);
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    try { const r = req?.call(el); r?.catch?.(() => {}); } catch (_) { /* Fenster füllen reicht */ }
+  }
+  const onFsChange = () => { if (!(document.fullscreenElement || document.webkitFullscreenElement) && isFull()) setFull(false); };
+  document.addEventListener('fullscreenchange', onFsChange);
+  document.addEventListener('webkitfullscreenchange', onFsChange);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isFull()) setFull(false); });
 
   function renderBar() {
     const p = plant();
@@ -102,6 +198,7 @@ export function mountPlant(host, ctx) {
     const edit = canEdit();
     bar.replaceChildren(...[...(edit ? PALETTE.map(([type, label, title]) => h('button', { type: 'button', class: 'lab-mini', title, onclick: () => add(type) }, label)) : []),
       h('span', { style: { flex: '1' } }),
+      zoomBox,
       edit ? h('button', { type: 'button', class: 'lab-mini', title: 'Größe der Anlage, festlegen, entfernen', onclick: (e) => popPlant(e) }, '⚙ Anlage') : null,
       !edit && ctx.running() ? h('span', { class: 'lab-hint', text: 'Aufbauen geht, wenn die Steuerung steht (⏹).' }) : null,
       !teacher && p.locked ? h('span', { title: 'Anlage vorgegeben', text: '🔒' }) : null].filter(Boolean));
@@ -112,7 +209,8 @@ export function mountPlant(host, ctx) {
     vars = v || {};
     renderBar();
     stage.hidden = !plant();
-    if (plant()) stage.innerHTML = svg();
+    renderZoom();
+    paintStage();
   }
 
   /** Beispielanlage einsetzen; fehlende Symbole kommen in die Zuordnungstabelle. */
@@ -466,11 +564,88 @@ export function mountPlant(host, ctx) {
     ].filter(Boolean);
   }
 
+  // ---------- Zoomen mit Strg + Mausrad, zwei Fingern; Ausschnitt verschieben ----------
+  stage.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey && !e.metaKey) return; // ohne Strg: Seite scrollt wie gewohnt
+    const svgEl = stage.querySelector('svg');
+    if (!svgEl) return;
+    e.preventDefault();
+    const [px, py] = svgPoint(svgEl, e);
+    zoomTo(view.z * Math.exp(-e.deltaY * 0.0025), px, py);
+  }, { passive: false });
+  const touches = new Map(); // pointerId → [clientX, clientY] (Finger)
+  let pinch = null; // zwei Finger: Abstand, Mitte, Zoom und Punkt der Anlage beim Aufsetzen
+  let pan = null; // Ausschnitt mit Maus/Stift/einem Finger auf freier Fläche verschieben
+  const unitsPerPx = () => { const r = stage.querySelector('svg')?.getBoundingClientRect(); const [W] = size(); return r?.width ? (W / view.z) / r.width : 0; };
+  function pinchStart() {
+    const [a, b] = [...touches.values()];
+    const svgEl = stage.querySelector('svg');
+    if (!svgEl) return;
+    const [W, H] = size();
+    if (view.z <= 1.001) { view.cx = W / 2; view.cy = H / 2; }
+    const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mid, z: view.z, pt: svgPoint(svgEl, { clientX: mid[0], clientY: mid[1] }), cx: view.cx, cy: view.cy };
+    if (drag?.moved) changed();
+    drag = null; // zweiter Finger: kein Ziehen eines Elements
+    pan = null;
+  }
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    touches.set(e.pointerId, [e.clientX, e.clientY]);
+    // Finger an der Bühne festhalten: Das Bild wird beim Zoomen neu gezeichnet, der Finger soll weiter ankommen
+    try { stage.setPointerCapture?.(e.pointerId); } catch (_) { /* nachgestellte Ereignisse */ }
+    if (touches.size === 2) { pinchStart(); e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  stage.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch' && touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pinch && touches.size >= 2) {
+      const [a, b] = [...touches.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+      const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const z = Math.max(ZMIN, Math.min(ZMAX, (pinch.z * d) / pinch.d));
+      // Punkt unter der Fingermitte bleibt, dann folgt der Ausschnitt der Bewegung der Mitte
+      view.cx = pinch.pt[0] - ((pinch.pt[0] - pinch.cx) * pinch.z) / z;
+      view.cy = pinch.pt[1] - ((pinch.pt[1] - pinch.cy) * pinch.z) / z;
+      view.z = z;
+      const r = stage.querySelector('svg')?.getBoundingClientRect();
+      const [W] = size();
+      const k = r?.width ? (W / z) / r.width : 0;
+      view.cx -= (mid[0] - pinch.mid[0]) * k;
+      view.cy -= (mid[1] - pinch.mid[1]) * k;
+      clampView();
+      paintStage();
+      renderZoom();
+      e.preventDefault();
+      return;
+    }
+    if (pan) {
+      const k = unitsPerPx();
+      view.cx = pan.cx - (e.clientX - pan.x) * k;
+      view.cy = pan.cy - (e.clientY - pan.y) * k;
+      if (Math.hypot(e.clientX - pan.x, e.clientY - pan.y) > 4) pan.moved = true;
+      clampView();
+      paintStage();
+    }
+  });
+  const touchEnd = (e) => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
+    if (pan && pan.id === e.pointerId) {
+      const p = pan;
+      pan = null;
+      if (!p.moved && canEdit()) { sel = null; render(); }
+    }
+  };
+  stage.addEventListener('pointerup', touchEnd);
+  stage.addEventListener('pointercancel', touchEnd);
+
   // ---------- Zeiger: Taster drücken, Elemente ziehen oder antippen ----------
   let drag = null;
   stage.addEventListener('pointerdown', (e) => {
     const svgEl = stage.querySelector('svg');
-    if (!svgEl) return;
+    if (!svgEl || pinch) return;
+    // Mittlere Maustaste: Ausschnitt verschieben
+    if (e.button === 1 && view.z > 1.001) { e.preventDefault(); pan = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, id: e.pointerId }; stage.setPointerCapture?.(e.pointerId); return; }
     // Im Lauf: Werkstück einlegen (Erzeuger) oder entnehmen
     if (ctx.running() && world) {
       const cr = e.target.closest?.('[data-pcreate]');
@@ -498,9 +673,13 @@ export function mountPlant(host, ctx) {
       }
       return;
     }
-    if (!canEdit()) return;
-    const g = e.target.closest?.('[data-pit]');
-    if (!g) { sel = null; render(); return; }
+    const g = canEdit() ? e.target.closest?.('[data-pit]') : null;
+    if (!g) {
+      // Freie Fläche: vergrößert → Ausschnitt verschieben; sonst (Aufbauen) Auswahl aufheben
+      if (view.z > 1.001) { pan = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, id: e.pointerId }; stage.setPointerCapture?.(e.pointerId); e.preventDefault(); return; }
+      if (canEdit()) { sel = null; render(); }
+      return;
+    }
     const it = (plant().items || []).find((x) => x.id === g.dataset.pit);
     if (!it) return;
     e.preventDefault();

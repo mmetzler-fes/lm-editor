@@ -110,6 +110,19 @@
 .plant-svg [data-pbtn] { cursor: pointer; }
 .plant-svg.plant-edit [data-pit] { cursor: move; }
 .plant-svg.plant-edit, .plant-svg [data-pbtn] { touch-action: none; }
+/* Zoom der Anlage (plant-ui.js): vergrößert übernimmt der Finger das Verschieben, sonst darf die Seite scrollen */
+.plant-svg:not(.plant-edit) { touch-action: pan-x pan-y; }
+.plant-zoomed .plant-svg { touch-action: none; }
+.plant-zoomed .plant-svg:not(.plant-edit) { cursor: grab; }
+.plant-zoom { display: inline-flex; gap: 2px; align-items: center; margin-right: 6px; }
+.plant-zoom-pct { min-width: 3.6em; }
+/* ⛶ Vollbild: das ganze Labor über das Fenster (auch ohne echten Vollbildmodus, z. B. iPad) */
+.sps-full { position: fixed !important; inset: 0; z-index: 9000; background: var(--bg-primary, #fff); overflow: auto; padding: 8px 12px; margin: 0 !important; max-width: none !important; }
+.sps-full .sps-main { flex-direction: row; align-items: flex-start; }
+.sps-full .sps-main > .sps-canvas { flex: 0 1 34%; max-height: calc(100vh - 90px); overflow: auto; }
+.sps-full .sps-main > .plant-host { flex: 1 1 0; }
+.sps-full .plant-svg { max-height: calc(100vh - 110px); }
+html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .plant-lbl { min-width: 6.5em; color: var(--text-secondary, #475569); font-size: 0.9em; }
 /* Zuordnungstabelle: Zeilen am Griff verschieben */
 .sps-grip-cell { width: 1.4em; padding: 0 !important; }

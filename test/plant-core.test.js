@@ -263,3 +263,38 @@ test('Anlage: Bilder an Objekt, Werkstück, Erzeuger und Kolbenplatte (nur data:
   assert.ok(!svg.includes('javascript:'));
   assert.ok(svg.includes('<image x="11" y="6"'), 'Werkzeug fährt mit dem Zylinder (Hub 2)');
 });
+
+test('Behälter: Zuläufe, Ablass, Heizung, Füllstand als Analogwert; Mischbehälter läuft mit der Lösungskette durch', async () => {
+  const { plantMixer, plantAnalogNames, plantSvg, PLANT_EXAMPLES } = await import('../src/labs/plant-core.js');
+  const L = await import('../src/labs/lab-core.js');
+  const plant = plantMixer();
+  const w = plantInit(plant);
+  assert.deepEqual([...plantAnalogNames(plant)], ['iFuellstand']);
+  assert.deepEqual(plantInputs(plant, w), { B1: 1, B2: 0, B3: 0, xTemp: 0, iFuellstand: 0 });
+  run(plant, w, { Q1: 1 }, 5);
+  assert.equal(plantInputs(plant, w).iFuellstand, 6912, '5 s Zulauf = 25 %');
+  run(plant, w, { Q1: 1, Q2: 1 }, 2.5);
+  assert.equal(plantInputs(plant, w).B2, 1);
+  run(plant, w, { Q4: 1 }, 8);
+  assert.equal(plantInputs(plant, w).xTemp, 1, 'Heizung erreicht 60 °C');
+  run(plant, w, { Q3: 1 }, 6);
+  assert.equal(plantInputs(plant, w).B1, 1);
+  assert.equal(plantInputs(plant, w).xTemp, 0, 'leer: wieder kalt');
+  assert.match(plantSvg(plant, { world: w }), /iFuellstand = 0/);
+  // Kette mit Vergleich auf dem Analogwert
+  const ex = PLANT_EXAMPLES.find((e) => e.key === 'mixer');
+  const io = ex.io.map(([kind, name, desc, contact, addr], i) => ({ id: `io${i}`, kind, name, desc, addr, contact }));
+  const st = { io, init: 'RESET', plant: plantMixer(), steps: [
+    { id: 's1', name: 'S_1', initial: true, trans: 'S1 AND B1', actions: [] },
+    { id: 's2', name: 'S_2', trans: 'iFuellstand >= 6912', actions: [{ id: 'a', q: 'N', var: 'Q1' }] },
+    { id: 's3', name: 'S_3', trans: 'FALSE', actions: [] }] };
+  assert.deepEqual(L.spsCheck(st), []);
+  const rt = L.spsInit(st);
+  const w2 = plantInit(st.plant);
+  for (let i = 0; i < 140; i++) {
+    const p = plantInputs(st.plant, w2);
+    L.spsCycle(st, rt, { ...p, B3: p.B3 ? 0 : 1, S1: i < 4 ? 1 : 0, RESET: 0 }, 50);
+    plantStep(st.plant, w2, rt.vars, 0.05);
+  }
+  assert.deepEqual(rt.active, ['s3'], 'bei 25 % weiter');
+});

@@ -89,6 +89,7 @@
 .sps-trans { margin-top: 4px; }
 .sps-lamp { display: inline-block; width: 16px; height: 16px; border-radius: 50%; border: 1px solid #64748b; background: #e2e8f0; vertical-align: middle; }
 .sps-lamp.sps-on { background: #22c55e; border-color: #15803d; box-shadow: 0 0 6px #22c55e; }
+.sps-num { display: inline-block; min-width: 3.2em; padding: 0 4px; border: 1px solid #64748b; border-radius: 3px; background: #f8fafc; font: 12px/16px ui-monospace, monospace; text-align: right; vertical-align: middle; }
 .sps-key { touch-action: none; user-select: none; -webkit-user-select: none; min-width: 2.6em; }
 .lab-bad { border-color: var(--danger, #dc2626) !important; }
 

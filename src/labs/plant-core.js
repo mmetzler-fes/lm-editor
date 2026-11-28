@@ -37,12 +37,22 @@
 //   ein Objekt (auch Werkstück des Erzeugers, auch mit mount an einem Zylinder) bzw. – plateImg – die
 //   Kolbenplatte eines Zylinders als Bild, auf die Größe des Kastens gezogen. Physik unverändert (Kasten).
 //
+// Behälter (Seitenansicht, wie „Mischbehälter“ in PLC-Lab): Flüssigkeit statt Körper.
+//   { type: 'tank', x, y, w, h, in1: 'Q1', in2?: 'Q2', drain: 'Q3', heat?: 'Q4', stir?: 'Q5',
+//     empty?: 'B1', mid?: 'B2', full?: 'B3', temp?: 'xTemp', level?: 'iFuellstand', levelMax?: 27648,
+//     rate?: 0.05, drainRate?: 0.1, midAt?: 0.5, fullAt?: 0.95, tempTarget?: 60, heatRate?: 5, label? }
+//   Zuläufe und Ablass ändern den Füllstand (Anteil 0…1 je Sekunde), die Heizung die Temperatur (K/s,
+//   nur mit Flüssigkeit; ohne Heizung kühlt sie langsam ab). Eingänge: empty (leer), mid (Niveau midAt
+//   erreicht), full (fullAt erreicht – „voll = 0“ als Öffner in der Zuordnungstabelle), temp (tempTarget
+//   erreicht) und level – ein Analogwert 0…levelMax (wie ein Analogeingang, IW), für Vergleiche wie
+//   iFuellstand >= 6912.
+//
 // Ablauf: world = plantInit(plant); je Zyklus plantStep(plant, world, ausgänge, dt) und
 // plantInputs(plant, world) → Eingänge (Sensoren, Endlagen der Zylinder).
 
 import { IMG_FLANGING_TOOL } from './plant-images.js';
 
-export const PLANT_TYPES = ['button', 'lamp', 'conveyor', 'cylinder', 'object', 'sensor', 'creator', 'destroyer', 'gate'];
+export const PLANT_TYPES = ['button', 'lamp', 'conveyor', 'cylinder', 'object', 'sensor', 'creator', 'destroyer', 'gate', 'tank'];
 export const PLANT_MATERIALS = [['metal', 'Metall'], ['plastic', 'Kunststoff'], ['wood', 'Holz']];
 export const GRAVITY = 40;
 const BELT_H = 0.8;
@@ -163,12 +173,41 @@ function imgSvg(src, x, y, w, h, extra = '') {
 
 const overlap = (a, b, eps = EPS) => a.x < b.x + b.w - eps && a.x + a.w > b.x + eps && a.y < b.y + b.h - eps && a.y + a.h > b.y + eps;
 
+// ---------- Behälter ----------
+const TANK_AMBIENT = 20;
+const tankStart = (it) => ({ level: Math.max(0, Math.min(1, num(it.startLevel, 0))), temp: TANK_AMBIENT });
+const tankState = (it, world) => (world ? (world.tank ||= {})[it.id] ||= tankStart(it) : tankStart(it));
+
+/** Füllstand und Temperatur eines Behälters über `h` Sekunden. */
+function tankStep(it, st, out, h) {
+  const rate = Math.max(0, num(it.rate, 0.05));
+  let d = (sig(out, it.in1) ? rate : 0) + (sig(out, it.in2) ? rate : 0);
+  if (sig(out, it.drain)) d -= Math.max(0, num(it.drainRate, 0.1));
+  st.level = Math.max(0, Math.min(1, st.level + d * h));
+  if (st.level <= 0.005) st.temp = TANK_AMBIENT; // leer (B1): wieder kalt
+  else if (sig(out, it.heat)) st.temp = Math.min(120, st.temp + Math.max(0, num(it.heatRate, 5)) * h);
+  else st.temp = Math.max(TANK_AMBIENT, st.temp - 0.5 * h);
+}
+
+/** Signale eines Behälters (Rohwerte, vor der Kontaktart der Tabelle). */
+function tankSignals(it, st) {
+  const lv = st.level;
+  return [
+    [it.empty, lv <= 0.005 ? 1 : 0],
+    [it.mid, lv >= num(it.midAt, 0.5) - 1e-9 ? 1 : 0],
+    [it.full, lv >= num(it.fullAt, 0.95) - 1e-9 ? 1 : 0],
+    [it.temp, st.temp >= num(it.tempTarget, 60) - 1e-9 ? 1 : 0],
+  ];
+}
+const tankAnalog = (it, st) => Math.round(st.level * Math.max(1, num(it.levelMax, 27648)));
+
 /** Laufzeit neu: bewegliche Objekte als Körper, Zylinder eingefahren. */
 export function plantInit(plant) {
-  const world = { t: 0, bodies: [], cyl: {}, gate: {}, press: {}, prev: {}, spawnAt: {}, next: 1 };
+  const world = { t: 0, bodies: [], cyl: {}, gate: {}, tank: {}, press: {}, prev: {}, spawnAt: {}, next: 1 };
   for (const it of plant?.items || []) {
     if (it.type === 'cylinder') world.cyl[it.id] = cylinderStart(it);
     if (it.type === 'gate') world.gate[it.id] = gateStart(it);
+    if (it.type === 'tank') world.tank[it.id] = tankStart(it);
   }
   for (const it of plantPlaced(plant, world)) {
     if (it.type === 'object' && !it.fixed) world.bodies.push(newBody(world, it, num(it.x, 0), num(it.y, 0)));
@@ -271,6 +310,7 @@ function bendAt(b, head, ground) {
 
 /** Ein Zeitschritt der Anlage. `out`: Name → 0/1 (Ausgänge, Merker der SPS). */
 export function plantStep(plant, world, out, dt) {
+  for (const it of plant?.items || []) if (it.type === 'tank') tankStep(it, tankState(it, world), out, Math.max(0, dt));
   let left = Math.max(0, dt);
   while (left > EPS) {
     const h = Math.min(SUB, left);
@@ -461,6 +501,11 @@ export function plantInputs(plant, world) {
       const pos = gatePos(it, world);
       if (it.isClosed) set(it.isClosed, pos <= 0.02);
       if (it.isOpen) set(it.isOpen, pos >= Math.max(0, num(it.travel, 8)) - 0.02);
+    } else if (it.type === 'tank') {
+      const st = tankState(it, world);
+      for (const [n, v] of tankSignals(it, st)) if (n) set(n, v);
+      const ln = String(it.level ?? '').trim();
+      if (ln) inp[ln] = tankAnalog(it, st); // Analogwert: Zahl, nicht 0/1
     }
   }
   return inp;
@@ -473,7 +518,15 @@ export function plantInputNames(plant) {
     if (it.type === 'sensor' && it.in) names.add(String(it.in).trim());
     if (it.type === 'cylinder') { for (const k of ['home', 'ext', 'press']) if (it[k]) names.add(String(it[k]).trim()); }
     if (it.type === 'gate') { if (it.isOpen) names.add(String(it.isOpen).trim()); if (it.isClosed) names.add(String(it.isClosed).trim()); }
+    if (it.type === 'tank') { for (const k of ['empty', 'mid', 'full', 'temp', 'level']) if (it[k]) names.add(String(it[k]).trim()); }
   }
+  return names;
+}
+
+/** Eingänge der Anlage, die Zahlen liefern (Analogwerte, z. B. Füllstand eines Behälters). */
+export function plantAnalogNames(plant) {
+  const names = new Set();
+  for (const it of plant?.items || []) if (it.type === 'tank' && it.level) names.add(String(it.level).trim());
   return names;
 }
 
@@ -599,6 +652,25 @@ export function plantRimTest() {
 }
 
 /**
+ * Mischbehälter (Arbeitsblatt „Mischbehälter“, PLC-Lab): Zulauf Q1 bis 25 %, Zulauf Q2 bis 50 %, dann
+ * Heizung Q4 und Rührwerk Q5 bis xTemp, Rührwerk noch 10 s, Ablass Q3 bis B1 leer. Füllstand analog
+ * iFuellstand (0 … 27648 wie IW200), B3 meldet voll mit 0 (Öffner). RESET initialisiert die Kette.
+ */
+export function plantMixer() {
+  return {
+    v: 2, w: 17, h: 15,
+    items: [
+      { id: 'pult', type: 'object', x: 0.4, y: 4.4, w: 3.6, h: 6.2, fixed: true, deco: true, color: '#f1f5f9', label: 'Bedienfeld' },
+      { id: 's1', type: 'button', x: 1.5, y: 5.6, in: 'S1', label: 'S1 Start' },
+      { id: 'reset', type: 'button', x: 1.5, y: 8.2, in: 'RESET', label: 'RESET' },
+      { id: 'tank', type: 'tank', x: 4.6, y: 0.4, w: 11, h: 14.2, in1: 'Q1', in2: 'Q2', drain: 'Q3', heat: 'Q4', stir: 'Q5',
+        empty: 'B1', mid: 'B2', full: 'B3', temp: 'xTemp', level: 'iFuellstand', levelMax: 27648,
+        rate: 0.05, drainRate: 0.1, midAt: 0.5, fullAt: 0.95, tempTarget: 60, heatRate: 5, label: 'Mischbehälter' },
+    ],
+  };
+}
+
+/**
  * Beispielanlagen mit den Einträgen der Zuordnungstabelle, die sie brauchen:
  * [Art, Symbol, Beschreibung, Kontakt (NO/NC/latch), Adresse].
  */
@@ -625,6 +697,15 @@ export const PLANT_EXAMPLES = [
     ['out', 'QM21', 'MM2 zurück (Anschlag weg)', '', '%Q0.3'], ['out', 'QM22', 'MM2 vor (Anschlag)', '', '%Q0.4'], ['out', 'QM31', 'MM3 vor (bördeln)', '', '%Q0.5'],
     ['out', 'QM41', 'MM4 vor (Formwechsel)', '', '%Q0.6'], ['out', 'QM42', 'MM4 zurück', '', '%Q0.7'],
     ['tim', 'tonT1', 'Bördelzeit 1 (T#3s)'], ['tim', 'tonT2', 'Bördelzeit 2 (T#5s)']], init: 'INIT' },
+  { key: 'mixer', label: 'Mischbehälter', make: plantMixer, io: [
+    ['in', 'S1', 'Start-Taste (S1 = 1)', 'NO', '%I0.0'], ['in', 'B1', 'Leermeldung Behälter (B1 = 1: leer)', 'NO', '%I0.1'],
+    ['in', 'B2', 'Behälter Niveau 2 (B2 = 1: 50 % erreicht)', 'NO', '%I0.2'], ['in', 'B3', 'Vollmeldung Behälter (B3 = 0: voll)', 'NC', '%I0.3'],
+    ['in', 'xTemp', 'Mischtemperatur erreicht (xTemp = 1)', 'NO', '%I0.4'], ['in', 'RESET', 'RESET (RESET = 1: rücksetzen)', 'NO', '%I0.7'],
+    ['in', 'iFuellstand', 'Füllstand INT: 0 (leer) … 27648 (voll)', 'NO', '%IW200'],
+    ['out', 'Q1', 'Ventil 1 (Q1 = 1: offen)', '', '%Q0.1'], ['out', 'Q2', 'Ventil 2 (Q2 = 1: offen)', '', '%Q0.2'],
+    ['out', 'Q3', 'Ablassventil Mischprodukt (Q3 = 1: offen)', '', '%Q0.3'], ['out', 'Q4', 'Heizung (Q4 = 1: ein)', '', '%Q0.5'],
+    ['out', 'Q5', 'Rührwerk (Q5 = 1: Motor läuft)', '', '%Q0.6'],
+    ['tim', 'tonT1', 'Nachlaufzeit Rührwerk (T#10s)']], init: 'RESET' },
   { key: 'rimtest', label: 'Härteprüfanlage für Felgen', make: plantRimTest, io: [
     ['in', 'SF0', 'Hauptschalter EIN (SF0 = 1)', 'latch', '%I0.0'], ['in', 'SF1', 'Startschalter Felgenhärteprüfung (SF1 = 1)', 'NO', '%I0.1'],
     ['in', 'BG1', 'MM1 ist eingefahren (BG1 = 1)', 'NO', '%I0.2'], ['in', 'BG2', 'MM1 ist ausgefahren (BG2 = 1)', 'NO', '%I0.3'],
@@ -648,6 +729,7 @@ export const PLANT_SIGNALS = {
   sensor: [['in', 'in']],
   creator: [['out', 'any']],
   gate: [['open', 'out'], ['close', 'out'], ['isOpen', 'in'], ['isClosed', 'in'], ['bar', 'in']],
+  tank: [['in1', 'out'], ['in2', 'out'], ['drain', 'out'], ['heat', 'out'], ['stir', 'out'], ['empty', 'in'], ['mid', 'in'], ['full', 'in'], ['temp', 'in'], ['level', 'in']],
 };
 
 /** Symbole, die die Anlage verwendet: Name → { kind: 'in'|'out'|'any', uses: [{ it, key }] }. */
@@ -711,7 +793,7 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
   const txt = (x, y, s, size = 0.4, fill = '#334155', anchor = 'middle') => `<text x="${r3(x)}" y="${r3(y)}" font-size="${size}" ${FONT} fill="${fill}" text-anchor="${anchor}">${esc(s)}</text>`;
   const items = plantPlaced(p, world);
   // Zuerst Flächen und Geräte, dann Werkstücke, dann Sensoren (Strahl über allem)
-  const order = { destroyer: 0, creator: 1, gate: 1.5, object: 2, conveyor: 3, cylinder: 4, lamp: 5, button: 6, sensor: 8 };
+  const order = { destroyer: 0, creator: 1, gate: 1.5, tank: 1.8, object: 2, conveyor: 3, cylinder: 4, lamp: 5, button: 6, sensor: 8 };
   const rank = (it) => (it.type === 'object' && it.mount ? 4.5 : it.type === 'object' && it.deco ? -1 : it.type === 'conveyor' && it.dir ? -0.5 : order[it.type] ?? 5);
   for (const it of [...items].sort((a, b) => rank(a) - rank(b))) {
     if (it.type === 'object' && !it.fixed && world) continue; // beweglich: während des Laufs aus der Physik
@@ -857,6 +939,9 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         g += txt(x + w / 2, y - 0.15, `⊕ ${it.manual ? (it.label || 'einlegen') : it.out || (it.every ? `${it.every} s` : 'Erzeuger')}`, 0.32, '#2563eb');
         if (it.manual && world) g = `<g data-pcreate="${esc(it.id)}" style="cursor:pointer">${g}</g>`;
         break;
+      case 'tank':
+        g += tankSvg(it, tankState(it, world), { on, inp, world, x, y, w, h: hh, txt });
+        break;
       case 'destroyer':
         g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" fill="#fee2e2" stroke="#dc2626" stroke-width="0.05" stroke-dasharray="0.2 0.12"/>`;
         g += txt(x + w / 2, y + hh / 2 + 0.15, '⊗', 0.5, '#dc2626');
@@ -943,4 +1028,103 @@ function bentSheet(b) {
   o += `<line x1="${r3(e)}" y1="${r3(b.y + b.h / 2)}" x2="${r3(ex)}" y2="${r3(ey + b.h / 2)}" stroke="#334155" stroke-width="${r3(b.h + 0.06)}"/>`;
   o += `<line x1="${r3(e)}" y1="${r3(b.y + b.h / 2)}" x2="${r3(ex)}" y2="${r3(ey + b.h / 2)}" stroke="${fill}" stroke-width="${r3(b.h)}"/>`;
   return o;
+}
+
+/**
+ * Behälter: Gefäß mit Flüssigkeit (Farbe nach Temperatur), Zuläufe oben links/rechts mit Ventil,
+ * Rührwerk (Motor oben, Flügel dreht sich), Heizwendel unten an den Wänden, Ablass unten mit Ventil,
+ * Füllstandsmelder rechts außen, Anzeige von Füllstand und Temperatur.
+ */
+function tankSvg(it, st, { on, inp, world, x, y, w, h, txt }) {
+  let g = '';
+  const X0 = x + 1.2;
+  const W0 = Math.max(2, w - 3);
+  const Y0 = y + 2.4;
+  const H0 = Math.max(2, h - 2.4 - 2);
+  const cx = X0 + W0 / 2;
+  const valve = (vx, vy, open, vertical = false) => {
+    const c = open ? '#22c55e' : '#f8fafc';
+    const d = vertical
+      ? `M${r3(vx - 0.35)} ${r3(vy - 0.35)}h0.7l-0.7 0.7h0.7z`
+      : `M${r3(vx - 0.35)} ${r3(vy - 0.35)}v0.7l0.7 -0.7v0.7z`;
+    return `<path d="${d}" fill="${c}" stroke="#334155" stroke-width="0.05" stroke-linejoin="round"/>`;
+  };
+  const pipe = (pts, flow) => `<polyline points="${pts.map(([a, b]) => `${r3(a)},${r3(b)}`).join(' ')}" fill="none" stroke="${flow ? '#60a5fa' : '#cbd5e1'}" stroke-width="0.35" stroke-linejoin="round"/>`
+    + `<polyline points="${pts.map(([a, b]) => `${r3(a)},${r3(b)}`).join(' ')}" fill="none" stroke="#64748b" stroke-width="0.05" stroke-dasharray="${flow ? '0.25 0.2' : 'none'}"/>`;
+  // Flüssigkeit: kalt blau, heiß rot
+  const k = Math.max(0, Math.min(1, (st.temp - TANK_AMBIENT) / Math.max(1, num(it.tempTarget, 60) - TANK_AMBIENT)));
+  const mix = (a, b) => Math.round(a + (b - a) * k);
+  const liquid = `rgb(${mix(96, 239)},${mix(165, 68)},${mix(250, 68)})`;
+  const lh = H0 * st.level;
+  g += `<rect x="${r3(X0)}" y="${r3(Y0)}" width="${r3(W0)}" height="${r3(H0)}" fill="#f1f5f9"/>`;
+  if (lh > 0.001) g += `<rect x="${r3(X0)}" y="${r3(Y0 + H0 - lh)}" width="${r3(W0)}" height="${r3(lh)}" fill="${liquid}" opacity="0.85"/>`;
+  // Heizwendel unten an beiden Wänden
+  if (it.heat) {
+    const hot = on(it.heat);
+    for (const sx of [X0 + 0.15, X0 + W0 - 0.55]) {
+      let d = `M${r3(sx)} ${r3(Y0 + H0 - 0.2)}`;
+      for (let i = 0; i < 6; i++) d += `l0.4 -0.25l-0.4 -0.25`;
+      g += `<path d="${d}" fill="none" stroke="${hot ? '#dc2626' : '#94a3b8'}" stroke-width="0.08"/>`;
+    }
+    g += txt(X0 - 0.15, Y0 + H0 - 1.2, it.heat, 0.32, hot ? '#dc2626' : '#334155', 'end');
+    g += txt(X0 - 0.15, Y0 + H0 - 0.8, 'Heizung', 0.26, '#64748b', 'end');
+  }
+  // Gefäß
+  g += `<path d="M${r3(X0)} ${r3(Y0)}V${r3(Y0 + H0)}H${r3(X0 + W0)}V${r3(Y0)}" fill="none" stroke="#334155" stroke-width="0.12"/>`;
+  g += `<line x1="${r3(X0 - 0.2)}" y1="${r3(Y0)}" x2="${r3(X0 + W0 + 0.2)}" y2="${r3(Y0)}" stroke="#334155" stroke-width="0.08"/>`;
+  // Rührwerk
+  if (it.stir) {
+    const run = on(it.stir);
+    const mx = cx;
+    g += `<rect x="${r3(mx - 0.55)}" y="${r3(y + 0.9)}" width="1.1" height="1.3" rx="0.1" fill="#e2e8f0" stroke="#334155" stroke-width="0.05"/>`;
+    g += `<circle cx="${r3(mx)}" cy="${r3(y + 1.55)}" r="0.4" fill="${run ? '#bbf7d0' : '#f8fafc'}" stroke="#334155" stroke-width="0.04"/>${txt(mx, y + 1.68, 'M', 0.36, '#334155')}`;
+    g += txt(mx, y + 0.7, `${it.stir} Rührwerk`, 0.3, run ? '#15803d' : '#334155');
+    const sy = Y0 + H0 - 1;
+    g += `<line x1="${r3(mx)}" y1="${r3(y + 2.2)}" x2="${r3(mx)}" y2="${r3(sy)}" stroke="#334155" stroke-width="0.1"/>`;
+    const a = run && world ? Math.abs(Math.cos(world.t * 6)) : 1;
+    const pw = 0.3 + 0.9 * a;
+    g += `<ellipse cx="${r3(mx - pw / 2)}" cy="${r3(sy)}" rx="${r3(pw / 2)}" ry="0.16" fill="#94a3b8" stroke="#334155" stroke-width="0.04"/>`;
+    g += `<ellipse cx="${r3(mx + pw / 2)}" cy="${r3(sy)}" rx="${r3(pw / 2)}" ry="0.16" fill="#94a3b8" stroke="#334155" stroke-width="0.04"/>`;
+  }
+  // Zuläufe: links Q1, rechts Q2 – Rohr von außen über dem Gefäß nach unten
+  const inlet = (name, left) => {
+    if (!name) return '';
+    const open = on(name);
+    const ex = left ? x + 0.1 : X0 + W0 + 1.6;
+    const ix = left ? X0 + 0.9 : X0 + W0 - 0.9;
+    const py = y + 1.1;
+    let s = pipe([[ex, py], [ix, py], [ix, Y0 + 0.4]], open);
+    const vx = left ? x + 0.75 : X0 + W0 + 0.95;
+    s += valve(vx, py, open);
+    s += txt(vx, py - 0.55, name, 0.32, open ? '#15803d' : '#334155');
+    if (open) s += `<line x1="${r3(ix)}" y1="${r3(Y0 + 0.4)}" x2="${r3(ix)}" y2="${r3(Y0 + H0 - lh)}" stroke="#60a5fa" stroke-width="0.12" stroke-dasharray="0.2 0.15"/>`;
+    return s;
+  };
+  g += inlet(it.in1, true) + inlet(it.in2, false);
+  // Ablass unten mittig
+  if (it.drain) {
+    const open = on(it.drain);
+    const by = Y0 + H0;
+    g += pipe([[cx, by], [cx, by + 1.3], [cx + 1.6, by + 1.3]], open && st.level > 0);
+    g += valve(cx, by + 0.75, open, true);
+    g += txt(cx + 0.55, by + 0.85, `${it.drain} Ablass`, 0.3, open ? '#15803d' : '#334155', 'start');
+  }
+  // Füllstandsmelder rechts außen
+  const raw = tankSignals(it, st);
+  const mark = (name, frac, val) => {
+    if (!name) return '';
+    const my = Y0 + H0 - H0 * frac;
+    const lit = world ? val : 0;
+    return `<line x1="${r3(X0 + W0)}" y1="${r3(my)}" x2="${r3(X0 + W0 + 0.35)}" y2="${r3(my)}" stroke="#334155" stroke-width="0.05"/>`
+      + `<circle cx="${r3(X0 + W0 + 0.55)}" cy="${r3(my)}" r="0.2" fill="${lit ? '#22c55e' : '#e2e8f0'}" stroke="#15803d" stroke-width="0.04"/>`
+      + txt(X0 + W0 + 0.85, my + 0.11, name, 0.3, '#334155', 'start');
+  };
+  g += mark(it.full, num(it.fullAt, 0.95), raw[2][1]) + mark(it.mid, num(it.midAt, 0.5), raw[1][1]) + mark(it.empty, 0.02, raw[0][1]);
+  // Anzeige: Füllstand (Analogwert) und Temperatur
+  const pct = Math.round(st.level * 100);
+  const info = [`${pct} %${it.level ? ` · ${it.level} = ${tankAnalog(it, st)}` : ''}`, `${Math.round(st.temp)} °C${it.temp ? ` (${it.temp} ab ${num(it.tempTarget, 60)} °C)` : ''}`];
+  g += txt(cx, Y0 + 0.75, info[0], 0.3, '#1e293b');
+  g += txt(cx, Y0 + 1.2, info[1], 0.3, raw[3][1] && world ? '#15803d' : '#1e293b');
+  if (it.label) g += txt(x + 0.1, y + h - 0.2, it.label, 0.36, '#334155', 'start');
+  return g;
 }

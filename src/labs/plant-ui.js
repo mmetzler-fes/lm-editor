@@ -18,6 +18,7 @@ const PALETTE = [
   ['creator', '⊕ Erzeuger', 'Legt Werkstücke nach – bei einem Signal oder im Takt'],
   ['destroyer', '⊗ Vernichter', 'Werkstücke verschwinden hier (Behälter, Ende der Anlage)'],
   ['gate', '⇤ Tor', 'Schiebetor mit Motor (auf/zu), Endlagen und Druckleiste'],
+  ['tank', '🛢 Behälter', 'Behälter mit Zuläufen, Ablass, Heizung, Rührwerk, Füllstandsmeldern und Füllstand als Analogwert'],
   ['image', '🖼 Bild', 'Bild (.svg, .png, .bmp, .jpg) als festes Teil, Fläche oder Werkzeug – z. B. aus PLC-Lab'],
 ];
 
@@ -86,6 +87,7 @@ const NEW = {
   sensor: () => ({ w: 0.3, h: 2, in: '', kind: 'light', material: '' }),
   creator: () => ({ out: '', every: 0, object: { w: 1.5, h: 1.5, material: 'plastic' } }),
   destroyer: () => ({ w: 2, h: 2 }),
+  tank: () => ({ w: 11, h: 14, in1: '', in2: '', drain: '', heat: '', stir: '', empty: '', mid: '', full: '', temp: '', level: '', levelMax: 27648, rate: 0.05, drainRate: 0.1 }),
   gate: () => ({ w: 6, h: 3, travel: 5, speed: 2, open: '', close: '', isOpen: '', isClosed: '', bar: '' }),
 };
 
@@ -409,6 +411,20 @@ export function mountPlant(host, ctx) {
             h('button', { type: 'button', class: 'lab-mini', title: 'Wieder unter dem Trichter', onclick: () => { delete it.place; changed(); } }, '↺')));
         break;
       }
+      case 'tank':
+        rows.push(row('Zulauf 1', pick(it.in1, ['out', 'mem'], set(it, 'in1'), 'ohne')), row('Zulauf 2', pick(it.in2, ['out', 'mem'], set(it, 'in2'), 'ohne')),
+          row('Ablass', pick(it.drain, ['out', 'mem'], set(it, 'drain'), 'ohne')), row('Heizung', pick(it.heat, ['out', 'mem'], set(it, 'heat'), 'ohne')),
+          row('Rührwerk', pick(it.stir, ['out', 'mem'], set(it, 'stir'), 'ohne')),
+          row('Leer', pick(it.empty, ['in'], set(it, 'empty'), 'ohne')),
+          row('Niveau', pick(it.mid, ['in'], set(it, 'mid'), 'ohne'), ' bei ', numF(Math.round((it.midAt ?? 0.5) * 100), (v) => set(it, 'midAt')(Math.max(0, Math.min(100, v)) / 100)), ' %'),
+          row('Voll', pick(it.full, ['in'], set(it, 'full'), 'ohne'), ' bei ', numF(Math.round((it.fullAt ?? 0.95) * 100), (v) => set(it, 'fullAt')(Math.max(0, Math.min(100, v)) / 100)), ' %'),
+          row('Temperatur', pick(it.temp, ['in'], set(it, 'temp'), 'ohne'), ' ab ', numF(it.tempTarget ?? 60, set(it, 'tempTarget')), ' °C'),
+          row('Füllstand', pick(it.level, ['in'], set(it, 'level'), 'ohne'), ' 0 … ', numF(it.levelMax ?? 27648, set(it, 'levelMax')), ' (Analogwert)'),
+          row('Zulauf', numF(Math.round((it.rate ?? 0.05) * 1000) / 10, (v) => set(it, 'rate')(Math.max(0, v) / 100)), ' %/s · Ablass ', numF(Math.round((it.drainRate ?? 0.1) * 1000) / 10, (v) => set(it, 'drainRate')(Math.max(0, v) / 100)), ' %/s'),
+          row('Heizen', numF(it.heatRate ?? 5, set(it, 'heatRate')), ' K/s'),
+          h('div', { class: 'lab-hint', text: 'Voll mit 0 (Öffner) stellst du in der Zuordnungstabelle ein. Der Füllstand kommt als Zahl, z. B. iFuellstand >= 6912 für 25 %.' }),
+          sizeRow(), row('Beschriftung', field(it.label ?? '', set(it, 'label'), { size: 12 })));
+        break;
       case 'destroyer':
         rows.push(sizeRow());
         break;

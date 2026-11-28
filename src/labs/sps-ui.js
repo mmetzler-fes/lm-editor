@@ -11,7 +11,7 @@
 
 import { spsSvg, spsInit, spsCycle, spsCheck, spsInputSignal, spsFlat, spsLocate, spsGraph, spsSortIo, spsNextAddr, spsInsertIo, spsRenumber, SPS_QUALIFIERS, SPS_TIMED } from './lab-core.js';
 import { h, field } from './labs.js';
-import { plantInit, plantStep, plantInputs, plantInputNames, plantUpgrade } from './plant-core.js';
+import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
 import { mountPlant } from './plant-ui.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -64,8 +64,10 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   const inputs = () => {
     const fromPlant = st.plant && world ? plantInputs(st.plant, world) : {};
     const byPlant = st.plant ? plantInputNames(st.plant) : new Set();
+    const analog = st.plant ? plantAnalogNames(st.plant) : new Set();
     return Object.fromEntries(io().filter((x) => x.kind === 'in' && x.name).map((x) => {
       const n = String(x.name).trim();
+      if (analog.has(n)) return [n, Number(fromPlant[n]) || 0]; // Analogwert (z. B. Füllstand): Zahl
       // Auch Sensoren und Endlagen der Anlage richten sich nach der Kontaktart (Öffner: betätigt = 0).
       return [n, byPlant.has(n) ? spsInputSignal(x, !!fromPlant[n]) : spsInputSignal(x, !!pressed[x.id])];
     }));
@@ -161,6 +163,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       const v = rt ? rt.vars[l.dataset.lamp] : 0;
       l.classList.toggle('sps-on', !!v);
     });
+    panel.querySelectorAll('[data-num]').forEach((l) => { l.textContent = rt ? String(rt.vars[l.dataset.num] ?? 0) : '–'; });
   }
 
   // ---------- Bearbeiten in der Grafik (kleines Feld an der angetippten Stelle) ----------
@@ -341,7 +344,9 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       const dup = name && names.has(name);
       names.add(name);
       let control;
-      if (x.kind === 'in' && st.plant && plantInputNames(st.plant).has(name)) {
+      if (x.kind === 'in' && st.plant && plantAnalogNames(st.plant).has(name)) {
+        control = h('span', { class: 'sps-num', 'data-num': name, title: 'Analogwert von der Anlage' }, '–');
+      } else if (x.kind === 'in' && st.plant && plantInputNames(st.plant).has(name)) {
         control = h('span', { class: 'sps-lamp', 'data-lamp': name, title: 'Kommt von der Anlage (Sensor bzw. Endlage)' });
       } else if (x.kind === 'in') {
         control = h('button', { type: 'button', class: `lab-mini sps-key${pressed[x.id] ? ' lab-on' : ''}`, title: x.contact === 'latch' ? 'Antippen: einrasten / lösen' : 'Gedrückt halten = betätigt' }, x.contact === 'NC' ? '⊣/⊢' : x.contact === 'latch' ? '⇅' : '⊣⊢');

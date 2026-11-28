@@ -1414,7 +1414,7 @@ export function spsCycle(st, rt, inputs, dt) {
     if (byName.has(name)) return rt.active.includes(byName.get(name).id) ? 1 : 0;
     // Zeitglied (oder jede Variable) mit .Q: ihr Ausgang – z. B. tonT1.Q nach „D T#3s tonT1“.
     if (/\.Q$/i.test(name) && known.has(name.slice(0, -2))) return rt.vars[name.slice(0, -2)] ? 1 : 0;
-    if (name in inputs) return inputs[name] ? 1 : 0;
+    if (name in inputs) { const v = inputs[name]; return typeof v === 'number' ? v : v ? 1 : 0; } // Zahl: Analogwert
     if (known.has(name)) return rt.vars[name] ? 1 : 0;
     throw new LabError(`„${name}“ steht nicht in der Zuordnungstabelle`);
   };

@@ -40,6 +40,8 @@
 // Ablauf: world = plantInit(plant); je Zyklus plantStep(plant, world, ausgänge, dt) und
 // plantInputs(plant, world) → Eingänge (Sensoren, Endlagen der Zylinder).
 
+import { IMG_FLANGING_TOOL } from './plant-images.js';
+
 export const PLANT_TYPES = ['button', 'lamp', 'conveyor', 'cylinder', 'object', 'sensor', 'creator', 'destroyer', 'gate'];
 export const PLANT_MATERIALS = [['metal', 'Metall'], ['plastic', 'Kunststoff'], ['wood', 'Holz']];
 export const GRAVITY = 40;
@@ -547,16 +549,17 @@ export function plantFlanging() {
     v: 2, w: 19, h: 15.5,
     items: [
       { id: 'sf1', type: 'button', x: 1, y: 1, in: 'SF1', label: 'SF1' },
-      { id: 'init', type: 'button', x: 1, y: 3.6, in: 'INIT', label: 'INIT' },
-      { id: 'pf1', type: 'lamp', x: 3.4, y: 1.1, out: 'PF1', color: 'yellow', label: 'PF1' },
+      { id: 'init', type: 'button', x: 3, y: 1, in: 'INIT', label: 'INIT' },
+      { id: 'pf1', type: 'lamp', x: 5.4, y: 1, out: 'PF1', color: 'yellow', label: 'PF1' },
       { id: 'basis', type: 'object', x: 6, y: 14, w: 9, h: 0.8, fixed: true, color: '#94a3b8' },
       { id: 'backe', type: 'object', x: 8.4, y: 9.5, w: 1, h: 4.5, fixed: true, color: '#1f2937' },
       { id: 'rohr', type: 'object', x: 9.4, y: 5.7, ...tube },
       { id: 'bg1', type: 'sensor', x: 10.4, y: 12.8, w: 0.6, h: 0.8, in: 'BG1', kind: 'prox' },
       { id: 'mm1', type: 'cylinder', x: 12.5, y: 11.25, dir: 'left', stroke: 1.5, speed: 2, out: 'QM11', ret: 'QM12', home: 'BG11', ext: 'BG12', label: 'MM1' },
-      { id: 'mm2', type: 'cylinder', x: 4.4, y: 5, dir: 'right', stroke: 2, speed: 2, startExt: true, plate: 0.4, plateThick: 2, out: 'QM22', ret: 'QM21', home: 'BG21', ext: 'BG22', label: 'MM2 Anschlag' },
-      { id: 'mm3', type: 'cylinder', x: 9.5, y: 1.9, dir: 'down', stroke: 1, speed: 1.5, out: 'QM31', home: 'BG31', ext: 'BG32', label: 'MM3' },
-      { id: 'mm4', type: 'cylinder', x: 12.2, y: 3.9, dir: 'left', stroke: 1.4, speed: 1.5, mount: 'mm3', plate: 0.6, plateThick: 2.4, out: 'QM41', ret: 'QM42', home: 'BG41', ext: 'BG42', label: 'MM4 Bördelformen' },
+      { id: 'mm2', type: 'cylinder', x: 2.4, y: 5, dir: 'right', stroke: 3, speed: 2, startExt: true, plate: 0.4, plateThick: 1.5, out: 'QM22', ret: 'QM21', home: 'BG21', ext: 'BG22', label: 'MM2 Anschlag' },
+      { id: 'mm3', type: 'cylinder', x: 9.5, y: 1.7, dir: 'down', stroke: 1.2, speed: 1.5, out: 'QM31', home: 'BG31', ext: 'BG32', label: 'MM3' },
+      // Werkzeugbild als Kolbenplatte: Stempel 1 in Grundstellung, Stempel 2 ausgefahren über der Rohrmitte.
+      { id: 'mm4', type: 'cylinder', x: 12.752, y: 3.8, dir: 'left', stroke: 1.4, speed: 1.5, mount: 'mm3', plate: 0.8, plateThick: 3.3, out: 'QM41', ret: 'QM42', home: 'BG41', ext: 'BG42', label: 'MM4 Bördelformen', plateImg: IMG_FLANGING_TOOL },
       { id: 'neu', type: 'creator', x: 15.5, y: 9, manual: true, label: 'Rohr einlegen', place: { x: 9.4, y: 5.7 }, object: tube },
     ],
   };

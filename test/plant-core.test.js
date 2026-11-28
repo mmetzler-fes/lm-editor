@@ -192,13 +192,14 @@ test('Zylinder: Grundstellung ausgefahren, Plattenmaß, Mitfahren auf einem ande
   const { plantFlanging, plantPlaced, cylinderHead } = await import('../src/labs/plant-core.js');
   const plant = plantFlanging();
   const w = plantInit(plant);
-  assert.equal(w.cyl.mm2, 2, 'MM2 startet ausgefahren');
+  assert.equal(w.cyl.mm2, 3, 'MM2 startet ausgefahren');
   assert.deepEqual(plantInputs(plant, w).BG22, 1);
-  const head2 = cylinderHead(plant.items.find((i) => i.id === 'mm2'), 2);
-  assert.deepEqual([head2.w, head2.h], [2, 0.4]);
+  const head2 = cylinderHead(plant.items.find((i) => i.id === 'mm2'), 3);
+  assert.deepEqual([head2.w, head2.h], [1.5, 0.4]);
+  assert.match(plant.items.find((i) => i.id === 'mm4').plateImg, /^data:image\/png;base64,/, 'Werkzeugbild an MM4');
   const y0 = plantPlaced(plant, w).find((i) => i.id === 'mm4').y;
   run(plant, w, { QM31: 1 }, 1);
-  assert.equal(plantPlaced(plant, w).find((i) => i.id === 'mm4').y, y0 + 1, 'MM4 fährt mit MM3 herab');
+  assert.equal(plantPlaced(plant, w).find((i) => i.id === 'mm4').y, y0 + 1.2, 'MM4 fährt mit MM3 herab');
   assert.equal(plantInputs(plant, w).BG32, 1);
 });
 

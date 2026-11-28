@@ -5,6 +5,7 @@
 // sie steht. Taster und Sensoren hängen über ihr Symbol an der Zuordnungstabelle.
 
 import { plclabUnzip, plclabRead, plclabToSps, tagTableToIo } from '../import/plclab.js';
+import { folderChildren, folderOptions, folderPath, folderSubtree, findFolder, folderCount, localLibrary } from './plant-library.js';
 import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody } from './plant-core.js';
 import { spsWalk, spsIsStep, spsInsertIo, spsNextAddr } from './lab-core.js';
 import { h, field, svgPoint } from './labs.js';
@@ -144,20 +145,12 @@ export function mountPlant(host, ctx) {
   // Eintrag: { title, description, data: { plant, io: [Zeilen der Tabelle], init?, steps?, back? } }.
   // Mitgeliefert (PLANT_EXAMPLES), eigene und geteilte (Gastgeber: window.lmPlantLibrary, sonst Browser).
 
-  /** Ablage: in LearningModules der Server, sonst dieser Browser. */
+  /** Ablage: in LearningModules der Server, sonst dieser Browser (mit Ordnern, siehe plant-library.js). */
   function store() {
     const host = globalThis.lmPlantLibrary;
     if (host && (!host.available || host.available())) return host;
     if (host) return null; // LearningModules ohne Anmeldung (Schüler): keine eigene Bibliothek
-    const KEY = 'lm_plant_library';
-    const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (_) { return []; } };
-    const write = (l) => { try { localStorage.setItem(KEY, JSON.stringify(l)); } catch (_) { throw new Error('Speichern im Browser geht nicht.'); } };
-    return {
-      local: true,
-      list: async () => read().map((x) => ({ ...x, own: true })),
-      save: async (entry) => { const l = read().filter((x) => x.id !== entry.id); const id = entry.id || uid('lib'); l.push({ ...entry, id }); write(l); return { id }; },
-      remove: async (id) => write(read().filter((x) => x.id !== id)),
-    };
+    try { return localLibrary(localStorage, uid); } catch (_) { return null; }
   }
   const builtins = () => PLANT_EXAMPLES.map((ex) => ({
     id: `builtin:${ex.key}`, title: ex.label, builtin: true,
@@ -215,39 +208,17 @@ export function mountPlant(host, ctx) {
    * TIA-Variablentabelle (.xml) – alles zusammen auswählen. Nur .xml: Symbole in die Zuordnungstabelle.
    */
   function importPlcLab() {
-    const inp = h('input', { type: 'file', multiple: true, accept: '.plclab,.xml,.bmp,.png,.jpg,.jpeg,.gif,.svg', style: { display: 'none' } });
-    inp.addEventListener('change', async () => {
-      const files = [...(inp.files || [])];
-      inp.remove();
-      if (!files.length) return;
-      try {
-        const lab = files.find((f) => /\.plclab$/i.test(f.name));
-        const xmls = files.filter((f) => /\.xml$/i.test(f.name));
-        const images = {};
-        for (const f of files.filter((x) => /\.(bmp|png|jpe?g|gif|svg)$/i.test(x.name))) {
-          const url = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r.readAsDataURL(f); });
-          images[f.name] = /\.svg$/i.test(f.name) ? url : (await toPng(url, /\.bmp$/i.test(f.name))).src; // BMP: Weiß durchsichtig, alles höchstens 800 px
-        }
-        let rows = [];
-        for (const f of xmls) rows = rows.concat(tagTableToIo(await f.text()));
-        if (!lab) {
-          if (!rows.length) { say('⚠️ Keine .plclab-Datei und keine Symbole gefunden.'); return; }
-          useRows(rows);
-          return;
-        }
-        const r = plclabToSps(plclabRead(await plclabUnzip(new Uint8Array(await lab.arrayBuffer()))), { images });
-        // Variablentabelle (.xml) ergänzt bzw. berichtigt Adressen und Kommentare
-        for (const x of rows) {
-          const have = r.io.find((y) => y.name === x.name);
-          if (have) { if (x.addr) have.addr = x.addr; if (x.desc) have.desc = x.desc; } else r.io.push(x);
-        }
-        if (plant() && !confirm(`Die jetzige Anlage durch „${lab.name}“ ersetzen?`)) return;
-        useEntry({ title: lab.name.replace(/\.plclab$/i, ''), data: { plant: r.plant, io: r.io, ...(r.init ? { init: r.init } : {}) } });
-        if (r.notes.length) say(`🏭 PLC-Lab: ${r.notes.join(' · ')}`);
-      } catch (err) { say(`⚠️ PLC-Lab-Datei: ${err.message || err}`); }
+    pickPlcFiles(async ({ labs, images, rows }) => {
+      if (!labs.length) {
+        if (!rows.length) { say('⚠️ Keine .plclab-Datei und keine Symbole gefunden.'); return; }
+        useRows(rows);
+        return;
+      }
+      const en = await plcEntry(labs[0], images, rows);
+      if (plant() && !confirm(`Die jetzige Anlage durch „${en.title}“ ersetzen?`)) return;
+      useEntry(en);
+      if (en.notes.length) say(`🏭 PLC-Lab: ${en.notes.join(' · ')}`);
     });
-    document.body.appendChild(inp);
-    inp.click();
   }
   /** Nur Symbole (Variablentabelle): fehlende Zeilen in die Zuordnungstabelle, vorhandene behalten. */
   function useRows(rows) {
@@ -262,39 +233,234 @@ export function mountPlant(host, ctx) {
     say(`📋 ${added} Symbol${added === 1 ? '' : 'e'} in die Zuordnungstabelle übernommen.`);
   }
 
-  /** 📚 Bibliothek: mitgelieferte, eigene und geteilte Anlagen. */
+  /**
+   * Bilder dazu und PLC-Lab-Dateien auswählen lassen → { labs: [File], images: { Name: data-URL }, rows }.
+   * Gemeinsam für den Einzel-Import ins Labor und den Sammel-Import in die Bibliothek.
+   */
+  function pickPlcFiles(onPicked) {
+    const inp = h('input', { type: 'file', multiple: true, accept: '.plclab,.xml,.bmp,.png,.jpg,.jpeg,.gif,.svg', style: { display: 'none' } });
+    inp.addEventListener('change', async () => {
+      const files = [...(inp.files || [])];
+      inp.remove();
+      if (!files.length) return;
+      try {
+        const images = {};
+        for (const f of files.filter((x) => /\.(bmp|png|jpe?g|gif|svg)$/i.test(x.name))) {
+          const url = await readAs(f, 'readAsDataURL');
+          images[f.name] = /\.svg$/i.test(f.name) ? url : (await toPng(url, /\.bmp$/i.test(f.name))).src;
+        }
+        let rows = [];
+        for (const f of files.filter((x) => /\.xml$/i.test(x.name))) rows = rows.concat(tagTableToIo(await f.text()));
+        await onPicked({ labs: files.filter((f) => /\.plclab$/i.test(f.name)), images, rows });
+      } catch (err) { say(`⚠️ PLC-Lab: ${err.message || err}`); }
+    });
+    document.body.appendChild(inp);
+    inp.click();
+  }
+  /** Eine .plclab-Datei → Eintrag der Bibliothek ({ title, description, data }). */
+  async function plcEntry(file, images, rows = []) {
+    const r = plclabToSps(plclabRead(await plclabUnzip(new Uint8Array(await file.arrayBuffer()))), { images });
+    for (const x of rows) {
+      const have = r.io.find((y) => y.name === x.name);
+      if (have) { if (x.addr) have.addr = x.addr; if (x.desc) have.desc = x.desc; } else r.io.push(x);
+    }
+    return { title: file.name.replace(/\.plclab$/i, ''), description: r.notes.length ? `Aus PLC-Lab: ${r.notes.join(' · ')}` : 'Aus PLC-Lab', data: { plant: r.plant, io: r.io, ...(r.init ? { init: r.init } : {}) }, notes: r.notes };
+  }
+
+  // Aufgeklappte Ordner der Bibliothek (je Browser gemerkt)
+  const OPEN_KEY = 'lm_plant_lib_open';
+  const openSet = (() => { try { return new Set(JSON.parse(localStorage.getItem(OPEN_KEY) || '[]')); } catch (_) { return new Set(); } })();
+  const keepOpen = () => { try { localStorage.setItem(OPEN_KEY, JSON.stringify([...openSet])); } catch (_) { /* egal */ } };
+
+  /** 📚 Bibliothek: mitgeliefert, meine Anlagen in Ordnern, von Kolleginnen und Kollegen (nach Ordnern). */
   async function popLibrary(e) {
     const lib = store();
-    let own = [];
-    let error = '';
-    if (lib) { try { own = await lib.list(); } catch (err) { error = err.message || String(err); } }
+    const body = h('div', { class: 'plant-lib' });
     let withSteps = false;
-    const item = (x) => h('div', { class: 'plant-lib-item' },
-      h('div', {}, h('strong', { text: x.title }),
-        x.owner ? h('span', { class: 'lab-hint', text: ` – von ${x.owner}` }) : null,
-        x.data?.steps ? h('span', { class: 'lab-hint', text: ' · mit Schrittkette' }) : null,
-        x.description ? h('div', { class: 'lab-hint', text: x.description }) : null),
-      h('div', { class: 'lab-row' },
-        h('button', { type: 'button', class: 'lab-mini', onclick: () => {
-          if (plant() && !confirm(`Die jetzige Anlage durch „${x.title}“ ersetzen?`)) return;
-          useEntry(x, withSteps);
-          closePop();
-        } }, 'Einsetzen'),
-        x.own && lib?.share ? h('button', { type: 'button', class: `lab-mini${x.shared ? ' lab-on' : ''}`, title: x.shared ? 'Für alle Lehrkräfte sichtbar – klicken: nur für mich' : 'Für alle Lehrkräfte dieses Servers sichtbar machen',
-          onclick: async () => { try { await lib.share(x.id, !x.shared); } catch (err) { say(err.message); } popLibrary(e); } }, x.shared ? '👥 geteilt' : '👤 nur ich') : null,
-        x.own ? h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Aus der Bibliothek löschen', onclick: async () => {
-          if (!confirm(`„${x.title}“ aus der Bibliothek löschen?`)) return;
-          try { await lib.remove(x.id); } catch (err) { say(err.message); }
-          popLibrary(e);
-        } }, '✕') : null));
-    const mine = own.filter((x) => x.own);
-    const others = own.filter((x) => !x.own);
+    let query = '';
+    let shareImport = false;
+    const search = h('input', { type: 'search', placeholder: '🔎 Suchen (Name, Beschreibung)', style: { width: '100%' } });
+    search.addEventListener('input', () => { query = search.value.trim().toLowerCase(); paint(); });
     openPop(e, '📚 Bibliothek der Anlagen',
       h('label', { class: 'lab-check', title: 'Nur bei Einträgen, die eine Kette enthalten' }, h('input', { type: 'checkbox', onchange: (ev) => { withSteps = ev.target.checked; } }), ' Schrittkette mit übernehmen (falls gespeichert)'),
-      h('div', { class: 'lab-label', text: 'Mitgeliefert' }), ...builtins().map(item),
-      ...(lib ? [h('div', { class: 'lab-label', text: lib.local ? 'Meine Anlagen (in diesem Browser)' : 'Meine Anlagen' }),
-        ...(mine.length ? mine.map(item) : [h('div', { class: 'lab-hint', text: error || 'Noch keine – unter ⚙ Anlage „In der Bibliothek ablegen“.' })])] : []),
-      ...(others.length ? [h('div', { class: 'lab-label', text: 'Von Kolleginnen und Kollegen' }), ...others.map(item)] : []));
+      search, body);
+    let entries = [];
+    let folders = [];
+    let error = '';
+    async function load() {
+      error = '';
+      if (lib) {
+        try { entries = await lib.list(); } catch (err) { error = err.message || String(err); entries = []; }
+        try { folders = lib.folders ? await lib.folders() : []; } catch (_) { folders = []; }
+      }
+      paint();
+    }
+    const act = async (fn) => { try { await fn(); } catch (err) { say(`⚠️ ${err.message || err}`); } await load(); };
+
+    // ---- Ziehen und Ablegen (Maus/Stift; daneben „📁 …“ zum Verschieben auf dem iPad) ----
+    const DT = 'text/x-lm-plant';
+    const dragFrom = (el, kind, id) => {
+      el.draggable = true;
+      el.addEventListener('dragstart', (ev) => { ev.dataTransfer.setData(DT, `${kind}:${id}`); ev.dataTransfer.effectAllowed = 'move'; ev.stopPropagation(); });
+    };
+    const dropOn = (el, folderId) => {
+      el.addEventListener('dragover', (ev) => { if ([...ev.dataTransfer.types].includes(DT)) { ev.preventDefault(); el.classList.add('plant-lib-drop'); } });
+      el.addEventListener('dragleave', () => el.classList.remove('plant-lib-drop'));
+      el.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        el.classList.remove('plant-lib-drop');
+        const [kind, id] = String(ev.dataTransfer.getData(DT)).split(':');
+        if (kind === 'e') act(() => lib.update(id, { folderId }));
+        else if (kind === 'f' && id !== folderId) {
+          if (folderSubtree(folders, id).has(folderId)) { say('Ein Ordner kann nicht in sich selbst liegen.'); return; }
+          act(() => lib.updateFolder(id, { parentId: folderId }));
+        }
+      });
+    };
+    /** Auswahl „Verschieben nach …“ (für Einträge und Ordner). */
+    const moveSel = (current, onPick, exclude = new Set()) => h('select', { class: 'plant-lib-move', title: 'In einen Ordner verschieben', onchange: (ev) => { const v = ev.target.value; if (v !== '__') onPick(v === '__top' ? '' : v); } },
+      h('option', { value: '__', selected: true }, '📁 …'),
+      h('option', { value: '__top', disabled: !current }, '⤒ ganz oben'),
+      ...folderOptions(folders).filter((f) => !exclude.has(f.id)).map((f) => h('option', { value: f.id, disabled: f.id === current }, `${'  '.repeat(f.depth)}${f.name}`)));
+
+    const item = (x, { path = false } = {}) => {
+      const el = h('div', { class: 'plant-lib-item' },
+        h('div', {}, h('strong', { text: x.title }),
+          x.owner ? h('span', { class: 'lab-hint', text: ` – von ${x.owner}` }) : null,
+          path && (x.folderPath || x.folderId) ? h('span', { class: 'lab-hint', text: ` · 📁 ${x.folderPath || folderPath(folders, x.folderId)}` }) : null,
+          x.data?.steps ? h('span', { class: 'lab-hint', text: ' · mit Schrittkette' }) : null,
+          x.description ? h('div', { class: 'lab-hint', text: x.description }) : null),
+        h('div', { class: 'lab-row' },
+          h('button', { type: 'button', class: 'lab-mini', onclick: () => {
+            if (plant() && !confirm(`Die jetzige Anlage durch „${x.title}“ ersetzen?`)) return;
+            useEntry(x, withSteps);
+            closePop();
+          } }, 'Einsetzen'),
+          x.own && lib?.update && !lib.local ? h('button', { type: 'button', class: `lab-mini${x.shared ? ' lab-on' : ''}`, title: x.shared ? 'Für alle Lehrkräfte sichtbar – klicken: nur für mich' : 'Für alle Lehrkräfte dieses Servers sichtbar machen',
+            onclick: () => act(() => lib.update(x.id, { shared: !x.shared })) }, x.shared ? '👥 geteilt' : '👤 nur ich') : null,
+          x.own && lib?.update ? h('button', { type: 'button', class: 'lab-mini', title: 'Umbenennen', onclick: () => { const t = prompt('Neuer Name', x.title); if (t && t.trim()) act(() => lib.update(x.id, { title: t.trim() })); } }, '✎') : null,
+          x.own && lib?.update ? moveSel(x.folderId || '', (fid) => act(() => lib.update(x.id, { folderId: fid }))) : null,
+          x.own ? h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Aus der Bibliothek löschen', onclick: () => {
+            if (!confirm(`„${x.title}“ aus der Bibliothek löschen?`)) return;
+            act(() => lib.remove(x.id));
+          } }, '✕') : null));
+      if (x.own && lib?.update) dragFrom(el, 'e', x.id);
+      return el;
+    };
+
+    /** Ordner (aufklappbar) mit Unterordnern und Einträgen. own: bearbeitbar. */
+    const folderNode = (f, kids, list, own, depth) => {
+      const key = `${own ? 'm' : 'o'}:${f.id}`;
+      const open = openSet.has(key);
+      const n = own ? folderCount(folders, list, f.id) : list.filter((x) => (x.folderPath || '').startsWith(f.path)).length;
+      const head = h('div', { class: 'plant-lib-folder', style: { paddingLeft: `${depth * 12}px` } },
+        h('button', { type: 'button', class: 'plant-lib-twisty', onclick: () => { if (open) openSet.delete(key); else openSet.add(key); keepOpen(); paint(); } }, `${open ? '▾' : '▸'} 📁 ${f.name}`),
+        h('span', { class: 'lab-hint', text: ` ${n}` }),
+        own ? h('span', { class: 'plant-lib-tools' },
+          h('button', { type: 'button', class: 'lab-mini', title: 'Unterordner anlegen', onclick: () => { const t = prompt('Name des Unterordners'); if (t && t.trim()) { openSet.add(key); keepOpen(); act(() => lib.createFolder(t.trim(), f.id)); } } }, '+📁'),
+          h('button', { type: 'button', class: 'lab-mini', title: 'Umbenennen', onclick: () => { const t = prompt('Neuer Name des Ordners', f.name); if (t && t.trim()) act(() => lib.updateFolder(f.id, { name: t.trim() })); } }, '✎'),
+          moveSel(f.parentId || '', (pid) => act(() => lib.updateFolder(f.id, { parentId: pid })), folderSubtree(folders, f.id)),
+          h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Ordner löschen – sein Inhalt rückt eine Ebene nach oben', onclick: () => { if (confirm(`Ordner „${f.name}“ löschen? Der Inhalt rückt eine Ebene nach oben.`)) act(() => lib.removeFolder(f.id)); } }, '✕')) : null);
+      if (own) { dragFrom(head, 'f', f.id); dropOn(head, f.id); }
+      const wrap = h('div', {}, head);
+      if (open) {
+        for (const c of kids.get(f.id) || []) wrap.appendChild(folderNode(c, kids, list, own, depth + 1));
+        for (const x of list.filter((y) => (own ? (y.folderId || '') === f.id : (y.folderPath || '') === f.path))) {
+          const it = item(x);
+          it.style.marginLeft = `${(depth + 1) * 12}px`;
+          wrap.appendChild(it);
+        }
+      }
+      return wrap;
+    };
+
+    function paint() {
+      const mine = entries.filter((x) => x.own);
+      const others = entries.filter((x) => !x.own);
+      const hit = (x) => !query || `${x.title} ${x.description || ''} ${x.folderPath || folderPath(folders, x.folderId)}`.toLowerCase().includes(query);
+      if (query) {
+        const all = [...builtins(), ...mine, ...others].filter(hit);
+        body.replaceChildren(h('div', { class: 'lab-label', text: `${all.length} Treffer` }), ...all.map((x) => item(x, { path: true })));
+        return;
+      }
+      const kids = folderChildren(folders);
+      const builtinOpen = openSet.has('builtin');
+      const parts = [
+        h('div', { class: 'plant-lib-folder' }, h('button', { type: 'button', class: 'plant-lib-twisty', onclick: () => { if (builtinOpen) openSet.delete('builtin'); else openSet.add('builtin'); keepOpen(); paint(); } }, `${builtinOpen ? '▾' : '▸'} 📦 Mitgeliefert`), h('span', { class: 'lab-hint', text: ` ${builtins().length}` })),
+        ...(builtinOpen ? builtins().map(item) : []),
+      ];
+      if (lib) {
+        const rootHead = h('div', { class: 'plant-lib-folder plant-lib-root' },
+          h('strong', { text: lib.local ? '🗂 Meine Anlagen (in diesem Browser)' : '🗂 Meine Anlagen' }),
+          h('span', { class: 'plant-lib-tools' },
+            h('button', { type: 'button', class: 'lab-mini', title: 'Neuen Ordner anlegen', onclick: () => { const t = prompt('Name des neuen Ordners'); if (t && t.trim()) act(() => lib.createFolder(t.trim(), '')); } }, '+📁 Ordner'),
+            h('button', { type: 'button', class: 'lab-mini', title: 'Viele PLC-Lab-Dateien auf einmal in den Ordner „PLC-Lab“ übernehmen (Bilder und TIA-.xml mit auswählen)', onclick: () => bulkPlcLab() }, '📂 PLC-Lab-Dateien…')));
+        dropOn(rootHead, '');
+        parts.push(rootHead);
+        if (!lib.local && lib.update) parts.push(h('label', { class: 'lab-check', style: { fontSize: '12px' } }, h('input', { type: 'checkbox', checked: shareImport, onchange: (ev) => { shareImport = ev.target.checked; } }), ' PLC-Lab-Dateien beim Übernehmen gleich für alle Lehrkräfte teilen'));
+        const tops = kids.get('') || [];
+        for (const f of tops) parts.push(folderNode(f, kids, mine, true, 0));
+        const loose = mine.filter((x) => !x.folderId || !folders.some((f) => f.id === x.folderId));
+        parts.push(...loose.map((x) => item(x)));
+        if (!mine.length && !tops.length) parts.push(h('div', { class: 'lab-hint', text: error || 'Noch keine – unter ⚙ Anlage „In der Bibliothek ablegen“ oder 📂 PLC-Lab-Dateien übernehmen.' }));
+      }
+      if (others.length) {
+        // Geteilte: je Lehrkraft, darin nach ihren Ordnerpfaden
+        parts.push(h('div', { class: 'lab-label', text: '👥 Von Kolleginnen und Kollegen' }));
+        const byOwner = new Map();
+        for (const x of others) { const k = x.owner || 'Kollegin/Kollege'; if (!byOwner.has(k)) byOwner.set(k, []); byOwner.get(k).push(x); }
+        for (const [owner, list] of byOwner) {
+          // Pfade → Ordnerknoten (nur zum Ansehen)
+          const pseudo = [];
+          const idOf = (path) => `p:${owner}:${path}`;
+          for (const x of list) {
+            const segs = String(x.folderPath || '').split(' / ').filter(Boolean);
+            segs.forEach((name, i) => {
+              const path = segs.slice(0, i + 1).join(' / ');
+              if (!pseudo.some((f) => f.path === path)) pseudo.push({ id: idOf(path), name, path, parentId: i ? idOf(segs.slice(0, i).join(' / ')) : '' });
+            });
+          }
+          const ok = `o:owner:${owner}`;
+          const open = openSet.has(ok);
+          parts.push(h('div', { class: 'plant-lib-folder' }, h('button', { type: 'button', class: 'plant-lib-twisty', onclick: () => { if (open) openSet.delete(ok); else openSet.add(ok); keepOpen(); paint(); } }, `${open ? '▾' : '▸'} 👤 ${owner}`), h('span', { class: 'lab-hint', text: ` ${list.length}` })));
+          if (open) {
+            const pk = folderChildren(pseudo);
+            for (const f of pk.get('') || []) parts.push(folderNode(f, pk, list, false, 1));
+            for (const x of list.filter((y) => !y.folderPath)) { const it = item(x); it.style.marginLeft = '12px'; parts.push(it); }
+          }
+        }
+      }
+      body.replaceChildren(...parts);
+    }
+
+    /** Viele PLC-Lab-Dateien → Ordner „PLC-Lab“ (gleichnamige dort werden ersetzt). */
+    function bulkPlcLab() {
+      pickPlcFiles(async ({ labs, images, rows }) => {
+        if (!labs.length) { say('⚠️ Keine .plclab-Datei ausgewählt.'); return; }
+        let folder = findFolder(folders, 'PLC-Lab', '');
+        const folderId = folder ? folder.id : (await lib.createFolder('PLC-Lab', '')).id;
+        const known = entries.filter((x) => x.own && (x.folderId || '') === folderId);
+        let ok = 0;
+        const bad = [];
+        const missing = new Set();
+        for (const [i, f] of labs.entries()) {
+          say(`📂 PLC-Lab: ${i + 1}/${labs.length} – ${f.name}`);
+          try {
+            const en = await plcEntry(f, images, rows);
+            for (const n of en.notes) { const m = /Bilder fehlen[^:]*:\s*(.*)$/.exec(n); if (m) m[1].split(', ').forEach((x) => missing.add(x)); }
+            const same = known.find((x) => x.title === en.title);
+            await lib.save({ ...(same ? { id: same.id } : {}), title: en.title, description: en.description, data: en.data, folderId, ...(!lib.local && shareImport ? { shared: true } : {}) });
+            ok++;
+          } catch (err) { bad.push(`${f.name}: ${err.message || err}`); }
+        }
+        openSet.add(`m:${folderId}`);
+        keepOpen();
+        say(`📂 ${ok} von ${labs.length} PLC-Lab-Dateien im Ordner „PLC-Lab“${!lib.local && shareImport ? ' (geteilt)' : ''}.${missing.size ? ` Bilder fehlen: ${[...missing].join(', ')}.` : ''}${bad.length ? ` Fehler: ${bad.join(' · ')}` : ''}`);
+        await load();
+      });
+    }
+
+    await load();
   }
 
   /** Die jetzige Anlage in der Bibliothek ablegen (neu oder über eine eigene gleichen Namens). */
@@ -307,17 +473,20 @@ export function mountPlant(host, ctx) {
     const desc = h('textarea', { rows: 2, placeholder: 'Kurze Beschreibung (optional)', style: { width: '100%' } });
     const steps = h('input', { type: 'checkbox' });
     const shared = h('input', { type: 'checkbox' });
+    let folders = [];
+    try { folders = lib.folders ? await lib.folders() : []; } catch (_) { /* oben */ }
+    const folderSel = h('select', {}, h('option', { value: '' }, '– oben –'), ...folderOptions(folders).map((f) => h('option', { value: f.id }, `${'  '.repeat(f.depth)}${f.name}`)));
     openPop(e, '📚 In der Bibliothek ablegen',
-      row('Name', title), desc,
+      row('Name', title), desc, folders.length ? row('Ordner', folderSel) : null,
       h('label', { class: 'lab-check', title: 'z. B. als Lehrerlösung – sonst nur Anlage und ihre Einträge der Zuordnungstabelle' }, steps, ' Schrittkette mitspeichern'),
       lib.share ? h('label', { class: 'lab-check' }, shared, ' für alle Lehrkräfte dieses Servers sichtbar') : null,
       h('div', { class: 'lab-row' }, h('button', { type: 'button', class: 'lab-btn lab-btn-primary', onclick: async () => {
         const t = title.value.trim();
         if (!t) { title.focus(); return; }
-        const same = mine.find((x) => x.title === t);
+        const same = mine.find((x) => x.title === t && (x.folderId || '') === folderSel.value);
         if (same && !confirm(`„${t}“ gibt es schon in deiner Bibliothek – überschreiben?`)) return;
         try {
-          await lib.save({ ...(same ? { id: same.id } : {}), title: t, description: desc.value.trim(), data: entryData(steps.checked), ...(lib.share ? { shared: shared.checked } : {}) });
+          await lib.save({ ...(same ? { id: same.id } : {}), title: t, description: desc.value.trim(), data: entryData(steps.checked), folderId: folderSel.value, ...(lib.share ? { shared: shared.checked } : {}) });
           say(`📚 „${t}“ liegt in der Bibliothek.`);
           closePop();
         } catch (err) { say(`⚠️ ${err.message || err}`); }

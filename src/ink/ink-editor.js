@@ -295,7 +295,7 @@ export async function closeInkEditor() {
 /** Ist gerade ein Stift-Editor offen? */
 export const inkEditorOpen = () => !!currentClose;
 
-export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = null, solutions = false, paper = null, store = null, actions = [], onClose = null, laser = solutions, side = null, noExport = false, fit = null }) {
+export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = null, solutions = false, variant = 'blatt', paper = null, store = null, actions = [], onClose = null, laser = solutions, side = null, noExport = false, fit = null }) {
   const storeKey = `ink:${key}`;
   const saved = store ? await store.load() : await dbGet(storeKey);
   const doc = saved?.v === 1 ? saved : { v: 1, bg: paper ? 'paper' : loadPdf ? 'pdf' : 'karo', pages: [{ items: [] }] };
@@ -318,7 +318,8 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
     blocks: new Set(), // gewählte Bausteine des Dokuments (nur mit paper.blockOps, also bei der Lehrkraft)
     tool: doc.bg === 'paper' ? 'select' : 'pen', color: COLORS[0], marker: MARKERS[0], widthIdx: 1, textSize: NEW_TEXT_SIZE, fieldPattern: 'karo',
     shapeKind: 'rect', shapeDash: 'solid', shapeFill: null, shapeOpacity: 1,
-    zoom: 1, variant: 'blatt',
+    // Anfangsansicht: wie im Modul-Editor gewählt (Lösung nur, wenn es den Umschalter gibt)
+    zoom: 1, variant: solutions && variant === 'loesung' ? 'loesung' : 'blatt',
     // Wie zuletzt auf diesem Gerät: Wer mit Stift, Farbe und Breite geschrieben hat, schreibt im nächsten Blatt gleich weiter.
     ...storedPen(),
     selection: null,          // { page, ids: Set }

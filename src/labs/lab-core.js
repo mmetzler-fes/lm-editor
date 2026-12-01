@@ -1639,15 +1639,56 @@ export function spsSvg(state, { active = [], vars = {}, edit = false } = {}) {
     o += text(x - 0.3, y + 0.12, condText(c), { size: 0.34, anchor: 'end', fill: c ? '#222' : '#94a3b8' });
     return `${o}</g>`;
   };
+  /** Reine UND-Verknüpfung (mind. zwei Signale, auch negiert)? → [{ name, neg }] für ein Gatter, sonst null. */
+  const gateOf = (c) => {
+    if (!String(c ?? '').trim()) return null;
+    let tree;
+    try { tree = spsParse(c); } catch { return null; }
+    const out = [];
+    const walk = (t) => {
+      if (t.op === 'AND') return walk(t.a) && walk(t.b);
+      if (t.id !== undefined) { out.push({ name: t.id, neg: false }); return true; }
+      if (t.op === 'NOT' && t.a?.id !== undefined) { out.push({ name: t.a.id, neg: true }); return true; }
+      return false;
+    };
+    return walk(tree) && out.length >= 2 ? out : null;
+  };
+  const GP = 0.42; // Abstand der Gatter-Eingänge
+  const gateH = (g) => g.length * GP + 0.2;
+  const gateW = (g) => Math.max(...g.map((x) => String(x.name).length)) * CH + 0.42 + 0.9 + 0.5 + 0.15;
+  /** Transition mit UND-Gatter links: Eingänge mit Namen (Negation als Kreis), Ausgang zum Strich. */
+  const gateMark = (x, y, c, g, attr) => {
+    const bw = 0.9;
+    const bx2 = x - 0.5;
+    const bx = bx2 - bw;
+    const h = gateH(g);
+    const by = y - h / 2;
+    let o = line(x - 0.2, y, x + 0.2, y, ink, 0.05);
+    o += `<g ${attr}${edit ? ' style="cursor:pointer"' : ''}><title>${escX(c)}</title>`;
+    if (edit) o += `<rect x="${r3(bx - gateW(g) + bw + 0.5)}" y="${r3(by - 0.1)}" width="${r3(gateW(g) + 0.2)}" height="${r3(h + 0.2)}" fill="transparent"/>`;
+    o += `<rect x="${r3(bx)}" y="${r3(by)}" width="${bw}" height="${r3(h)}" fill="#ffffff" stroke="${ink}" stroke-width="0.04"/>`;
+    o += text(bx + bw / 2, y + 0.12, '&', { size: 0.36, anchor: 'middle' });
+    o += line(bx2, y, x - 0.2, y, ink, 0.03);
+    g.forEach((inp, i) => {
+      const iy = by + 0.1 + GP / 2 + i * GP;
+      const end = inp.neg ? bx - 0.16 : bx;
+      o += line(bx - 0.35, iy, end, iy, ink, 0.03);
+      if (inp.neg) o += `<circle cx="${r3(bx - 0.08)}" cy="${r3(iy)}" r="0.08" fill="#ffffff" stroke="${ink}" stroke-width="0.03"/>`;
+      o += text(bx - 0.42, iy + 0.11, String(inp.name), { size: 0.32, anchor: 'end', fill: '#222' });
+    });
+    return `${o}</g>`;
+  };
   const jumpMark = (x, y, name) => arrow(x, y, x, y + 0.5, ink, 0.03, 0.15) + text(x + 0.15, y + 0.5, String(name ?? ''), { size: 0.3, fill: '#444' });
 
   // Jedes Teil: { w, h, cx, draw(ox, oy) } – die Linie kommt bei (ox+cx, oy) an und geht bei (ox+cx, oy+h) weiter.
   function stepBox(s) {
     const own = graph.uses.has(s.id);
     const hh = Math.max(SH, blockH(s));
-    const L = SW / 2 + (own ? Math.max(1.2, tw(condText(s.trans))) : 0.3);
+    const gate = own ? gateOf(s.trans) : null;
+    const TRs = gate ? Math.max(TR, gateH(gate) + 0.4) : TR;
+    const L = SW / 2 + (own ? Math.max(1.2, gate ? gateW(gate) : tw(condText(s.trans))) : 0.3);
     const R = SW / 2 + ((s.actions || []).length ? 0.45 + AW + (edit ? 0.7 : 0.1) : (edit ? 0.8 : 0.2));
-    const H = hh + (own ? TR : 0.45);
+    const H = hh + (own ? TRs : 0.45);
     return {
       w: L + R, h: H, cx: L,
       draw(ox, oy) {
@@ -1664,8 +1705,8 @@ export function spsSvg(state, { active = [], vars = {}, edit = false } = {}) {
         o += '</g>';
         o += line(cx, sy + SH, cx, oy + H, ink, 0.03);
         if (own) {
-          const ty = oy + hh + TR / 2;
-          o += transMark(cx, ty, s.trans, `data-trans="${escX(s.id)}"`);
+          const ty = oy + hh + TRs / 2;
+          o += gate ? gateMark(cx, ty, s.trans, gate, `data-trans="${escX(s.id)}"`) : transMark(cx, ty, s.trans, `data-trans="${escX(s.id)}"`);
           o += plus(cx + 0.55, ty, `data-add-step="${escX(s.id)}"`, 'Einfügen: Schritt danach oder Verzweigung');
         } else o += plus(cx + 0.55, oy + hh + 0.22, `data-add-step="${escX(s.id)}"`, 'Einfügen: Schritt danach oder Verzweigung');
         // Aktionsblock

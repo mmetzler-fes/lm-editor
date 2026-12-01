@@ -91,3 +91,12 @@ test('Namen mit Ziffer vorn (1B1, 2M1) in Bedingungen', async () => {
   assert.deepEqual(spsParse('1B1 AND NOT 2B2'), { op: 'AND', a: { id: '1B1' }, b: { op: 'NOT', a: { id: '2B2' } } });
   assert.deepEqual(spsParse('x >= 12'), { op: '>=', a: { id: 'x' }, b: { num: 12 } });
 });
+
+test('Kette als Bild: reine UND-Bedingung als Gatter mit Negationskreisen', async () => {
+  const { spsSvg } = await import('../src/labs/lab-core.js');
+  const st = { io: [], steps: [{ id: 'a', name: 'S_1', initial: true, trans: 'B1 AND NOT B2 AND B3' }, { id: 'b', name: 'S_2', trans: 'B1 OR B2' }] };
+  const svg = spsSvg(st);
+  assert.equal((svg.match(/>&amp;</g) || []).length, 1, 'ein Gatter (nur für die UND-Bedingung)');
+  assert.equal((svg.match(/<circle/g) || []).length, 1, 'ein negierter Eingang');
+  assert.match(svg, /B1 OR B2/);
+});

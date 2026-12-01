@@ -186,6 +186,9 @@ export function showContextMenu(x, y, items) {
   const onScroll = (e) => { if (!menus.some((m) => m.contains(e.target))) close(); };
 
   const place = (menu, px, py, alt = null) => {
+    // Höher als das Fenster: scrollen (auch wenn ein älteres Stylesheet im Zwischenspeicher liegt).
+    menu.style.maxHeight = 'calc(100vh - 8px)';
+    menu.style.overflowY = 'auto';
     const r = menu.getBoundingClientRect();
     let left = px;
     // Kein Platz rechts: links neben dem Elternmenü.

@@ -549,7 +549,10 @@ export function mountTiptapSurface(box, host) {
     if (e.shiftKey) return; // Menü des Browsers
     e.preventDefault();
     const atom = e.target.closest?.('[data-pm-atom]');
+    const head = !atom && e.target.closest?.('[data-pm="heading"]');
     if (atom) pm.selectAt(pm.posOfDom(atom));
+    // Überschrift (auch ihre Nummer oder die Punkte): Schreibmarke in den Titel – sonst bliebe z. B. ein gewähltes Karo gewählt.
+    else if (head) pm.placeInHeading(head, e.clientX, e.clientY);
     else pm.placeAt(e.clientX, e.clientY);
     const fields = fieldEntries();
     const entries = [

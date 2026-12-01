@@ -1224,6 +1224,26 @@ export function createPmEditor(element, spec, host = {}) {
       if (!at || (at.pos >= state.selection.from && at.pos <= state.selection.to && !state.selection.empty)) return;
       view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(at.pos))));
     },
+    /** Rechtsklick auf eine Überschrift: Schreibmarke an die Maus, wenn sie im Titel landet, sonst an dessen Ende. */
+    placeInHeading(dom, x, y) {
+      const { view, state } = editor;
+      const start = view.posAtDOM(dom, 0);
+      const inHeading = (p) => {
+        const $p = state.doc.resolve(Math.max(0, Math.min(p, state.doc.content.size)));
+        const d = [...Array($p.depth + 1).keys()].reverse().find((k) => $p.node(k).type.name === 'heading');
+        return d === undefined ? null : { $s: $p, depth: d };
+      };
+      // posAtDOM liefert je nach NodeView die Stelle vor oder in der Überschrift.
+      const hit = inHeading(start) || inHeading(start + 1);
+      const $s = hit?.$s;
+      const depth = hit?.depth;
+      if (depth === undefined) { this.placeAt(x, y); return; }
+      const from = $s.start(depth);
+      const to = $s.end(depth);
+      const at = view.posAtCoords({ left: x, top: y });
+      const pos = at && at.pos >= from && at.pos <= to ? at.pos : to;
+      view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos)));
+    },
     /** Position des Bausteins, zu dem `el` (NodeView) gehört. */
     posOfDom: (el) => editor.view.posAtDOM(el, 0),
     /**

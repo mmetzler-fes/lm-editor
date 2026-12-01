@@ -411,18 +411,27 @@ export function mountTiptapSurface(box, host) {
   };
 
   /** ¶-Dialog aus dem alten Editor: arbeitet auf einem Element, das danach wieder zu Feldern wird. */
-  const paragraphDialog = () => {
-    // An einer Aufgabe bzw. Teilaufgabe: ihre Punkte (Klassenarbeit, Auswertung nach Punkten).
+  /** Aufgabe bzw. Teilaufgabe an der Schreibmarke – oder null. */
+  const taskHead = () => {
     const head = pm.enclosing('heading');
-    if (head && ['task', 'subtask'].includes(head.node.attrs.role)) {
+    return head && ['task', 'subtask'].includes(head.node.attrs.role) ? head : null;
+  };
+  /** Punkte einer Aufgabe (Klassenarbeit, Auswertung nach Punkten, {{PUNKTE}} der Vorlage). */
+  const pointsDialog = () => {
+    const head = taskHead();
+    if (!head) return;
+    {
       const cur = head.node.attrs.points;
       const typed = window.prompt('Punkte dieser Aufgabe (leer: keine). Ihre Quizze teilen sich die Punkte in der Auswertung.', cur ? String(cur).replace('.', ',') : '');
       if (typed === null) return;
       const n = Number(typed.trim().replace(',', '.'));
       if (typed.trim() && !(n > 0 && n <= 1000)) { host.status('Punkte: eine Zahl über 0, z. B. 4 oder 1,5.'); return; }
       pm.updateAttrsAt(head.pos, { points: typed.trim() ? Math.round(n * 100) / 100 : null });
-      return;
     }
+  };
+  const paragraphDialog = () => {
+    // An einer Aufgabe bzw. Teilaufgabe: ihre Punkte.
+    if (taskHead()) { pointsDialog(); return; }
     const at = pm.paragraphAttrs();
     if (!at) { host.status('¶ gilt für Absätze und Listen.'); return; }
     const isList = at.node.type.name !== 'paragraph';
@@ -547,6 +556,7 @@ export function mountTiptapSurface(box, host) {
       ...atomEntries(),
       ...(pm.inTable() ? [...tableMenu(), '-'] : []),
       ...fields, ...(fields.length ? ['-'] : []),
+      ...(taskHead() ? [{ label: `🏅 Punkte der Aufgabe …${Number(taskHead().node.attrs.points) > 0 ? ` (${String(taskHead().node.attrs.points).replace('.', ',')})` : ''}`, onClick: pointsDialog }] : []),
       ...(pm.paragraphAttrs() ? [{ label: '¶ Absatz …', onClick: paragraphDialog }] : []),
       ...(pm.editor.state.selection.$from.parent.isTextblock ? [{ label: 'Ω Sonderzeichen …', onClick: specialChars }] : []),
       ...(pm.editor.state.selection.$from.parent.isTextblock && host.imageFromFile ? [{ label: '🖼 Bild im Text …', onClick: insertInlineImage }] : []),

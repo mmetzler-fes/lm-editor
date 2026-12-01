@@ -12,7 +12,7 @@ import {
 import { KARO_MAX_WIDTH_CM, INLINE_MATH_SOURCE, latexToMathml, tableLineStyle, TEXT_WIDTH_CM, equalWidths, parseSlashCommand, parseUnicodeEscape, headingNumber } from '../doc/docspec.js';
 import { widgetHtml } from '../doc/docspec-html.js';
 import { isInlinePaste, pasteToSpec } from '../doc/paste.js';
-import { LOCAL_IMG, replaceLocalImages } from '../doc/rtf-images.js';
+import { LOCAL_IMG, replaceLocalImages, drawWmf } from '../doc/rtf-images.js';
 import { pmExtensions } from '../doc/pm-tiptap.js';
 import { pmToSpec, specToPm, textToInline } from '../doc/pm-convert.js';
 import { pmToMarkdown } from '../doc/pm-markdown.js';
@@ -948,16 +948,25 @@ export function createPmEditor(element, spec, host = {}) {
   }
 
   /** Bild aus dem RTF → PNG, abgelegt wie ein hineingezogenes Bild (sonst als data:-Adresse). */
-  async function pictureSrc({ type, bytes }) {
+  async function pictureSrc({ type, bytes, wmf, widthPx, heightPx }) {
     let blob = new Blob([bytes], { type });
-    if (type === 'image/bmp') {
+    if (wmf?.ops.length) {
+      // Doppelte Auflösung, damit Linien und Schrift scharf bleiben.
+      const ratio = wmf.win.w && wmf.win.h ? wmf.win.h / wmf.win.w : 0.6;
+      const width = Math.min(2400, Math.max(400, (widthPx || 500) * 2));
+      const height = Math.round(width * (widthPx && heightPx ? heightPx / widthPx : ratio));
+      const canvas = Object.assign(document.createElement('canvas'), { width, height });
+      await drawWmf(canvas.getContext('2d'), wmf, width, height, (b) => createImageBitmap(new Blob([b], { type: 'image/bmp' })));
+      blob = await new Promise((ok) => canvas.toBlob(ok, 'image/png'));
+      type = 'image/png';
+    } else if (type === 'image/bmp') {
       const bmp = await createImageBitmap(blob);
       const canvas = Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
       canvas.getContext('2d').drawImage(bmp, 0, 0);
       blob = await new Promise((ok) => canvas.toBlob(ok, 'image/png'));
       type = 'image/png';
     }
-    const file = new File([blob], `bild.${type === 'image/jpeg' ? 'jpg' : 'png'}`, { type });
+    const file = new File([blob], `eingefuegt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}.${type === 'image/jpeg' ? 'jpg' : 'png'}`, { type });
     const block = host.imageFromFile ? await host.imageFromFile(file) : null;
     if (block?.src) return block.src;
     return new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(file); });

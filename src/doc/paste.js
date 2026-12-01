@@ -72,7 +72,7 @@ export function pasteSource({ text = '', html = '' }) {
   return { html: looksLikeMarkdown(plain) ? markdownToHtml(plain) : plainToHtml(plain), fromWeb: false };
 }
 
-const KEEP_ATTRS = new Set(['href', 'src', 'alt', 'colspan', 'rowspan']);
+const KEEP_ATTRS = new Set(['href', 'src', 'alt', 'colspan', 'rowspan', 'width']);
 const BLOCK_TAG = /^(P|H[1-6]|UL|OL|TABLE|DIV|FIGURE|PRE|HR)$/;
 
 /** Text zwischen Absätzen eines Behälters in eigene Absätze fassen – sonst ginge er unterwegs verloren. */
@@ -157,6 +157,16 @@ export function cleanPastedHtml(html) {
     if ((tag === 'B' && el.style.fontWeight === 'normal') || tag.includes(':')) { el.replaceWith(...el.childNodes); continue; }
     for (const a of [...el.attributes]) if (!KEEP_ATTRS.has(a.name)) el.removeAttribute(a.name);
   }
+  // Zeilenumbruch am Ende eines Absatzes (LibreOffice: <img …><br/>) wäre ein sichtbares „\“.
+  body.querySelectorAll('br').forEach((br) => {
+    let n = br.nextSibling;
+    while (n && n.nodeType === 3 && !n.nodeValue.trim()) n = n.nextSibling;
+    if (!n && /^(P|LI|TD|TH|H[1-6]|DIV)$/.test(br.parentElement?.tagName || '')) br.remove();
+  });
+  // Leere Absätze weg – schon vor dem Auflösen, sonst würden sie in Zellen zu Zeilenumbrüchen.
+  body.querySelectorAll('p').forEach((n) => {
+    if (!n.textContent.replace(/ /g, ' ').trim() && !n.querySelector('img, table, .ds-math')) n.remove();
+  });
   flattenContainers(body, doc);
   shiftHeadings(body, doc);
   body.querySelectorAll('p').forEach((n) => {

@@ -54,6 +54,117 @@ function wmfBitmap(b) {
   return best?.bmp || null;
 }
 
+const rgb = (lo, hi) => `rgb(${lo & 255},${(lo >> 8) & 255},${hi & 255})`;
+
+/**
+ * WMF → Zeichenliste: { win: {x, y, w, h}, ops: [...] } in logischen Einheiten.
+ * ops: { k: 'img', bmp, x, y, w, h } · { k: 'poly', pts, closed, stroke, fill, lw } · { k: 'text', x, y, s, size, font, color, align }.
+ * Nur was LibreOffice und Word für Zeichnungen schreiben; Masken (SRCPAINT) bleiben weg.
+ */
+export function wmfOps(b) {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let off = dv.getUint32(0, true) === 0x9ac6cdd7 ? 22 : 0;
+  off += dv.getUint16(off + 2, true) * 2;
+  const win = { x: 0, y: 0, w: 0, h: 0 };
+  const objs = [];
+  const st = { pen: { style: 0, w: 1, color: 'rgb(0,0,0)' }, brush: { style: 0, color: 'rgb(255,255,255)' }, font: { size: 12, face: 'Arial', weight: 400, italic: false }, color: 'rgb(0,0,0)', align: 0, pos: [0, 0] };
+  const stack = [];
+  const ops = [];
+  const add = (o) => { const i = objs.findIndex((x) => x === undefined); if (i < 0) objs.push(o); else objs[i] = o; };
+  const pen = () => (st.pen.style === 5 ? null : st.pen.color);
+  const fill = () => (st.brush.style === 1 ? null : st.brush.color);
+  const lw = () => Math.max(1, st.pen.w);
+  while (off + 6 <= b.length) {
+    const size = dv.getUint32(off, true);
+    const fn = dv.getUint16(off + 4, true);
+    if (size < 3 || fn === 0) break;
+    const end = Math.min(b.length, off + size * 2);
+    const p = off + 6;
+    const w = (i) => dv.getInt16(p + i * 2, true);
+    const uw = (i) => dv.getUint16(p + i * 2, true);
+    switch (fn) {
+      case 0x020b: win.y = w(0); win.x = w(1); break;
+      case 0x020c: win.h = w(0); win.w = w(1); break;
+      case 0x02fa: add({ t: 'pen', style: uw(0) & 15, w: w(1), color: rgb(uw(3), uw(4)) }); break;
+      case 0x02fc: add({ t: 'brush', style: uw(0), color: rgb(uw(1), uw(2)) }); break;
+      case 0x02fb: {
+        let face = '';
+        for (let i = p + 18; i < end && b[i]; i++) face += String.fromCharCode(b[i]);
+        add({ t: 'font', size: Math.abs(w(0)), weight: w(4), italic: !!(uw(5) & 255), face: face || 'Arial' });
+        break;
+      }
+      case 0x00f7: case 0x0142: add({ t: 'other' }); break; // Palette, Muster
+      case 0x012d: { const o = objs[uw(0)]; if (o?.t === 'pen') st.pen = o; else if (o?.t === 'brush') st.brush = o; else if (o?.t === 'font') st.font = o; break; }
+      case 0x01f0: objs[uw(0)] = undefined; break;
+      case 0x0209: st.color = rgb(uw(0), uw(1)); break;
+      case 0x012e: st.align = uw(0); break;
+      case 0x001e: stack.push({ ...st }); break;
+      case 0x0127: if (stack.length) Object.assign(st, stack.pop()); break;
+      case 0x0214: st.pos = [w(1), w(0)]; break;
+      case 0x0213: ops.push({ k: 'poly', pts: [st.pos, [w(1), w(0)]], closed: false, stroke: pen(), fill: null, lw: lw() }); st.pos = [w(1), w(0)]; break;
+      case 0x0324: case 0x0325: {
+        const n = w(0);
+        const pts = [];
+        for (let i = 0; i < n; i++) pts.push([w(1 + i * 2), w(2 + i * 2)]);
+        ops.push({ k: 'poly', pts, closed: fn === 0x0324, stroke: pen(), fill: fn === 0x0324 ? fill() : null, lw: lw() });
+        break;
+      }
+      case 0x041b: { const [bt, r, t, l] = [w(0), w(1), w(2), w(3)]; ops.push({ k: 'poly', pts: [[l, t], [r, t], [r, bt], [l, bt]], closed: true, stroke: pen(), fill: fill(), lw: lw() }); break; }
+      case 0x0a32: case 0x0521: {
+        let x; let y; let n; let at;
+        if (fn === 0x0a32) { y = w(0); x = w(1); n = w(2); at = p + 8 + (uw(3) & 6 ? 8 : 0); } else { n = w(0); at = p + 2; const words = (n + 1) >> 1; y = w(1 + words); x = w(2 + words); }
+        let s = '';
+        for (let i = 0; i < n && at + i < end; i++) s += String.fromCharCode(b[at + i]);
+        try { s = new TextDecoder('windows-1252').decode(b.subarray(at, Math.min(end, at + n))); } catch { /* Latin-1 */ }
+        ops.push({ k: 'text', x, y, s, size: st.font.size, font: st.font.face, weight: st.font.weight, italic: st.font.italic, color: st.color, align: st.align });
+        break;
+      }
+      case 0x0f43: case 0x0b41: {
+        const rop = dv.getUint32(p, true);
+        const q = fn === 0x0f43 ? p + 6 : p + 4; // srcH srcW ySrc xSrc destH destW yDst xDst
+        const g = (i) => dv.getInt16(q + i * 2, true);
+        if (rop !== 0x00ee0086 && q + 16 + 40 <= end) {
+          ops.push({ k: 'img', bmp: dibToBmp(b.subarray(q + 16, end)).bmp, x: g(7), y: g(6), w: g(5), h: g(4) });
+        }
+        break;
+      }
+      default: break;
+    }
+    off = end;
+  }
+  return { win, ops };
+}
+
+/** Zeichenliste auf eine 2D-Fläche. `loadBmp(bytes)` → Promise<Bild> (createImageBitmap). */
+export async function drawWmf(ctx, { win, ops }, width, height, loadBmp) {
+  const sx = width / (win.w || width);
+  const sy = height / (win.h || height);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, width, height);
+  const X = (x) => (x - win.x) * sx;
+  const Y = (y) => (y - win.y) * sy;
+  for (const o of ops) {
+    if (o.k === 'img') {
+      const im = await loadBmp(o.bmp).catch(() => null);
+      if (im) ctx.drawImage(im, X(o.x), Y(o.y), o.w * sx, o.h * sy);
+    } else if (o.k === 'poly' && o.pts.length) {
+      ctx.beginPath();
+      o.pts.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
+      if (o.closed) ctx.closePath();
+      if (o.fill) { ctx.fillStyle = o.fill; ctx.fill(); }
+      if (o.stroke) { ctx.strokeStyle = o.stroke; ctx.lineWidth = Math.max(1, o.lw * sx); ctx.stroke(); }
+    } else if (o.k === 'text') {
+      ctx.fillStyle = o.color;
+      ctx.font = `${o.italic ? 'italic ' : ''}${o.weight >= 600 ? 'bold ' : ''}${Math.max(1, o.size * sy)}px "${o.font}", sans-serif`;
+      const v = o.align & 24;
+      ctx.textBaseline = v === 24 ? 'alphabetic' : v === 8 ? 'bottom' : 'top';
+      const h = o.align & 6;
+      ctx.textAlign = h === 6 ? 'center' : h === 2 ? 'right' : 'left';
+      ctx.fillText(o.s, X(o.x), Y(o.y));
+    }
+  }
+}
+
 /** EMF → Bitmap aus EMR_STRETCHDIBITS / EMR_STRETCHBLT / EMR_BITBLT (größte Farbtiefe). */
 function emfBitmap(b) {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
@@ -117,7 +228,13 @@ export function rtfPictures(rtf) {
     try {
       if (words.includes('\\pngblip')) pic = { type: 'image/png', bytes };
       else if (/\\jpegblip/.test(flat)) pic = { type: 'image/jpeg', bytes };
-      else if (/\\wmetafile/.test(flat)) { const bmp = wmfBitmap(bytes); pic = bmp && { type: 'image/bmp', bytes: bmp }; }
+      else if (/\\wmetafile/.test(flat)) {
+        // Ganz nachzeichnen (Text und Linien über der Bitmap); die Bitmap allein bleibt als Rückfall.
+        const bmp = wmfBitmap(bytes);
+        const goal = (k) => Number((flat.match(new RegExp(`\\\\${k}(\\d+)`)) || [])[1]) || 0;
+        pic = { type: 'image/bmp', bytes: bmp || new Uint8Array(1), wmf: wmfOps(bytes), widthPx: Math.round(goal('picwgoal') / 15), heightPx: Math.round(goal('pichgoal') / 15) };
+        if (!bmp && !pic.wmf.ops.length) pic = null;
+      }
       else if (/\\emfblip/.test(flat)) { const bmp = emfBitmap(bytes); pic = bmp && { type: 'image/bmp', bytes: bmp }; }
       else if (/\\dibitmap/.test(flat)) pic = { type: 'image/bmp', bytes: dibToBmp(bytes).bmp };
     } catch { pic = null; }
@@ -137,7 +254,9 @@ export async function replaceLocalImages(html, rtf, toSrc) {
   const locals = [...String(html).matchAll(LOCAL_IMG)];
   if (!locals.length || !rtf) return html;
   const pics = rtfPictures(rtf);
-  const srcs = await Promise.all(locals.map((_, i) => (pics[i] ? toSrc(pics[i]).catch(() => null) : null)));
+  // Nacheinander: Gleichzeitiges Ablegen kann sich in die Quere kommen.
+  const srcs = [];
+  for (let i = 0; i < locals.length; i++) srcs.push(pics[i] ? await toSrc(pics[i], i).catch(() => null) : null);
   let i = 0;
   return html.replace(LOCAL_IMG, (all, head, q) => {
     const src = srcs[i++];

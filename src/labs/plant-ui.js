@@ -78,7 +78,15 @@ export function mountPlant(host, ctx) {
   const canEdit = () => !ctx.running() && (teacher || !plant()?.locked);
   let world = null;
   let vars = {};
-  let sel = null;
+  let sel = null;       // gewähltes Element (id) – oder mehrere (Array) bei Strg-Klick bzw. Gruppe
+  const selList = () => (Array.isArray(sel) ? sel : sel ? [sel] : []);
+  /** Mit Gruppe: alle Mitglieder der Gruppen der gewählten Elemente. */
+  const withGroups = (ids) => {
+    const items = plant()?.items || [];
+    const groups = new Set(items.filter((x) => ids.includes(x.id) && x.group).map((x) => x.group));
+    return items.filter((x) => ids.includes(x.id) || (x.group && groups.has(x.group))).map((x) => x.id);
+  };
+  const setSel = (ids) => { const l = withGroups(ids); sel = l.length > 1 ? l : l[0] || null; };
 
   const bar = h('div', { class: 'lab-row plant-bar' });
   const stage = h('div', { class: 'plant-stage' });
@@ -184,6 +192,15 @@ export function mountPlant(host, ctx) {
   document.addEventListener('fullscreenchange', onFsChange);
   document.addEventListener('webkitfullscreenchange', onFsChange);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isFull()) setFull(false); });
+  // Pfeiltasten (Aufbauen): Auswahl um 0,1 cm verschieben, mit Umschalt um 1 cm
+  document.addEventListener('keydown', (e) => {
+    const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!k || !canEdit() || !selList().length || !stage.isConnected || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
+    e.preventDefault();
+    const st = e.shiftKey ? 1 : 0.1;
+    for (const x of plant().items || []) if (selList().includes(x.id)) { x.x = Math.round(((x.x || 0) + k[0] * st) * 100) / 100; x.y = Math.round(((x.y || 0) + k[1] * st) * 100) / 100; }
+    changed();
+  });
 
   function renderBar() {
     const p = plant();
@@ -502,8 +519,12 @@ export function mountPlant(host, ctx) {
         break;
       default: break;
     }
+    const many = selList().length > 1;
     rows.push(h('div', { class: 'lab-row' },
-      h('button', { type: 'button', class: 'lab-mini', onclick: () => { const c = { ...JSON.parse(JSON.stringify(it)), id: uid('p'), x: (it.x || 0) + 1, y: (it.y || 0) + 1 }; p.items.push(c); sel = c.id; changed(); closePop(); } }, '⧉ Verdoppeln'),
+      many && selList().some((id) => p.items.find((x) => x.id === id && !x.group)) || (many && new Set(p.items.filter((x) => selList().includes(x.id)).map((x) => x.group)).size > 1)
+        ? h('button', { type: 'button', class: 'lab-mini', title: 'Die gewählten Elemente werden zusammen gewählt und verschoben', onclick: () => { const g = uid('g'); for (const x of p.items) if (selList().includes(x.id)) x.group = g; changed(); closePop(); say(`🔗 ${selList().length} Elemente gruppiert.`); } }, `🔗 Gruppieren (${selList().length})`) : null,
+      it.group ? h('button', { type: 'button', class: 'lab-mini', title: 'Gruppe auflösen', onclick: () => { const g = it.group; for (const x of p.items) if (x.group === g) delete x.group; sel = it.id; changed(); closePop(); } }, '⛓ Gruppe lösen') : null,
+      h('button', { type: 'button', class: 'lab-mini', onclick: () => { const c = { ...JSON.parse(JSON.stringify(it)), id: uid('p'), x: (it.x || 0) + 1, y: (it.y || 0) + 1 }; delete c.group; p.items.push(c); sel = c.id; changed(); closePop(); } }, '⧉ Verdoppeln'),
       h('button', { type: 'button', class: 'lab-mini lab-del', onclick: () => { p.items = p.items.filter((x) => x !== it); sel = null; changed(); closePop(); } }, '✕ Entfernen')));
     openPop(e, title, ...rows);
   }
@@ -743,22 +764,33 @@ export function mountPlant(host, ctx) {
     const it = (plant().items || []).find((x) => x.id === g.dataset.pit);
     if (!it) return;
     e.preventDefault();
+    // Strg/⌘-Klick: zur Auswahl hinzufügen bzw. herausnehmen (mit seiner Gruppe)
+    if (e.ctrlKey || e.metaKey) {
+      const cur = selList();
+      const mine = withGroups([it.id]);
+      setSel(cur.includes(it.id) ? cur.filter((id) => !mine.includes(id)) : [...cur, ...mine]);
+      render();
+      return;
+    }
+    if (!selList().includes(it.id)) setSel([it.id]);
     const [px, py] = svgPoint(svgEl, e);
-    drag = { it, from: [px, py], at: [it.x || 0, it.y || 0], moved: false, e };
+    const moving = (plant().items || []).filter((x) => selList().includes(x.id));
+    drag = { it, from: [px, py], at: moving.map((x) => [x, x.x || 0, x.y || 0]), moved: false, e };
     stage.setPointerCapture?.(e.pointerId);
   });
   stage.addEventListener('pointermove', (e) => {
     if (!drag) return;
     const svgEl = stage.querySelector('svg');
     const [px, py] = svgPoint(svgEl, e);
-    const dx = px - drag.from[0];
-    const dy = py - drag.from[1];
+    let dx = px - drag.from[0];
+    let dy = py - drag.from[1];
     if (!drag.moved && Math.hypot(dx, dy) < 0.15) return;
     drag.moved = true;
-    const snap = (v) => Math.round(v * 5) / 5; // Raster 0,2
-    drag.it.x = snap(drag.at[0] + dx);
-    drag.it.y = snap(drag.at[1] + dy);
-    sel = drag.it.id;
+    // Umschalt: nur waagrecht oder nur senkrecht
+    if (e.shiftKey) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
+    // Raster 0,1 für die Verschiebung (nicht für die Lage) – Abstände in der Gruppe bleiben
+    const snap = (v) => Math.round(v * 10) / 10;
+    for (const [x, x0, y0] of drag.at) { x.x = Math.round((x0 + snap(dx)) * 100) / 100; x.y = Math.round((y0 + snap(dy)) * 100) / 100; }
     stage.innerHTML = svg();
   });
   const end = (e) => {
@@ -766,7 +798,7 @@ export function mountPlant(host, ctx) {
     const d = drag;
     drag = null;
     if (d.moved) changed();
-    else { sel = d.it.id; render(); popItem(d.it, e); }
+    else { render(); popItem(d.it, e); }
   };
   stage.addEventListener('pointerup', end);
   stage.addEventListener('pointercancel', () => { if (drag?.moved) changed(); drag = null; });

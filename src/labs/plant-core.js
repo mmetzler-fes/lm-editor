@@ -31,6 +31,7 @@
 //   meldet nach dieser Zeit in der vorderen Endlage (bei anliegendem Signal) „Druck erreicht“.
 //   { type: 'gate', x, y, w, h, travel: 8, speed: 2, open: 'QM1', close: 'QM2', isOpen: 'BG1', isClosed: 'BG2',
 //     bar?: 'BG3', start?: 'closed'|'open' }                       – Schiebetor mit Motor, Druckleiste vorn
+// Gruppen (Aufbauen): group – gleiche Kennung = werden zusammen gewählt und verschoben.
 // Zylinder zusätzlich: labelSide 'flip' (Name und Endlagen auf der anderen Seite), startExt (Grundstellung ausgefahren), plate/plateThick (Kolbenplatte quer/längs),
 // mount: ID eines Zylinders, auf dem er mitfährt. Objekte: pick (im Lauf antippen = entnehmen),
 // look: 'wall' (Mauer). Erzeuger: manual (im Lauf antippen = einlegen), place: { x, y } (wohin).
@@ -1243,10 +1244,11 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
     o += `<g data-pit="${esc(it.id)}">${g}</g>`;
   }
   // Auswahl (beim Aufbauen): gestricheltes Rechteck um das Element
-  const chosen = edit && sel ? items.find((x) => x.id === sel) : null;
-  if (chosen) {
+  // Auswahl (eine id oder mehrere): je Element ein gestrichelter Rahmen; Gruppen orange
+  const selIds = edit ? (Array.isArray(sel) ? sel : sel ? [sel] : []) : [];
+  for (const chosen of items.filter((x) => selIds.includes(x.id))) {
     const { w, h: hh } = plantSize(chosen);
-    o += `<rect x="${r3((chosen.x || 0) - 0.15)}" y="${r3((chosen.y || 0) - 0.15)}" width="${r3(w + 0.3)}" height="${r3(hh + 0.3)}" fill="none" stroke="#2563eb" stroke-width="0.05" stroke-dasharray="0.2 0.12" pointer-events="none"/>`;
+    o += `<rect x="${r3((chosen.x || 0) - 0.15)}" y="${r3((chosen.y || 0) - 0.15)}" width="${r3(w + 0.3)}" height="${r3(hh + 0.3)}" fill="none" stroke="${chosen.group ? '#ea580c' : '#2563eb'}" stroke-width="0.05" stroke-dasharray="0.2 0.12" pointer-events="none"/>`;
   }
   return { w: W, h: H, defs, body: o };
 }

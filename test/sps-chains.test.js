@@ -52,3 +52,26 @@ test('Werkstück im Lauf ziehen und loslassen: hängt, dann liegt es auf dem Ban
   plantStep(plant, w, { M1: 1 }, 1);
   assert.ok(w.bodies[0].x > 11, 'liegt auf dem Band und fährt mit');
 });
+
+test('Werkstück ziehen: nicht durch das Band, hält am ausgefahrenen Stopper, gleitet an der Kante', () => {
+  const plant = { v: 2, w: 30, h: 12, items: [
+    { id: 'b', type: 'conveyor', x: 0, y: 8, w: 28, out: 'M1' },
+    { id: 'st', type: 'cylinder', look: 'hidden', ghost: true, dir: 'down', stroke: 0.6, x: 15, y: 9, out: 'STOP_AB' },
+    { id: 'stp', type: 'object', x: 15, y: 7.4, w: 0.4, h: 1.6, fixed: true, mount: 'st' }, // Stopper ragt 0,6 über das Band
+  ] };
+  const w = plantInit(plant);
+  w.bodies.push({ id: 'p', x: 2, y: 7, w: 3, h: 1, vx: 0, vy: 0, material: 'plastic', shape: 'box', on: null });
+  plantHoldBody(w, 'p', 2, 10, plant, {}); // nach unten durch das Band
+  assert.equal(w.bodies[0].y, 7, 'bleibt auf dem Band liegen');
+  plantHoldBody(w, 'p', 20, 6.9, plant, {}); // nach rechts, knapp über dem Band → am Stopper hängen
+  assert.ok(Math.abs(w.bodies[0].x - 12) < 1e-9, `x = ${w.bodies[0].x}`);
+  plantHoldBody(w, 'p', 20, 5, plant, {}); // höher ziehen: über den Stopper hinweg
+  assert.equal(w.bodies[0].x, 20);
+  plantHoldBody(w, 'p', 13, 6.9, plant, { STOP_AB: 0 }); // zurück nach links: wieder am Stopper (von rechts)
+  assert.ok(Math.abs(w.bodies[0].x - 15.4) < 1e-9, `x = ${w.bodies[0].x}`);
+  const w2 = plantInit(plant);
+  for (let i = 0; i < 20; i++) plantStep(plant, w2, { STOP_AB: 1 }, 0.1); // Stopper unten
+  w2.bodies.push({ id: 'p', x: 2, y: 7, w: 3, h: 1, vx: 0, vy: 0, material: 'plastic', shape: 'box', on: null });
+  plantHoldBody(w2, 'p', 20, 7, plant, { STOP_AB: 1 });
+  assert.equal(w2.bodies[0].x, 20, 'Stopper eingefahren: frei');
+});

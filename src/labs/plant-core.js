@@ -249,11 +249,41 @@ function newBody(world, o, x, y) {
   };
 }
 
-/** Werkstück im Lauf festhalten und verschieben (Maus/Finger): hängt in der Luft, bis es losgelassen wird. */
-export function plantHoldBody(world, bodyId, x, y) {
+/**
+ * Werkstück im Lauf festhalten und verschieben (Maus/Finger): hängt in der Luft, bis es losgelassen wird.
+ * Mit `plant`: Es fährt in kleinen Schritten zum Ziel und bleibt an Festem hängen (Band, Stopper, Zylinder,
+ * andere Teile) – waagrecht und senkrecht getrennt, also gleitet es an einer Kante entlang.
+ */
+export function plantHoldBody(world, bodyId, x, y, plant = null, out = {}) {
   const b = world?.bodies?.find((q) => q.id === bodyId);
   if (!b || !Number.isFinite(x) || !Number.isFinite(y)) return false;
-  Object.assign(b, { x, y, vx: 0, vy: 0, held: true, on: null });
+  Object.assign(b, { vx: 0, vy: 0, held: true, on: null });
+  if (!plant) { b.x = x; b.y = y; return true; }
+  const env = plantEnv(plant, world, out);
+  // Was schon jetzt überlappt (z. B. beim Anfassen), hält nicht fest – sonst klebte das Teil
+  const block = [...solids(plant, world, env), ...world.bodies.filter((q) => q !== b)].filter((q) => !overlap(b, q));
+  const hit = () => block.find((q) => overlap(b, q));
+  // In Schritten von höchstens 0,1 zum Ziel; stößt es an, bleibt es an der Kante und versucht es im nächsten
+  // Schritt wieder (schräg über einen Stopper hinweg kommt es, sobald es hoch genug ist) – bis es am Ziel ist
+  // oder nicht mehr vorankommt.
+  const step = (from, to) => Math.max(-0.1, Math.min(0.1, to - from));
+  for (let i = 0; i < 2000; i++) {
+    const x0 = b.x;
+    const y0 = b.y;
+    const sx = step(b.x, x);
+    const sy = step(b.y, y);
+    if (sx) {
+      b.x += sx;
+      const q = hit();
+      if (q) b.x = sx > 0 ? Math.max(x0, q.x - b.w) : Math.min(x0, q.x + q.w);
+    }
+    if (sy) {
+      b.y += sy;
+      const q = hit();
+      if (q) b.y = sy > 0 ? Math.max(y0, q.y - b.h) : Math.min(y0, q.y + q.h);
+    }
+    if (Math.abs(b.x - x0) < 1e-9 && Math.abs(b.y - y0) < 1e-9) break; // am Ziel oder fest
+  }
   return true;
 }
 

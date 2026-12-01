@@ -659,7 +659,7 @@ export function mountPlant(host, ctx) {
       if (!cur) return;
       const [qx, qy] = svgPoint(cur, ev);
       if (!Number.isFinite(qx) || !Number.isFinite(qy)) return;
-      plantHoldBody(world, id, qx - grab.dx, qy - grab.dy);
+      plantHoldBody(world, id, qx - grab.dx, qy - grab.dy, plant(), vars); // hält an Band, Stopper, Teilen
       render();
     };
     const finish = (drop = true) => {

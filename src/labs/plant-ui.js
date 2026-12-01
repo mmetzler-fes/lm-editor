@@ -6,7 +6,7 @@
 
 import { folderOptions } from './plant-library.js';
 import { mountPlantLibrary, plantStore, builtinEntries, pickPlcFiles, plcEntry, readAs, loadImg, toPng } from './plant-library-ui.js';
-import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody } from './plant-core.js';
+import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize } from './plant-core.js';
 import { spsWalk, spsIsStep, spsInsertIo, spsNextAddr } from './lab-core.js';
 import { h, field, svgPoint } from './labs.js';
 
@@ -699,10 +699,45 @@ export function mountPlant(host, ctx) {
   }
   stage.addEventListener('contextmenu', (e) => {
     const body = e.target.closest?.('[data-body]');
-    if (!body || !ctx.running() || !world) return;
+    if (body && ctx.running() && world) { e.preventDefault(); bodyMenu(e, body.dataset.body); return; }
+    // Aufbauen: Kontextmenü der Auswahl – Gruppieren, Gruppe auflösen, Auswahl aufheben
+    if (!canEdit()) return;
     e.preventDefault();
-    bodyMenu(e, body.dataset.body);
+    const g = e.target.closest?.('[data-pit]');
+    if (g && !selList().includes(g.dataset.pit)) { setSel([g.dataset.pit]); render(); }
+    groupMenu(e);
   });
+
+  /** Kontextmenü (Aufbauen) für die Auswahl. */
+  function groupMenu(e) {
+    const p = plant();
+    const chosen = (p?.items || []).filter((x) => selList().includes(x.id));
+    const groups = new Set(chosen.map((x) => x.group).filter(Boolean));
+    const canGroup = chosen.length > 1 && !(groups.size === 1 && chosen.every((x) => x.group));
+    openPop(e, chosen.length ? `Auswahl (${chosen.length})` : 'Anlage',
+      canGroup ? h('button', { type: 'button', class: 'lab-mini', onclick: () => { const id = uid('g'); for (const x of chosen) x.group = id; changed(); closePop(); say(`🔗 ${chosen.length} Elemente gruppiert.`); } }, `🔗 Gruppieren (${chosen.length})`) : null,
+      groups.size ? h('button', { type: 'button', class: 'lab-mini', onclick: () => { for (const x of p.items) if (groups.has(x.group)) delete x.group; changed(); closePop(); } }, '⛓ Gruppe auflösen') : null,
+      chosen.length ? h('button', { type: 'button', class: 'lab-mini', onclick: () => { sel = null; closePop(); render(); } }, 'Auswahl aufheben') : null,
+      h('div', { class: 'lab-hint', text: 'Auswahl: Umschalt + Maus ziehen (Rahmen), Strg/⌘-Klick einzeln. Verschieben: ziehen (Umschalt: nur waagrecht/senkrecht) oder Pfeiltasten.' }));
+  }
+
+  // ---------- Aufbauen: Umschalt + ziehen = Auswahlrahmen ----------
+  let band = null;
+  function startBand(e, svgEl) {
+    const [px, py] = svgPoint(svgEl, e);
+    band = { x0: px, y0: py, x1: px, y1: py };
+    stage.setPointerCapture?.(e.pointerId);
+  }
+  function paintBand() {
+    const svgEl = stage.querySelector('svg');
+    if (!svgEl || !band) return;
+    svgEl.querySelector('.plant-band')?.remove();
+    const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    r.setAttribute('class', 'plant-band');
+    const x = Math.min(band.x0, band.x1); const y = Math.min(band.y0, band.y1);
+    Object.entries({ x, y, width: Math.abs(band.x1 - band.x0), height: Math.abs(band.y1 - band.y0), fill: 'rgba(37,99,235,0.08)', stroke: '#2563eb', 'stroke-width': 0.05, 'stroke-dasharray': '0.2 0.12', 'pointer-events': 'none' }).forEach(([k, v]) => r.setAttribute(k, String(v)));
+    svgEl.appendChild(r);
+  }
 
   // ---------- Zeiger: Taster drücken, Elemente ziehen oder antippen ----------
   let drag = null;
@@ -754,6 +789,9 @@ export function mountPlant(host, ctx) {
       }
       return;
     }
+    if (e.button === 2) return; // rechte Maustaste: nur das Kontextmenü
+    // Umschalt + ziehen (Aufbauen): Auswahlrahmen – auch über Elementen und Hintergrundbildern
+    if (canEdit() && e.shiftKey && e.button === 0) { e.preventDefault(); startBand(e, svgEl); return; }
     const g = canEdit() ? e.target.closest?.('[data-pit]') : null;
     if (!g) {
       // Freie Fläche: vergrößert → Ausschnitt verschieben; sonst (Aufbauen) Auswahl aufheben
@@ -779,6 +817,12 @@ export function mountPlant(host, ctx) {
     stage.setPointerCapture?.(e.pointerId);
   });
   stage.addEventListener('pointermove', (e) => {
+    if (band) {
+      const [px, py] = svgPoint(stage.querySelector('svg'), e);
+      band.x1 = px; band.y1 = py;
+      paintBand();
+      return;
+    }
     if (!drag) return;
     const svgEl = stage.querySelector('svg');
     const [px, py] = svgPoint(svgEl, e);
@@ -794,6 +838,18 @@ export function mountPlant(host, ctx) {
     stage.innerHTML = svg();
   });
   const end = (e) => {
+    if (band) {
+      const b = band;
+      band = null;
+      const x0 = Math.min(b.x0, b.x1); const x1 = Math.max(b.x0, b.x1); const y0 = Math.min(b.y0, b.y1); const y1 = Math.max(b.y0, b.y1);
+      if (x1 - x0 > 0.1 || y1 - y0 > 0.1) {
+        const inside = (plant().items || []).filter((it) => { const s = plantSize(it); return (it.x || 0) >= x0 && (it.y || 0) >= y0 && (it.x || 0) + s.w <= x1 && (it.y || 0) + s.h <= y1; }).map((it) => it.id);
+        setSel(e.ctrlKey || e.metaKey ? [...selList(), ...inside] : inside);
+        if (inside.length) say(`${selList().length} gewählt – Rechtsklick: Gruppieren.`);
+      }
+      render();
+      return;
+    }
     if (!drag) return;
     const d = drag;
     drag = null;

@@ -140,3 +140,58 @@ test('PLC-Lab → SPS-Labor: Flüssigkeit wird zum Behälter (Zuläufe, Ablass, 
   assert.ok(!r.notes.some((n) => /Rad-Verbindung|Rechenobjekt|Rohrleitung|Flüssigkeit/.test(n)), r.notes.join(' | '));
   assert.match(r.notes.join(' '), /IM\.MW5/);
 });
+
+// ---------- Format V4 (.plclabV4, Protobuf) ----------
+function pb() {
+  const b = [];
+  const vint = (n) => { let v = BigInt.asUintN(64, BigInt(n)); do { let c = Number(v & 0x7fn); v >>= 7n; if (v) c |= 0x80; b.push(c); } while (v); };
+  const o = {
+    v: (f, n) => { vint(f * 8); vint(n); return o; },
+    d: (f, x) => { vint(f * 8 + 1); const a = new DataView(new ArrayBuffer(8)); a.setFloat64(0, x, true); b.push(...new Uint8Array(a.buffer)); return o; },
+    s: (f, x) => { const e = typeof x === 'string' ? enc.encode(x) : x; vint(f * 8 + 2); vint(e.length); b.push(...e); return o; },
+    bytes: () => new Uint8Array(b),
+  };
+  return o;
+}
+function v4File(sections) {
+  const out = [10, ...enc.encode('PLC-Lab-2D')];
+  const i32 = (n) => { const a = new DataView(new ArrayBuffer(4)); a.setInt32(0, n, true); out.push(...new Uint8Array(a.buffer)); };
+  i32(3); i32(5); i32(1);
+  for (const [t, bytes] of sections) { i32(t); i32(1); i32(bytes.length); out.push(...bytes); }
+  return new Uint8Array(out);
+}
+const brushV4 = (a, r, g, bl) => pb().s(1, pb().s(1, pb().v(1, a).v(1, r).v(1, g).v(1, bl).bytes()).bytes()).bytes();
+
+test('PLC-Lab V4: Symbole und Objekte aus Protobuf wie im alten Format', () => {
+  const symV4 = (name, bit, byte, de, en) => pb().s(1, name).s(2, pb().v(1, 17).v(2, bit).v(3, byte).v(5, 1).v(6, 1).s(7, 'System.Boolean, mscorlib').s(8, 'Kommentar').s(10, de).s(11, en).bytes()).bytes();
+  const device = pb().s(1, 'Advanced').s(2, pb().v(1, 8).s(7, pb().v(1, 8).s(2, 'Advanced').s(15, pb().s(1, symV4('S1', 3, 2, 'E', 'I')).s(1, symV4('H1', 0, 4, 'A', 'Q')).bytes()).bytes()).bytes()).bytes();
+  const devices = pb().s(1, pb().s(1, 'IM').s(2, pb().s(7, pb().v(1, 1).s(2, 'IM').bytes()).bytes()).bytes()).s(1, device).bytes();
+  const lamp = pb().v(1, 17).d(26, 0).d(27, 40).d(28, 140).d(29, 40).d(30, 40).s(31, 'Lampe').v(64, 0).v(69, -1)
+    .s(544, 'Advanced.H1').s(555, brushV4(255, 255, 27, 32)).s(636, '24FCDA48-4fba-432e-a43b-8bd6feb192da').bytes();
+  const button = pb().v(1, 16).d(27, 40).d(28, 40).d(29, 60).d(30, 60).s(488, 'Start').v(489, 0).v(491, 1).s(493, 'Advanced.S1').bytes();
+  const label = pb().v(1, 18).d(27, 120).d(28, 40).d(29, 200).d(30, 30).s(34, brushV4(255, 255, 253, 140)).s(576, 'Presse').d(593, 20).bytes();
+  const raw = v4File([[5, pb().s(12, '1.5.4.0').bytes()], [10, devices], [15, new Uint8Array()], [20, lamp], [20, button], [20, label]]);
+  const m = plclabRead(raw);
+  assert.deepEqual(m.symbols, [
+    { device: 'Advanced', name: 'S1', area: 'I', byte: 2, bit: 3, bits: 1, type: 'Boolean', comment: 'Kommentar' },
+    { device: 'Advanced', name: 'H1', area: 'Q', byte: 4, bit: 0, bits: 1, type: 'Boolean', comment: 'Kommentar' },
+  ]);
+  assert.equal(m.objects.length, 3);
+  assert.equal(m.objects[0]['SpsVisuObjData.ObjectGuid'], '24fcda48-4fba-432e-a43b-8bd6feb192da');
+  assert.equal(m.objects[0].GraphicButtonIsToggleButton, false);
+  const r = plclabToSps(m);
+  const by = (t) => r.plant.items.filter((x) => x.type === t);
+  assert.equal(by('lamp')[0].out, 'H1');
+  assert.equal(by('lamp')[0].color, 'red');
+  assert.deepEqual([by('button')[0].in, by('button')[0].label], ['S1', 'Start']);
+  const text = r.plant.items.find((x) => x.look === 'text');
+  assert.deepEqual([text.label, text.color], ['Presse', '#fffd8c']);
+  assert.deepEqual(r.io.find((x) => x.name === 'S1').addr, '%I2.3');
+});
+
+test('PLC-Lab: Endschalter auf einen Ausgang wird kein Sensor (Ausgang bleibt Ausgang)', () => {
+  const r = plclabToSps({ symbols, objects: [obj(1, 'Rechteck', 0, 0, 400, 200, { LimitSwitchPropertyOperandStr: 'Advanced.H1', ImageLowFileStr: 'Bild.png' }), obj(17, 'Lampe', 40, 40, 40, 40, { LampOperandStr: 'Advanced.H1' })] });
+  assert.ok(!r.plant.items.some((x) => x.type === 'sensor'));
+  assert.equal(r.io.find((x) => x.name === 'H1').kind, 'out');
+  assert.match(r.notes.join(' '), /Endschalter auf Ausgang H1/);
+});

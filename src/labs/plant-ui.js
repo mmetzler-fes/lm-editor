@@ -191,7 +191,7 @@ export function mountPlant(host, ctx) {
       bar.replaceChildren(
         h('button', { type: 'button', class: 'lab-btn', title: 'Mitgelieferte, eigene und geteilte Anlagen – fehlende Einträge kommen in die Zuordnungstabelle', onclick: (e) => popLibrary(e) }, '📚 Anlage aus der Bibliothek'),
         h('button', { type: 'button', class: 'lab-btn', onclick: () => { getSt().plant = plantDefault(); changed(); } }, '🏭 Leere Anlage'),
-        h('button', { type: 'button', class: 'lab-btn', title: 'PLC-Lab-Datei (.plclab) einlesen – Bilder daneben und TIA-Variablentabelle (.xml) mit auswählen', onclick: importPlcLab }, '📂 PLC-Lab-Datei…'),
+        h('button', { type: 'button', class: 'lab-btn', title: 'PLC-Lab-Datei (.plclab, .plclabV4) einlesen – Bilder daneben und TIA-Variablentabelle (.xml) mit auswählen', onclick: importPlcLab }, '📂 PLC-Lab-Datei…'),
         h('span', { class: 'lab-hint', text: 'Anlage neben der Kette: Taster, Lampen, Bänder, Zylinder, Werkstücke, Sensoren (wie in PLC-Lab).' }));
       return;
     }
@@ -519,7 +519,7 @@ export function mountPlant(host, ctx) {
       h('div', { class: 'lab-row' },
         store() ? h('button', { type: 'button', class: 'lab-mini', onclick: () => popSave(e) }, '📚 In der Bibliothek ablegen') : null,
         h('button', { type: 'button', class: 'lab-mini', onclick: () => popLibrary(e) }, '📚 Andere Anlage einsetzen'),
-        h('button', { type: 'button', class: 'lab-mini', title: 'PLC-Lab-Datei (.plclab) einlesen – Bilder daneben und TIA-Variablentabelle (.xml) mit auswählen', onclick: () => { closePop(); importPlcLab(); } }, '📂 PLC-Lab-Datei…')),
+        h('button', { type: 'button', class: 'lab-mini', title: 'PLC-Lab-Datei (.plclab, .plclabV4) einlesen – Bilder daneben und TIA-Variablentabelle (.xml) mit auswählen', onclick: () => { closePop(); importPlcLab(); } }, '📂 PLC-Lab-Datei…')),
       h('div', { class: 'lab-row' }, h('button', { type: 'button', class: 'lab-mini lab-del', onclick: () => {
         if (!confirm('Die ganze Anlage entfernen?')) return;
         delete getSt().plant;

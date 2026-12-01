@@ -61,7 +61,7 @@ export function builtinEntries() {
  * onPicked({ labs: [File], images: { Name: data-URL }, rows }).
  */
 export function pickPlcFiles(say, onPicked) {
-  const inp = h('input', { type: 'file', multiple: true, accept: '.plclab,.xml,.bmp,.png,.jpg,.jpeg,.gif,.svg', style: { display: 'none' } });
+  const inp = h('input', { type: 'file', multiple: true, accept: '.plclab,.plclabV4,.xml,.bmp,.png,.jpg,.jpeg,.gif,.svg', style: { display: 'none' } });
   inp.addEventListener('change', async () => {
     const files = [...(inp.files || [])];
     inp.remove();
@@ -74,7 +74,7 @@ export function pickPlcFiles(say, onPicked) {
       }
       let rows = [];
       for (const f of files.filter((x) => /\.xml$/i.test(x.name))) rows = rows.concat(tagTableToIo(await f.text()));
-      await onPicked({ labs: files.filter((f) => /\.plclab$/i.test(f.name)), images, rows });
+      await onPicked({ labs: files.filter((f) => /\.plclab(v4)?$/i.test(f.name)), images, rows });
     } catch (err) { say(`⚠️ PLC-Lab: ${err.message || err}`); }
   });
   document.body.appendChild(inp);
@@ -88,7 +88,7 @@ export async function plcEntry(file, images, rows = []) {
     const have = r.io.find((y) => y.name === x.name);
     if (have) { if (x.addr) have.addr = x.addr; if (x.desc) have.desc = x.desc; } else r.io.push(x);
   }
-  return { title: file.name.replace(/\.plclab$/i, ''), description: r.notes.length ? `Aus PLC-Lab: ${r.notes.join(' · ')}` : 'Aus PLC-Lab', data: { plant: r.plant, io: r.io, ...(r.init ? { init: r.init } : {}) }, notes: r.notes };
+  return { title: file.name.replace(/\.plclab(v4)?$/i, ''), description: r.notes.length ? `Aus PLC-Lab: ${r.notes.join(' · ')}` : 'Aus PLC-Lab', data: { plant: r.plant, io: r.io, ...(r.init ? { init: r.init } : {}) }, notes: r.notes };
 }
 
 // ---------- Ansicht ----------

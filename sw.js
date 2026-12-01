@@ -28,6 +28,7 @@ const CORE = [
   'src/labs/plant-library-ui.js',
   'src/import/nrbf.js',
   'src/import/plclab.js',
+  'src/import/plclab-v4.js',
   'src/labs/plant-ui.js',
   'src/doc/docspec.js',
   'src/doc/ids.js',

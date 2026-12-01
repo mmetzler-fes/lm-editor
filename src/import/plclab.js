@@ -1,6 +1,7 @@
 // ==================== PLC-Lab-Dateien (.plclab) ins SPS-Labor ====================
 //
-// Eine .plclab-Datei ist ein Zip mit einem Eintrag („PLC-Lab Zip-Entry V1.0“). Darin stehen mehrere
+// Eine .plclab-Datei ist ein Zip mit einem Eintrag („PLC-Lab Zip-Entry V1.0“). Im Format V4 (.plclabV4, PLC-Lab ab 3.5)
+// steht darin Protobuf – das liest plclab-v4.js. Im alten Format stehen darin mehrere
 // .NET-Serialisierungen (MS-NRBF, siehe nrbf.js) hintereinander: je PLC-Gerät eines (mit Symboltabelle),
 // dann die Ansicht und je Objekt der Anlage eines (SpsVisuObject).
 //
@@ -16,6 +17,7 @@
 // Anzeigen, Mehrfachschalter, Rohrleitungen, Flüssigkeiten –, steht in `notes`.
 
 import { nrbfParseAll, nrbfList } from './nrbf.js';
+import { isPlclabV4, plclabReadV4 } from './plclab-v4.js';
 
 const PX = 40; // PLC-Lab-Pixel je Einheit des SPS-Labors (≈ 1 cm)
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -89,6 +91,7 @@ const AREA = { E: 'I', I: 'I', A: 'Q', Q: 'Q', M: 'M' };
 
 /** Inhalt → { symbols: [{ device, name, area, byte, bit, bits, type, comment }], objects: [SpsVisuObject] }. */
 export function plclabRead(raw) {
+  if (isPlclabV4(raw)) return plclabReadV4(raw); // PLC-Lab ab 3.5 (.plclabV4): Protobuf statt .NET-Serialisierung
   const roots = nrbfParseAll(raw);
   const symbols = [];
   for (const d of roots.filter((r) => /DeviceStoreData$/.test(r?.$class || ''))) {
@@ -117,7 +120,7 @@ function addrOf(s) {
   return `%${s.area}${s.byte}.${s.bit ?? 0}`;
 }
 
-const guidKey = (g) => (g && typeof g === 'object' ? ['_a', '_b', '_c', '_d', '_e', '_f', '_g', '_h', '_i', '_j', '_k'].map((k) => g[k] ?? 0).join('.') : '');
+const guidKey = (g) => (typeof g === 'string' ? g : g && typeof g === 'object' ? ['_a', '_b', '_c', '_d', '_e', '_f', '_g', '_h', '_i', '_j', '_k'].map((k) => g[k] ?? 0).join('.') : '');
 const argb = (brush) => {
   const b = nrbfList(brush?.SerializeColor?.aRgbBytes);
   return b.length >= 4 ? { a: b[0], r: b[1], g: b[2], b: b[3] } : null;
@@ -381,7 +384,11 @@ export function plclabToSps(model, opts = {}) {
       case 1: case 2: case 4: { // Rechteck, Kreis, Dreieck
         const img = String(o.ImageLowFileStr || '').trim();
         if (img) needImages.add(img);
-        const sensor = sym(o.LimitSwitchPropertyOperandStr, 'in');
+        // Endschalter, der auf einen Ausgang schreibt (z. B. Hintergrundbild mit „QA1“), ist kein Sensor
+        const lsOp = String(o.LimitSwitchPropertyOperandStr ?? '').trim();
+        const lsSym = bySym.get(lsOp) || bySym.get(lsOp.replace(/^[^.]+\./, ''));
+        if (lsSym?.area === 'Q') skip(`Endschalter auf Ausgang ${lsSym.name}`);
+        const sensor = lsSym?.area === 'Q' ? '' : sym(lsOp, 'in');
         if (sensor) { items.push({ id: id('bg'), type: 'sensor', ...u, in: sensor, kind: 'prox' }); break; }
         if (o.IsDestroyer) { items.push({ id: id('ab'), type: 'destroyer', ...u }); break; }
         if (o.IsSensor && !o.IsPhysicObject) break; // unsichtbare Hilfsfläche

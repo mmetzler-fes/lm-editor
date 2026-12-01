@@ -414,7 +414,7 @@ export function mountTiptapSurface(box, host) {
   /** Aufgabe bzw. Teilaufgabe an der Schreibmarke – oder null. */
   const taskHead = () => {
     const head = pm.enclosing('heading');
-    return head && ['task', 'subtask'].includes(head.node.attrs.role) ? head : null;
+    return head && ['section', 'task', 'subtask'].includes(head.node.attrs.role) ? head : null;
   };
   /** Punkte einer Aufgabe (Klassenarbeit, Auswertung nach Punkten, {{PUNKTE}} der Vorlage). */
   const pointsDialog = () => {

@@ -83,7 +83,7 @@ export function taskPointsOf(doc) {
     let task = taskCtx;
     for (const b of Array.isArray(blocks) ? blocks : []) {
       if (!b || typeof b !== 'object') continue;
-      if (b.type === 'section') { local = inherited; task = taskCtx; } else if (b.type === 'task') { task = own(b) || inherited; local = task; } else if (b.type === 'subtask') local = own(b) || task;
+      if (b.type === 'section') { task = own(b) || taskCtx; local = task || inherited; } else if (b.type === 'task') { task = own(b) || inherited; local = task; } else if (b.type === 'subtask') local = own(b) || task;
       if (b.type === 'quiz' && b.module && local) {
         byModule.set(String(b.module), local);
         tasks.set(local.key, local);

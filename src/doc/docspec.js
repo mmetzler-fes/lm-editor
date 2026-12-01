@@ -274,6 +274,7 @@ function checkBlock(block, path, errors, inSolution, parent = '') {
   switch (type) {
     case 'section':
       need(isText(block.title) || isText(block.text), 'text (Überschrift) fehlt.');
+      if (block.points !== undefined) need(typeof block.points === 'number' && block.points > 0 && block.points <= 1000, 'points: Punkte der Aufgabe, eine Zahl über 0.');
       break;
     case 'task':
     case 'subtask':
@@ -1208,24 +1209,26 @@ function cellHtml(tag, c, ctx = null) {
 }
 
 /**
- * Gesamtpunkte eines Blatts (Klassenarbeit, {{PUNKTE}} in der Vorlage): Punkte der Aufgaben;
- * Teilaufgaben zählen nur, wenn ihre Aufgabe selbst keine Punkte hat (sonst doppelt).
+ * Gesamtpunkte eines Blatts (Klassenarbeit, {{PUNKTE}} in der Vorlage): Punkte der Abschnitte und Aufgaben;
+ * Darunterliegendes zählt nur, wenn die Ebene darüber selbst keine Punkte hat (sonst doppelt).
  * Teilaufgaben stehen verschachtelt oder als Geschwister nach der Aufgabe. 0: keine Punkte.
  */
 export function docPointsTotal(spec) {
   const ok = (p) => (typeof p === 'number' && Number.isFinite(p) && p > 0 ? p : 0);
   let total = 0;
-  const walk = (blocks, taskHas) => {
-    let has = taskHas;
+  // sec: Abschnitt hat Punkte · has: Abschnitt oder Aufgabe hat Punkte
+  const walk = (blocks, secIn, hasIn) => {
+    let sec = secIn;
+    let has = hasIn;
     for (const b of Array.isArray(blocks) ? blocks : []) {
       if (!b || typeof b !== 'object') continue;
-      if (b.type === 'section') has = taskHas;
-      if (b.type === 'task') { total += ok(b.points); has = ok(b.points) > 0; }
+      if (b.type === 'section') { total += ok(b.points); sec = ok(b.points) > 0; has = sec; }
+      if (b.type === 'task') { if (!sec) total += ok(b.points); has = sec || ok(b.points) > 0; }
       if (b.type === 'subtask' && !has) total += ok(b.points);
-      walk(b.blocks, has);
+      walk(b.blocks, sec, has);
     }
   };
-  walk(spec?.content, false);
+  walk(spec?.content, false, false);
   return Math.round(total * 100) / 100;
 }
 

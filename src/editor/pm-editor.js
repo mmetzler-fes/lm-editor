@@ -743,7 +743,7 @@ function headingView({ node }) {
     dom.appendChild(num);
     contentDOM = document.createElement('span');
     dom.appendChild(contentDOM);
-    // Punkte der Aufgabe (Klassenarbeit) – eingestellt über „¶ Absatz …“ an der Überschrift.
+    // Punkte der Aufgabe (Klassenarbeit) – Kontextmenü „Punkte der Aufgabe …“ an der Überschrift.
     pts = document.createElement('span');
     pts.className = 'ds-points';
     pts.contentEditable = 'false';

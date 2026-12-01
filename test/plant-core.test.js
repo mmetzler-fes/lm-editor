@@ -331,3 +331,22 @@ test('Logik der Anlage: Rechenobjekte, interne Merker, Takt, Tempo aus Wert', as
   assert.equal(logicEval('inrange', [1, 2, 3, null]), 1);
   assert.equal(logicEval('eq', [2, 2, null, null]), 1);
 });
+
+test('Elektromagnet an der Kolbenplatte: hält bei 1, hebt mit an, lässt bei 0 los', async () => {
+  const { plantInit, plantStep } = await import('../src/labs/plant-core.js');
+  const plant = { v: 2, w: 12, h: 10, items: [
+    { id: 't', type: 'object', fixed: true, x: 0, y: 9, w: 12, h: 0.5 },
+    { id: 'c', type: 'cylinder', x: 4.5, y: 0.8, dir: 'down', stroke: 2.5, speed: 5, out: 'Y1', magnet: 'Q1' },
+    { id: 'w', type: 'object', x: 4.2, y: 7, w: 1.6, h: 2 },
+  ] };
+  const w = plantInit(plant);
+  const run = (o, s) => { for (let i = 0; i < s * 20; i++) plantStep(plant, w, o, 0.05); };
+  run({ Y1: 1 }, 1); // Platte unten: 0,8 + 3,3 + 2,5 + 0,4 = 7 – liegt auf dem Teil
+  run({ Y1: 1, Q1: 1 }, 0.2);
+  assert.ok(w.bodies[0].mag, 'haftet');
+  run({ Q1: 1 }, 1); // einfahren (Feder), Teil kommt mit
+  assert.ok(w.bodies[0].y < 5, `angehoben: ${w.bodies[0].y}`);
+  run({}, 1); // Magnet aus: fällt auf den Tisch
+  assert.equal(w.bodies[0].mag, undefined);
+  assert.ok(Math.abs(w.bodies[0].y - 7) < 0.05, `liegt wieder: ${w.bodies[0].y}`);
+});

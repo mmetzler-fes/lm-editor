@@ -27,6 +27,8 @@
 //   nimmt mit, was mit der Mitte darauf liegt; daneben bleibt ein Teil liegen.
 // Objekte: deco (Fläche ohne Widerstand, z. B. Prüfstation, Bedienfeld), label, look: 'rim' (Felge),
 //   'text' (Textfeld: Text mittig, fontSize) bzw. 'panel' (Rahmen) – so kommen PLC-Lab-Anlagen herein.
+// Zylinder: magnet: 'Q1' – Elektromagnet an der Kolbenplatte: Bei 1 hält er ein Teil, das die Platte vorn berührt,
+//   und nimmt es mit (auch mit einem Zylinder, auf dem er sitzt); bei 0 lässt er es los (es fällt).
 // Zylinder: ghost (wirkt nicht auf Teile – z. B. Prüfzylinder von oben), press: 'BG10' mit pressDelay (s):
 //   meldet nach dieser Zeit in der vorderen Endlage (bei anliegendem Signal) „Druck erreicht“.
 //   { type: 'gate', x, y, w, h, travel: 8, speed: 2, open: 'QM1', close: 'QM2', isOpen: 'BG1', isClosed: 'BG2',
@@ -491,12 +493,13 @@ function substep(plant, world, out, h) {
       world.bodies.forEach((b, i) => { [b.x, b.y] = keep[i]; });
     }
   }
+  magnetStep(plant, world, out);
   const fixed = solids(plant, world, out);
   if (plant?.view === 'top') { topStep(plant, world, out, h, fixed); return; }
   // 2. Körper, von unten nach oben (wer oben liegt, fährt mit dem darunter mit)
   const bodies = [...world.bodies].sort((a, b) => b.y + b.h - (a.y + a.h));
   for (const b of bodies) {
-    if (b.held) { b.vx = 0; b.vy = 0; continue; } // wird gerade gezogen
+    if (b.held || b.mag) { b.vx = 0; b.vy = 0; continue; } // wird gerade gezogen bzw. hängt am Magneten
     const others = [...fixed, ...world.bodies.filter((o) => o !== b)];
     const sup = supportOf(b, others);
     b.on = sup ? (sup.kind || 'body') : null;
@@ -527,6 +530,33 @@ function substep(plant, world, out, h) {
         if (b.vy > 0) { b.y = s.y - b.h; b.vy = 0; } else { b.y = s.y + s.h; b.vy = 0; }
       }
     }
+  }
+}
+
+/**
+ * Elektromagnete (Zylinder mit magnet): Signal 1 → das Teil, das die Kolbenplatte vorn berührt, haftet
+ * (b.mag = Zylinder, Versatz zur Platte) und fährt mit; Signal 0 → loslassen.
+ */
+function magnetStep(plant, world, out) {
+  const placed = plantPlaced(plant, world);
+  for (const it of placed) {
+    if (it.type !== 'cylinder' || !it.magnet) continue;
+    const head = cylinderHead(it, cylPos(it, world));
+    const held = world.bodies.find((b) => b.mag === it.id);
+    if (!sig(out, it.magnet)) { if (held) { delete held.mag; delete held.magOff; } continue; }
+    if (held) { held.x = head.x + held.magOff[0]; held.y = head.y + held.magOff[1]; continue; }
+    const [ux, uy] = unit(it.dir);
+    // Vorn an der Platte (in Fahrtrichtung), mit Überdeckung quer dazu
+    const touch = world.bodies.find((b) => {
+      if (b.held || b.mag) return false;
+      if (uy) {
+        const gap = uy > 0 ? b.y - (head.y + head.h) : head.y - (b.y + b.h);
+        return gap > -0.15 && gap < 0.08 && Math.min(b.x + b.w, head.x + head.w) - Math.max(b.x, head.x) > 0.05;
+      }
+      const gap = ux > 0 ? b.x - (head.x + head.w) : head.x - (b.x + b.w);
+      return gap > -0.15 && gap < 0.08 && Math.min(b.y + b.h, head.y + head.h) - Math.max(b.y, head.y) > 0.05;
+    });
+    if (touch) { touch.mag = it.id; touch.magOff = [touch.x - head.x, touch.y - head.y]; touch.vx = 0; touch.vy = 0; }
   }
 }
 

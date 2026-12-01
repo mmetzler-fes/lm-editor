@@ -654,7 +654,11 @@ export function mountPlant(host, ctx) {
     const move = (ev) => {
       if (!grab.moved && Math.hypot(ev.clientX - grab.x0, ev.clientY - grab.y0) < 6) return;
       grab.moved = true;
-      const [qx, qy] = svgPoint(svgEl, ev);
+      // Das Bild wird bei jedem Zeichnen neu aufgebaut: immer das jetzige SVG nehmen (das alte hängt nicht mehr im Dokument)
+      const cur = stage.querySelector('svg');
+      if (!cur) return;
+      const [qx, qy] = svgPoint(cur, ev);
+      if (!Number.isFinite(qx) || !Number.isFinite(qy)) return;
       plantHoldBody(world, id, qx - grab.dx, qy - grab.dy);
       render();
     };

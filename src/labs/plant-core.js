@@ -252,7 +252,7 @@ function newBody(world, o, x, y) {
 /** Werkstück im Lauf festhalten und verschieben (Maus/Finger): hängt in der Luft, bis es losgelassen wird. */
 export function plantHoldBody(world, bodyId, x, y) {
   const b = world?.bodies?.find((q) => q.id === bodyId);
-  if (!b) return false;
+  if (!b || !Number.isFinite(x) || !Number.isFinite(y)) return false;
   Object.assign(b, { x, y, vx: 0, vy: 0, held: true, on: null });
   return true;
 }

@@ -184,7 +184,10 @@ export function plantPlaced(plant, world) {
 }
 
 /** Nur eingebettete Bilder (data:image/…;base64) – keine Adressen nach außen, läuft offline und im Druck. */
-export const imgOk = (src) => typeof src === 'string' && /^data:image\/(png|jpeg|gif|webp|bmp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(src);
+// Auch Bilder aus der eigenen Ablage: Der Server legt eingebettete Bilder beim Speichern in der Nextcloud ab
+// und ersetzt sie durch …/api/nextcloud/files/… – so wie bei Bildblöcken im Blatt. Fremde Adressen nicht.
+export const imgOk = (src) => typeof src === 'string' && (/^data:image\/(png|jpeg|gif|webp|bmp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(src)
+  || /^(?:https?:\/\/[^/\s"'<>]+)?\/api\/nextcloud\/(?:files|school)\/[^\s"'<>]+$/.test(src));
 
 /** Bild im Kasten (gestreckt wie in PLC-Lab); href und xlink:href, damit auch LibreOffice es im Druck zeigt. */
 function imgSvg(src, x, y, w, h, extra = '') {

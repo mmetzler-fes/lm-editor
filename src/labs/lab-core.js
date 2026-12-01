@@ -1062,6 +1062,7 @@ export function logikSvg(state, { selected = null, pending = null } = {}) {
 //
 // Stand: { io: [{ id, kind: 'in'|'out'|'mem'|'tim', name, addr, desc, contact: 'NO'|'NC'|'latch' }],
 //          steps: [Element], back, init? }  – init: Eingang, der die Kette in den Initialschritt setzt
+//   io.hmi (nur Merker): von Hand umschaltbar wie über ein HMI (z. B. dbVar.xAppEn) – in der Tabelle ⇅.
 //   Element: Schritt { id, name, initial, trans, actions: [{ id, q, time, text, var, cond }] }
 //              trans: Transition nach dem Schritt (zum nächsten Element)
 //          | Alternativverzweigung { id, type: 'alt', branches: [{ id, trans, steps: [Element], jump? }] }
@@ -1551,7 +1552,8 @@ function cycleOne(st, rt, inputs, dt, qual = null) {
   for (const io of st.io || []) {
     const n = String(io.name ?? '').trim();
     if (!n || io.kind === 'in') continue;
-    vars[n] = !reset[n] && (on[n] || rt.stored[n]) ? 1 : 0;
+    // HMI-Merker (io.hmi, z. B. dbVar.xAppEn): von Hand gesetzt (inputs), die Kette kann ihn zusätzlich setzen
+    vars[n] = !reset[n] && (on[n] || rt.stored[n] || (io.hmi && inputs[n])) ? 1 : 0;
   }
   rt.vars = vars;
   return rt;

@@ -112,12 +112,13 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     const fromPlant = st.plant && world ? plantInputs(st.plant, world) : {};
     const byPlant = st.plant ? plantInputNames(st.plant) : new Set();
     const analog = st.plant ? plantAnalogNames(st.plant) : new Set();
-    return Object.fromEntries(io().filter((x) => x.kind === 'in' && x.name).map((x) => {
+    const hmi = io().filter((x) => x.kind === 'mem' && x.hmi && x.name).map((x) => [String(x.name).trim(), pressed[x.id] ? 1 : 0]);
+    return Object.fromEntries([...hmi, ...io().filter((x) => x.kind === 'in' && x.name).map((x) => {
       const n = String(x.name).trim();
       if (analog.has(n)) return [n, Number(fromPlant[n]) || 0]; // Analogwert (z. B. Füllstand): Zahl
       // Auch Sensoren und Endlagen der Anlage richten sich nach der Kontaktart (Öffner: betätigt = 0).
       return [n, byPlant.has(n) ? spsInputSignal(x, !!fromPlant[n]) : spsInputSignal(x, !!pressed[x.id])];
-    }));
+    })]);
   };
   function tick() {
     if (!rt) return;
@@ -400,11 +401,11 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
         control = h('span', { class: 'sps-num', 'data-num': name, title: 'Analogwert von der Anlage' }, '–');
       } else if (x.kind === 'in' && st.plant && plantInputNames(st.plant).has(name)) {
         control = h('span', { class: 'sps-lamp', 'data-lamp': name, title: 'Kommt von der Anlage (Sensor bzw. Endlage)' });
-      } else if (x.kind === 'in') {
-        control = h('button', { type: 'button', class: `lab-mini sps-key${pressed[x.id] ? ' lab-on' : ''}`, title: x.contact === 'latch' ? 'Antippen: einrasten / lösen' : 'Gedrückt halten = betätigt' }, x.contact === 'NC' ? '⊣/⊢' : x.contact === 'latch' ? '⇅' : '⊣⊢');
+      } else if (x.kind === 'in' || (x.kind === 'mem' && x.hmi)) {
+        control = h('button', { type: 'button', class: `lab-mini sps-key${pressed[x.id] ? ' lab-on' : ''}`, title: x.kind === 'mem' ? 'HMI: antippen = setzen / rücksetzen' : x.contact === 'latch' ? 'Antippen: einrasten / lösen' : 'Gedrückt halten = betätigt' }, x.kind === 'mem' ? '⇅' : x.contact === 'NC' ? '⊣/⊢' : x.contact === 'latch' ? '⇅' : '⊣⊢');
         const set = (v) => press(x, v);
         control.dataset.key = x.id;
-        if (x.contact === 'latch') control.addEventListener('click', () => set(!pressed[x.id]));
+        if (x.contact === 'latch' || x.kind === 'mem') control.addEventListener('click', () => set(!pressed[x.id]));
         else {
           control.addEventListener('pointerdown', (e) => { e.preventDefault(); control.setPointerCapture?.(e.pointerId); set(true); });
           for (const ev of ['pointerup', 'pointercancel']) control.addEventListener(ev, () => set(false));
@@ -425,7 +426,10 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
           : field(x.addr ?? '', (v) => { x.addr = v.trim(); changed(); }, { size: 6, disabled: !ok, placeholder: { in: '%I0.0', out: '%Q0.0', mem: '%M0.0' }[x.kind] || '' })),
         h('td', {}, field(x.desc ?? '', (v) => { x.desc = v; changed(); }, { size: 18, disabled: !ok, placeholder: 'Beschreibung' })),
         h('td', {}, x.kind === 'in' ? h('select', { disabled: !ok, onchange: (e) => { x.contact = e.target.value; pressed[x.id] = false; changed(); } },
-          ...CONTACTS.map(([k, l]) => h('option', { value: k, selected: (x.contact || 'NO') === k }, l))) : ''),
+          ...CONTACTS.map(([k, l]) => h('option', { value: k, selected: (x.contact || 'NO') === k }, l)))
+          // Merker: normal (nur die Kette) oder HMI – von Hand umschaltbar (z. B. dbVar.xAppEn)
+          : x.kind === 'mem' ? h('select', { disabled: !ok, title: 'HMI: Merker lässt sich hier von Hand setzen (wie über ein Bediengerät)', onchange: (e) => { if (e.target.value === 'hmi') x.hmi = true; else delete x.hmi; pressed[x.id] = false; changed(); } },
+            h('option', { value: '', selected: !x.hmi }, '–'), h('option', { value: 'hmi', selected: !!x.hmi }, 'HMI (von Hand)')) : ''),
         h('td', {}, control),
         h('td', { class: 'lab-acts' },
           teacher ? h('button', { type: 'button', class: `lab-mini${x.locked ? ' lab-on' : ''}`, title: x.locked ? 'Für Schüler fest – zum Freigeben klicken' : 'Für Schüler festlegen', onclick: () => { x.locked = !x.locked; if (!x.locked) delete x.locked; changed(); } }, x.locked ? '🔒' : '🔓') : (x.locked ? h('span', { text: '🔒', title: 'vorgegeben' }) : null),

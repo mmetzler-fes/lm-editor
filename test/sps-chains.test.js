@@ -75,3 +75,13 @@ test('Werkstück ziehen: nicht durch das Band, hält am ausgefahrenen Stopper, g
   plantHoldBody(w2, 'p', 20, 7, plant, { STOP_AB: 1 });
   assert.equal(w2.bodies[0].x, 20, 'Stopper eingefahren: frei');
 });
+
+test('HMI-Merker: von Hand gesetzt, in Bedingungen lesbar, bleibt Merker', () => {
+  const st = { io: [{ id: 'm', kind: 'mem', name: 'xACT_EN', hmi: true }, { id: 'q', kind: 'out', name: 'H1' }],
+    steps: [{ id: 's1', name: 'S_1', initial: true, trans: 'xACT_EN', actions: [] }, { id: 's2', name: 'S_2', trans: 'NOT xACT_EN', actions: [{ id: 'a', q: 'N', var: 'H1' }] }] };
+  const rt = spsInit(st);
+  spsCycle(st, rt, { xACT_EN: 0 }, 50); spsCycle(st, rt, { xACT_EN: 0 }, 50);
+  assert.deepEqual([rt.vars.xACT_EN, rt.active], [0, ['s1']]);
+  spsCycle(st, rt, { xACT_EN: 1 }, 50);
+  assert.deepEqual([rt.vars.xACT_EN, rt.vars.H1, rt.active], [1, 1, ['s2']]);
+});

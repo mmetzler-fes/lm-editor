@@ -12,6 +12,7 @@ import {
 import { KARO_MAX_WIDTH_CM, INLINE_MATH_SOURCE, latexToMathml, tableLineStyle, TEXT_WIDTH_CM, equalWidths, parseSlashCommand, parseUnicodeEscape, headingNumber } from '../doc/docspec.js';
 import { widgetHtml } from '../doc/docspec-html.js';
 import { isInlinePaste, pasteToSpec } from '../doc/paste.js';
+import { LOCAL_IMG, replaceLocalImages } from '../doc/rtf-images.js';
 import { pmExtensions } from '../doc/pm-tiptap.js';
 import { pmToSpec, specToPm, textToInline } from '../doc/pm-convert.js';
 import { pmToMarkdown } from '../doc/pm-markdown.js';
@@ -908,18 +909,14 @@ export function createPmEditor(element, spec, host = {}) {
         // Aus diesem Editor: Felder stehen im HTML, ProseMirror fügt selbst ein.
         if (html.includes('data-pm=')) return false;
         if (view.state.selection.$from.parent.type.spec.code) return false;
-        const pasted = pasteToSpec({ text, html });
-        if (!pasted) return false;
-        if (pasted.warnings?.length) host.onWarnings?.(pasted.warnings);
-        const schema = view.state.schema;
-        if (isInlinePaste(pasted.spec)) {
-          const nodes = textToInline(pasted.spec.content[0].text).map((j) => PmNode.fromJSON(schema, j));
-          view.dispatch(view.state.tr.replaceSelection(new Slice(Fragment.fromArray(nodes), 0, 0)).scrollIntoView());
+        // LibreOffice: Bilder zeigen auf lokale Zwischendateien (file:…) – dieselben Bilder stehen im RTF daneben.
+        LOCAL_IMG.lastIndex = 0;
+        const rtf = LOCAL_IMG.test(html) ? data?.getData('text/rtf') || '' : '';
+        if (rtf) {
+          void replaceLocalImages(html, rtf, pictureSrc).then((withImages) => pasteForeign(view, text, withImages));
           return true;
         }
-        const nodes = specToPm(pasted.spec).content.map((j) => PmNode.fromJSON(schema, j));
-        view.dispatch(view.state.tr.replaceSelection(new Slice(Fragment.fromArray(nodes), 0, 0)).scrollIntoView());
-        return true;
+        return pasteForeign(view, text, html);
       },
       // Reiner Text in der Zwischenablage ist Markdown – Karos und Lösungen gehen auch anderswo nicht verloren.
       clipboardTextSerializer: (slice) => {
@@ -933,6 +930,38 @@ export function createPmEditor(element, spec, host = {}) {
     onUpdate: ({ editor: e }) => host.onChange?.(pmToSpec(e.getJSON())),
     onSelectionUpdate: () => { insertTarget = null; host.onSelection?.(); },
   });
+
+  /** Fremdes HTML/Text als Bausteine einfügen. false: nichts Brauchbares (ProseMirror fügt selbst ein). */
+  function pasteForeign(view, text, html) {
+    const pasted = pasteToSpec({ text, html });
+    if (!pasted) return false;
+    if (pasted.warnings?.length) host.onWarnings?.(pasted.warnings);
+    const schema = view.state.schema;
+    if (isInlinePaste(pasted.spec)) {
+      const nodes = textToInline(pasted.spec.content[0].text).map((j) => PmNode.fromJSON(schema, j));
+      view.dispatch(view.state.tr.replaceSelection(new Slice(Fragment.fromArray(nodes), 0, 0)).scrollIntoView());
+      return true;
+    }
+    const nodes = specToPm(pasted.spec).content.map((j) => PmNode.fromJSON(schema, j));
+    view.dispatch(view.state.tr.replaceSelection(new Slice(Fragment.fromArray(nodes), 0, 0)).scrollIntoView());
+    return true;
+  }
+
+  /** Bild aus dem RTF → PNG, abgelegt wie ein hineingezogenes Bild (sonst als data:-Adresse). */
+  async function pictureSrc({ type, bytes }) {
+    let blob = new Blob([bytes], { type });
+    if (type === 'image/bmp') {
+      const bmp = await createImageBitmap(blob);
+      const canvas = Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
+      canvas.getContext('2d').drawImage(bmp, 0, 0);
+      blob = await new Promise((ok) => canvas.toBlob(ok, 'image/png'));
+      type = 'image/png';
+    }
+    const file = new File([blob], `bild.${type === 'image/jpeg' ? 'jpg' : 'png'}`, { type });
+    const block = host.imageFromFile ? await host.imageFromFile(file) : null;
+    if (block?.src) return block.src;
+    return new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(file); });
+  }
 
   function insertAtSelection(blocks) {
     const { state, view } = editor;

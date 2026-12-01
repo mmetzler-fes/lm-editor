@@ -36,6 +36,7 @@ const CORE = [
   'src/doc/mathml-latex.js',
   'src/doc/md-lenient.js',
   'src/doc/paste.js',
+  'src/doc/rtf-images.js',
   'src/doc/pm-convert.js',
   'src/doc/pm-markdown.js',
   'src/doc/pm-schema.js',

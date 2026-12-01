@@ -6,7 +6,7 @@
 
 import { folderOptions } from './plant-library.js';
 import { mountPlantLibrary, plantStore, builtinEntries, pickPlcFiles, plcEntry, readAs, loadImg, toPng } from './plant-library-ui.js';
-import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal } from './plant-core.js';
+import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody } from './plant-core.js';
 import { spsWalk, spsIsStep, spsInsertIo, spsNextAddr } from './lab-core.js';
 import { h, field, svgPoint } from './labs.js';
 
@@ -639,6 +639,45 @@ export function mountPlant(host, ctx) {
   stage.addEventListener('pointerup', touchEnd);
   stage.addEventListener('pointercancel', touchEnd);
 
+  // ---------- Werkstücke im Lauf: ziehen = verschieben, Kontextmenü (Rechtsklick, lange halten) = entnehmen ----------
+  function bodyMenu(e, id) {
+    openPop(e, 'Werkstück', h('button', { type: 'button', class: 'lab-mini lab-del', onclick: () => { if (world) plantRemoveBody(world, id); closePop(); render(); } }, '✕ Entnehmen'));
+  }
+  function startBodyDrag(e, id) {
+    const svgEl = stage.querySelector('svg');
+    const b = world?.bodies?.find((q) => q.id === id);
+    if (!svgEl || !b || e.button === 2) return;
+    const [px, py] = svgPoint(svgEl, e);
+    const grab = { dx: px - b.x, dy: py - b.y, moved: false, x0: e.clientX, y0: e.clientY };
+    // Lange halten ohne Bewegen (Finger): Kontextmenü
+    const long = setTimeout(() => { if (!grab.moved) { finish(false); bodyMenu(e, id); } }, 600);
+    const move = (ev) => {
+      if (!grab.moved && Math.hypot(ev.clientX - grab.x0, ev.clientY - grab.y0) < 6) return;
+      grab.moved = true;
+      const [qx, qy] = svgPoint(svgEl, ev);
+      plantHoldBody(world, id, qx - grab.dx, qy - grab.dy);
+      render();
+    };
+    const finish = (drop = true) => {
+      clearTimeout(long);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (drop && grab.moved && world) plantDropBody(plant(), world, id, vars);
+      render();
+    };
+    const up = () => finish(true);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }
+  stage.addEventListener('contextmenu', (e) => {
+    const body = e.target.closest?.('[data-body]');
+    if (!body || !ctx.running() || !world) return;
+    e.preventDefault();
+    bodyMenu(e, body.dataset.body);
+  });
+
   // ---------- Zeiger: Taster drücken, Elemente ziehen oder antippen ----------
   let drag = null;
   stage.addEventListener('pointerdown', (e) => {
@@ -653,13 +692,14 @@ export function mountPlant(host, ctx) {
       if (cr || body) {
         e.preventDefault();
         if (cr && !plantSpawn(plant(), world, cr.dataset.pcreate, vars)) say('Dort ist kein Platz – erst das Werkstück entnehmen.');
-        if (body) plantRemoveBody(world, body.dataset.body);
+        if (body) startBodyDrag(e, body.dataset.body);
         render();
         return;
       }
     }
     const btn = e.target.closest?.('[data-pbtn]');
     if (btn && !canEdit()) {
+      if (e.button === 2) return; // Rechtsklick: kein Tastendruck
       const it = (plant().items || []).find((x) => x.id === btn.dataset.pbtn);
       const io = ioByName(it?.[btn.dataset.pkey || 'in']);
       // Merker der Anlage (PLC-Lab „IM“, z. B. Jog-Taster): schaltet in der Anlage, nicht in der Tabelle

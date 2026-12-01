@@ -9,7 +9,7 @@
 // Rechnen und Zeichnen: lab-core.js (spsGraph, spsCycle, spsSvg). Rechts die Anlage (plant-core.js, plant-ui.js):
 // Sensoren und Endlagen liefern dort ihre Eingänge selbst, Ausgänge bewegen Bänder und Zylinder.
 
-import { spsSvg, spsInit, spsCycle, spsCheck, spsInputSignal, spsFlat, spsLocate, spsGraph, spsSortIo, spsNextAddr, spsInsertIo, spsRenumber, SPS_QUALIFIERS, SPS_TIMED } from './lab-core.js';
+import { spsSvg, spsInit, spsCycle, spsCheck, spsInputSignal, spsFlat, spsLocate, spsGraph, spsSortIo, spsNextAddr, spsInsertIo, spsRenumber, spsChains, SPS_QUALIFIERS, SPS_TIMED } from './lab-core.js';
 import { h, field } from './labs.js';
 import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
 import { mountPlant } from './plant-ui.js';
@@ -37,7 +37,19 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   let selStep = null;
   let listOpen = false; // Liste der Schritte unter der Grafik: zugeklappt
   // Lineare Nummerierung (S_1, S_2, …), solange alle Schritte so heißen – nach jeder Änderung.
-  const changed = () => { spsRenumber(st); onChange(clone(st)); if (rt) restart(); renderAll(); };
+  // Mehrere Ketten: Die angezeigte Kette steht beim Bearbeiten vorn (st.steps); gespeichert wird in fester
+  // Reihenfolge (canon). swap(k) tauscht Kette 1 mit Kette k+1 – zweimal angewandt ist alles wie vorher.
+  let cur = 0;
+  const swap = (x, k) => {
+    if (!k || !x.chains?.[k - 1]) return x;
+    const c = x.chains[k - 1];
+    const first = { id: x.chainId || 'K1', name: x.chain || 'Kette 1', steps: x.steps || [], back: x.back };
+    Object.assign(x, { steps: c.steps || [], back: c.back, chain: c.name, chainId: c.id });
+    x.chains[k - 1] = { ...c, ...first };
+    return x;
+  };
+  const canon = () => swap(clone(st), cur);
+  const changed = () => { spsRenumber(st); onChange(canon()); if (rt) restart(); renderAll(); };
   const io = () => (st.io ||= []);
   const steps = () => (st.steps ||= []);
   const allSteps = () => spsFlat(st);
@@ -57,7 +69,42 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   const plantHost = h('div', { class: 'plant-host' });
   const status = h('div', { class: 'sps-status' });
   const panel = h('div', { class: 'lab-panel' });
-  el.append(bar, h('div', { class: 'sps-main' }, canvas, plantHost), status, panel);
+  const chainBar = h('div', { class: 'lab-row sps-chains' });
+  el.append(bar, chainBar, h('div', { class: 'sps-main' }, canvas, plantHost), status, panel);
+
+  /** Reiter der Ketten (nur bei mehreren Ketten; Lehrkraft: „+ Kette“). */
+  function renderChains() {
+    const list = spsChains(canon());
+    const show = list.length > 1 || teacher;
+    chainBar.style.display = show ? '' : 'none';
+    if (!show) { chainBar.replaceChildren(); return; }
+    const go = (k) => { if (k === cur) return; swap(st, cur); swap(st, k); cur = k; selStep = null; closePop(); renderAll(); };
+    const tabs = list.map((c, k) => h('button', {
+      type: 'button', class: `lab-mini${k === cur ? ' lab-on' : ''}`, title: k === cur ? 'Angezeigte Kette – Doppelklick: umbenennen' : 'Diese Kette anzeigen',
+      onclick: () => go(k),
+      ondblclick: () => {
+        if (!teacher && st.chainsLocked) return;
+        const nm = window.prompt('Name der Kette (z. B. Transport):', c.name);
+        if (!nm || !nm.trim()) return;
+        if (k === cur) st.chain = nm.trim(); else { const i = k === 0 ? cur - 1 : k - 1; st.chains[i].name = nm.trim(); }
+        changed();
+      },
+    }, c.name));
+    const add = teacher ? h('button', { type: 'button', class: 'lab-mini', title: 'Weitere Schrittkette (läuft im selben Zyklus, gleiche Zuordnungstabelle)', onclick: () => {
+      const s1 = { ...newStep(), name: 'S_1', initial: true };
+      (st.chains ||= []).push({ id: uid('K'), name: `Kette ${list.length + 1}`, steps: [s1], back: true });
+      changed();
+      go(st.chains.length);
+    } }, '+ Kette') : null;
+    const del = teacher && list.length > 1 ? h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Angezeigte Kette löschen', onclick: () => {
+      if (!window.confirm(`Kette „${list[cur].name}“ löschen?`)) return;
+      if (cur === 0) { swap(st, 1); st.chains.splice(0, 1); } else { swap(st, cur); st.chains.splice(cur - 1, 1); }
+      if (!st.chains.length) delete st.chains;
+      cur = 0;
+      changed();
+    } }, '✕ Kette') : null;
+    chainBar.replaceChildren(h('span', { class: 'lab-label', text: 'Kette:' }), ...tabs, add, del);
+  }
 
   // ---------- Simulation ----------
   // Eingänge: Sensoren und Endlagen aus der Anlage, alles andere von den Tastern (Tabelle oder Anlage).
@@ -150,8 +197,11 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       popAction(s0, a, e);
     }));
     if (rt) {
-      const act = allSteps().filter((s) => rt.active.includes(s.id)).map((s) => `${s.name} (${((rt.t - rt.since[s.id]) / 1000).toFixed(1)} s)`);
-      status.textContent = rt.error ? `⚠️ ${rt.error}` : `Aktiv: ${act.join(', ') || '–'}`;
+      const actOf = (list) => list.filter((s) => rt.active.includes(s.id)).map((s) => `${s.name} (${((rt.t - (rt.since[s.id] ?? rt.t)) / 1000).toFixed(1)} s)`).join(', ') || '–';
+      const chains = spsChains(canon());
+      status.textContent = rt.error ? `⚠️ ${rt.error}` : chains.length > 1
+        ? `Aktiv – ${chains.map((c) => `${c.name}: ${actOf(spsFlat({ steps: c.steps }))}`).join(' · ')}`
+        : `Aktiv: ${actOf(allSteps())}`;
       status.classList.toggle('sps-err', !!rt.error);
     } else {
       const problems = spsCheck(st);
@@ -195,7 +245,9 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     pop.querySelector('input, select')?.focus({ preventScroll: true });
   }
   // Vorschläge für Bedingungen: Eingänge, Merker, Zeitglieder (.Q), Schritte (.X)
-  const condWords = () => [...io().filter((x) => x.name).map((x) => (x.kind === 'tim' ? `${x.name}.Q` : x.name)), ...allSteps().map((x) => `${x.name}.X`), 'AND', 'OR', 'NOT'];
+  const condWords = () => [...io().filter((x) => x.name).map((x) => (x.kind === 'tim' ? `${x.name}.Q` : x.name)), ...allSteps().map((x) => `${x.name}.X`),
+    // Schritte der anderen Ketten: Transport.S_1.X
+    ...spsChains(canon()).filter((c, k) => k !== cur).flatMap((c) => spsFlat({ steps: c.steps }).map((x) => `${c.name}.${x.name}.X`)), 'AND', 'OR', 'NOT'];
   function condField(value, onSet, placeholder) {
     const listId = uid('dl');
     const inp = field(value ?? '', (v) => onSet(v.trim()), { size: 28, placeholder, list: listId });
@@ -528,12 +580,12 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     onPress: press,
     fullEl: el, // ⛶ Vollbild: das ganze Labor (Start/Stopp, Kette, Anlage, Tabelle)
   });
-  function renderAll() { renderBar(); renderPanel(); }
+  function renderAll() { renderChains(); renderBar(); renderPanel(); }
 
   renderAll();
   return {
-    getState: () => clone(st),
-    setState: (s) => { st = clone(s); plantUpgrade(st.plant); stop(); },
+    getState: () => canon(),
+    setState: (s) => { st = clone(s); cur = 0; plantUpgrade(st.plant); stop(); },
     destroy: () => { clearInterval(timer); el.replaceChildren(); },
   };
 }

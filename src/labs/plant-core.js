@@ -249,7 +249,26 @@ function newBody(world, o, x, y) {
   };
 }
 
-/** Werkstück entnehmen (im Lauf angetippt). */
+/** Werkstück im Lauf festhalten und verschieben (Maus/Finger): hängt in der Luft, bis es losgelassen wird. */
+export function plantHoldBody(world, bodyId, x, y) {
+  const b = world?.bodies?.find((q) => q.id === bodyId);
+  if (!b) return false;
+  Object.assign(b, { x, y, vx: 0, vy: 0, held: true, on: null });
+  return true;
+}
+
+/** Werkstück loslassen: aus Festem und anderen Teilen nach oben heraus, dann fällt es wie gewohnt. */
+export function plantDropBody(plant, world, bodyId, out = {}) {
+  const b = world?.bodies?.find((q) => q.id === bodyId);
+  if (!b) return false;
+  delete b.held;
+  const env = plantEnv(plant, world, out);
+  const blockers = () => [...solids(plant, world, env).filter((x) => x.kind !== 'head'), ...world.bodies.filter((q) => q !== b)];
+  for (let k = 0; k < 400 && blockers().some((q) => overlap(b, q)); k++) b.y -= 0.05;
+  return true;
+}
+
+/** Werkstück entnehmen (Kontextmenü im Lauf). */
 export function plantRemoveBody(world, bodyId) {
   const n = world.bodies.length;
   world.bodies = world.bodies.filter((b) => b.id !== bodyId);
@@ -443,6 +462,7 @@ function substep(plant, world, out, h) {
   // 2. Körper, von unten nach oben (wer oben liegt, fährt mit dem darunter mit)
   const bodies = [...world.bodies].sort((a, b) => b.y + b.h - (a.y + a.h));
   for (const b of bodies) {
+    if (b.held) { b.vx = 0; b.vy = 0; continue; } // wird gerade gezogen
     const others = [...fixed, ...world.bodies.filter((o) => o !== b)];
     const sup = supportOf(b, others);
     b.on = sup ? (sup.kind || 'body') : null;
@@ -477,6 +497,7 @@ function substep(plant, world, out, h) {
 function topStep(plant, world, out, h, fixed) {
   const belts = plantPlaced(plant, world).filter((it) => it.type === 'conveyor' && it.dir);
   for (const b of world.bodies) {
+    if (b.held) continue;
     const cx = b.x + b.w / 2;
     const cy = b.y + b.h / 2;
     const belt = belts.find((c) => cx >= c.x && cx <= c.x + num(c.w, 8) && cy >= c.y && cy <= c.y + num(c.h, 3));
@@ -1157,7 +1178,7 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
   // Werkstücke aus der Physik (pick: antippen = entnehmen)
   for (const b of world?.bodies || []) {
     let gb;
-    const pick = b.pick ? ` data-body="${esc(b.id)}" style="cursor:pointer"` : '';
+    const pick = ` data-body="${esc(b.id)}" style="cursor:grab"`; // im Lauf: ziehen = verschieben, Kontextmenü = entnehmen
     if (b.bend > 0.01) gb = bentSheet(b);
     else if (imgOk(b.img)) gb = imgSvg(b.img, b.x, b.y, b.w, b.h, pick);
     else if (b.look === 'rim') gb = `<g${pick}>${rimSvg(b.x, b.y, b.w, b.h, b.color)}</g>`;

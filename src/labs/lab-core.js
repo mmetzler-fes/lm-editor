@@ -1072,6 +1072,10 @@ export function logikSvg(state, { selected = null, pending = null } = {}) {
 //              Davor gilt die Transition des Schritts davor, alle Zweige starten zugleich; die letzten
 //              Schritte der Zweige haben keine eigene Transition – nach der Synchronisation gilt trans.
 // Nach dem Ende der Kette geht es (back) zum Initialschritt zurück. Alte Ketten (nur Schritte) bleiben gültig.
+// Mehrere Ketten (wie mehrere Schrittketten-Instanzen im Programm, z. B. Transport und Bohren):
+//   st.chain (Name der ersten Kette), st.chainId, st.chains: [{ id, name, steps, back, init? }] – alle laufen
+//   im selben Zyklus, teilen Zuordnungstabelle und Variablen (Ausgänge: ODER über die Ketten; jede Kette
+//   liest die Variablen des vorigen Zyklus). Schritte einer anderen Kette: „Transport.S_1.X“.
 // Bestimmungszeichen: N, S, R, L, D, P, DS, SD, SL.
 
 export const SPS_QUALIFIERS = ['N', 'S', 'R', 'L', 'D', 'P', 'DS', 'SD', 'SL'];
@@ -1181,7 +1185,8 @@ export function spsParse(src) {
     if (/\s/.test(c)) { i++; continue; }
     const time = /^(?:T|TIME)#[0-9a-z_.,]+/i.exec(s.slice(i));
     if (time) { const v = spsTime(time[0]); if (!Number.isFinite(v)) throw new LabError(`Zeit „${time[0]}“ unklar (z. B. T#2s, T#500ms)`); toks.push({ t: 'num', v }); i += time[0].length; continue; }
-    const id = /^[A-Za-z_ÄÖÜäöüß][A-Za-z0-9_ÄÖÜäöüß]*(?:\.[A-Za-z]+)?/.exec(s.slice(i));
+    // Name, auch S_2.X, tonT1.Q und Kette.Schritt.X (Schritt einer anderen Kette)
+    const id = /^[A-Za-z_ÄÖÜäöüß][A-Za-z0-9_ÄÖÜäöüß]*(?:\.[A-Za-z_][A-Za-z0-9_]*(?=\.[A-Za-z]))?(?:\.[A-Za-z]+)?/.exec(s.slice(i));
     if (id) {
       const w = id[0];
       const up = w.toUpperCase();
@@ -1384,7 +1389,21 @@ export function spsRenumber(st) {
 }
 
 /** Laufzeit neu: Initialschritt(e) aktiv. */
+/** Alle Ketten: die erste (st.steps) und st.chains – je { id, name, steps, back, init }. */
+export function spsChains(st) {
+  return [
+    { id: st?.chainId || 'K1', name: st?.chain || 'Kette 1', steps: st?.steps || [], back: st?.back, init: st?.init },
+    ...(st?.chains || []).map((c, i) => ({ ...c, id: c.id || `K${i + 2}`, name: c.name || `Kette ${i + 2}`, steps: c.steps || [], init: c.init ?? st?.init })),
+  ];
+}
+const chainState = (st, c) => ({ ...st, steps: c.steps, back: c.back, init: c.init, chains: undefined });
+
 export function spsInit(st) {
+  if (st?.chains?.length) {
+    const sub = Object.fromEntries(spsChains(st).map((c) => [c.id, spsInit(chainState(st, c))]));
+    const all = Object.values(sub);
+    return { t: 0, cycle: 0, active: all.flatMap((r) => r.active), since: Object.assign({}, ...all.map((r) => r.since)), entered: new Set(), stored: {}, timers: {}, vars: {}, error: null, sub };
+  }
   const steps = spsFlat(st);
   const init = steps.filter((s) => s.initial);
   const active = (init.length ? init : steps.slice(0, 1)).map((s) => s.id);
@@ -1396,6 +1415,42 @@ export function spsInit(st) {
  * `inputs`: Name → Signal (0/1). Ergebnis: rt (verändert) mit vars (alle Variablen), active, error.
  */
 export function spsCycle(st, rt, inputs, dt) {
+  if (st?.chains?.length) return spsCycleChains(st, rt, inputs, dt);
+  return cycleOne(st, rt, inputs, dt);
+}
+
+/** Mehrere Ketten in einem Zyklus: jede mit eigenem Stand, Variablen zusammen (ODER), Schritte über Kettennamen. */
+function spsCycleChains(st, rt, inputs, dt) {
+  const chains = spsChains(st);
+  rt.sub ||= {};
+  for (const c of chains) rt.sub[c.id] ||= spsInit(chainState(st, c));
+  // „Kette.Schritt“ → { Kette, Schritt-id } (Stand vom Anfang des Zyklus)
+  const qual = new Map();
+  for (const c of chains) for (const s0 of spsFlat(chainState(st, c))) qual.set(`${String(c.name).trim()}.${String(s0.name ?? '').trim()}`, { r: rt.sub[c.id], id: s0.id });
+  const before = rt.vars || {};
+  const vars = { ...inputs };
+  rt.error = null;
+  for (const c of chains) {
+    const r = rt.sub[c.id];
+    r.vars = { ...before };
+    cycleOne(chainState(st, c), r, inputs, dt, qual);
+    if (r.error && !rt.error) rt.error = `${c.name}: ${r.error}`;
+    for (const io of st.io || []) {
+      const n = String(io.name ?? '').trim();
+      if (n && io.kind !== 'in' && r.vars[n]) vars[n] = 1;
+    }
+  }
+  for (const io of st.io || []) { const n = String(io.name ?? '').trim(); if (n && io.kind !== 'in' && !(n in vars)) vars[n] = 0; }
+  rt.t += dt;
+  rt.cycle++;
+  rt.vars = vars;
+  const subs = chains.map((c) => rt.sub[c.id]);
+  rt.active = subs.flatMap((r) => r.active);
+  rt.since = Object.assign({}, ...subs.map((r) => r.since));
+  return rt;
+}
+
+function cycleOne(st, rt, inputs, dt, qual = null) {
   const graph = spsGraph(st);
   const steps = graph.flat;
   const byName = new Map(steps.map((s) => [String(s.name ?? '').trim(), s]));
@@ -1416,6 +1471,13 @@ export function spsCycle(st, rt, inputs, dt) {
     if (/\.Q$/i.test(name) && known.has(name.slice(0, -2))) return rt.vars[name.slice(0, -2)] ? 1 : 0;
     if (name in inputs) { const v = inputs[name]; return typeof v === 'number' ? v : v ? 1 : 0; } // Zahl: Analogwert
     if (known.has(name)) return rt.vars[name] ? 1 : 0;
+    // Schritt einer anderen Kette: Transport.S_1.X (bzw. .T)
+    if (qual && dot > 0) {
+      const q = qual.get(name.slice(0, dot)) || qual.get(name);
+      const what = dot > 0 ? name.slice(dot + 1).toUpperCase() : 'X';
+      if (q && what === 'T') return q.r.active.includes(q.id) ? q.r.t - (q.r.since[q.id] ?? q.r.t) : 0;
+      if (q) return q.r.active.includes(q.id) ? 1 : 0;
+    }
     throw new LabError(`„${name}“ steht nicht in der Zuordnungstabelle`);
   };
   const cond = (src, where) => {
@@ -1497,6 +1559,15 @@ export function spsCycle(st, rt, inputs, dt) {
 
 /** Prüfen ohne Ausführen: Fehler in Bedingungen, unbekannte Namen, doppelte Symbole. */
 export function spsCheck(st) {
+  if (st?.chains?.length) {
+    const chains = spsChains(st);
+    const other = chains.flatMap((c) => spsFlat(chainState(st, c)).map((s0) => `${String(c.name).trim()}.${String(s0.name ?? '').trim()}`));
+    return [...new Set(chains.flatMap((c) => checkOne(chainState(st, c), other).map((m) => (m.startsWith('Symbol doppelt') ? m : `${c.name}: ${m}`))))];
+  }
+  return checkOne(st, []);
+}
+
+function checkOne(st, otherSteps) {
   const out = [];
   const names = (st.io || []).map((io) => String(io.name ?? '').trim()).filter(Boolean);
   const dup = names.filter((n, i) => names.indexOf(n) !== i);
@@ -1506,7 +1577,7 @@ export function spsCheck(st) {
   const dupSteps = stepList.filter((n, i) => n && stepList.indexOf(n) !== i);
   if (dupSteps.length) out.push(`Schrittname doppelt: ${[...new Set(dupSteps)].join(', ')}`);
   out.push(...graph.problems);
-  const known = new Set([...names, ...stepList]);
+  const known = new Set([...names, ...stepList, ...otherSteps]);
   const check = (src, where) => {
     try {
       const walk = (t) => {
@@ -1863,7 +1934,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'bode': return bodeSvg(st, opts);
       case 'ortskurve': return ortskurveSvg(st, opts);
       case 'logik': return logikSvg(st, opts);
-      case 'sps': return st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsSvg(st, opts);
+      case 'sps': return st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts);
       default: return '';
     }
   } catch (e) {
@@ -1875,8 +1946,27 @@ function labSvgRaw(block, state = null, opts = {}) {
  * SPS-Labor mit Anlage als ein Bild (Druck, „Bild“, Aufs Blatt): Blatt hoch – Anlage unter der Kette,
  * Blatt quer (opts.landscape) – daneben; wie auf dem Bildschirm. Die Anlage ohne Raster und Endlagen.
  */
+/** Alle Ketten nebeneinander, jede mit ihrem Namen darüber (eine Kette: wie spsSvg). */
+function spsAllSvg(st, opts = {}) {
+  const chains = spsChains(st);
+  if (chains.length < 2) return spsSvg(st, opts);
+  let x = 0;
+  let H = 0;
+  const parts = chains.map((c) => {
+    const svg = spsSvg(chainState(st, c), opts);
+    const vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+    const w = vb ? Number(vb[1]) : 10;
+    const h = vb ? Number(vb[2]) : 10;
+    const g = `<g transform="translate(${r3(x)} 0.8)">${text(0.2, -0.25, c.name, { size: 0.45, bold: true })}${svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')}</g>`;
+    x += w + 0.8;
+    H = Math.max(H, h + 0.8);
+    return g;
+  });
+  return `${svgOpen(Math.max(1, x - 0.8), H)}${parts.join('')}</svg>`;
+}
+
 function spsWithPlant(st, opts = {}) {
-  const chain = spsSvg(st, opts);
+  const chain = spsAllSvg(st, opts);
   const vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(chain);
   const W1 = vb ? Number(vb[1]) : 10;
   const H1 = vb ? Number(vb[2]) : 10;

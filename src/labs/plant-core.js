@@ -31,7 +31,7 @@
 //   meldet nach dieser Zeit in der vorderen Endlage (bei anliegendem Signal) „Druck erreicht“.
 //   { type: 'gate', x, y, w, h, travel: 8, speed: 2, open: 'QM1', close: 'QM2', isOpen: 'BG1', isClosed: 'BG2',
 //     bar?: 'BG3', start?: 'closed'|'open' }                       – Schiebetor mit Motor, Druckleiste vorn
-// Zylinder zusätzlich: startExt (Grundstellung ausgefahren), plate/plateThick (Kolbenplatte quer/längs),
+// Zylinder zusätzlich: labelSide 'flip' (Name und Endlagen auf der anderen Seite), startExt (Grundstellung ausgefahren), plate/plateThick (Kolbenplatte quer/längs),
 // mount: ID eines Zylinders, auf dem er mitfährt. Objekte: pick (im Lauf antippen = entnehmen),
 // look: 'wall' (Mauer). Erzeuger: manual (im Lauf antippen = einlegen), place: { x, y } (wohin).
 // Bilder (wie in PLC-Lab): img – data:-URL (PNG, JPEG, GIF, WebP, SVG; BMP wird beim Laden zu PNG) – zeichnet
@@ -1115,15 +1115,18 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
           : `<rect x="${r3(x + 0.08)}" y="${r3(pk - 0.1)}" width="${r3(w - 0.16)}" height="0.2" fill="#94a3b8"/>`;
         g += imgOk(it.plateImg) ? imgSvg(it.plateImg, head.x, head.y, head.w, head.h) : plate(head, 'fill="#1e293b"');
         // Beschriftung neben dem Gehäuse (innen läuft der Kolben)
-        g += horiz ? txt(cx, y - 0.2, it.label || it.out || 'Zylinder', 0.3, '#1e293b') : txt(x - 0.15, cy + 0.1, it.label || it.out || 'Zylinder', 0.3, '#1e293b', 'end');
+        // labelSide 'flip': Name und Endlagen auf der anderen Seite (z. B. wenn dort Platz ist)
+        const flip = it.labelSide === 'flip';
+        const nm = it.label || it.out || 'Zylinder';
+        g += horiz ? txt(cx, flip ? y + hh + 0.45 : y - 0.2, nm, 0.3, '#1e293b') : (flip ? txt(cx, y - 0.2, nm, 0.3, '#1e293b') : txt(x - 0.15, cy + 0.1, nm, 0.3, '#1e293b', 'end'));
         // Endlagensensoren als grüne Punkte (leuchten, wenn erreicht): eingefahren hinten, ausgefahren vorn
         const inp2 = world ? plantInputs(p, world) : {};
         const dot = (name, a) => {
           if (!name) return '';
-          const [px, py] = horiz ? [a, y + hh + 0.3] : [x + w + 0.25, a];
+          const [px, py] = horiz ? [a, flip ? y - 0.3 : y + hh + 0.3] : [flip ? x - 0.25 : x + w + 0.25, a];
           const on2 = inp2[String(name).trim()];
           return `<circle cx="${r3(px)}" cy="${r3(py)}" r="0.18" fill="${on2 ? '#22c55e' : '#e2e8f0'}" stroke="#15803d" stroke-width="0.04"/>`
-            + (horiz ? txt(px, py + 0.55, name, 0.3) : txt(px + 0.3, py + 0.11, name, 0.3, '#334155', 'start'));
+            + (horiz ? txt(px, flip ? py - 0.3 : py + 0.55, name, 0.3) : flip ? txt(px - 0.3, py + 0.11, name, 0.3, '#334155', 'end') : txt(px + 0.3, py + 0.11, name, 0.3, '#334155', 'start'));
         };
         g += dot(it.home, pist(0)) + dot(it.ext, pist(stroke));
         // Druck (z. B. Prüfdruck erreicht): Anzeige am Gehäuse

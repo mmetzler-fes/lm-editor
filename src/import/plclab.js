@@ -142,6 +142,24 @@ function lampColor(c) {
 /**
  * Modell → SPS-Labor. opts.images: Dateiname → data:-URL (Bilder, die neben der .plclab-Datei liegen).
  * Liefert { plant, io, init?, notes: [Text], images: [benötigte Dateinamen] }.
+ *
+ * Regeln (hergeleitet an „50-CPM_Drilling“ und den Beispielen von PLC-Lab):
+ * - Merker des Geräts „IM“ bleiben in der Anlage (plant.internal), nicht in der Zuordnungstabelle;
+ *   IM.MB65534 ist das Taktmerkerbyte (Bit 0…7: 10, 5, 2,5, 2, 1,25, 1, 0,625, 0,5 Hz) → plant.clocks.
+ * - Rechenobjekte → plant.logic (Codes: 100 UND, 101 ODER, 102 XOR, 103 Addition, 104 Multiplikation,
+ *   105/119 Subtraktion, 106 >, 107 ≥, 108 <, 109 =, 110 ≤, 111 im Bereich, 112 außerhalb, 120 UInt32 aus Bytes).
+ *   Ein Rechenobjekt, das einen Ausgang der SPS beschreibt, wird nicht übernommen (die SPS schreibt ihn selbst).
+ * - Baugruppe = was über feste Verbindungen, Schweiß-Verbindungen oder eine Physik-Gruppe zusammenhängt.
+ *   Ein Prismen-Gelenk, dessen bewegter Teil eine Baugruppe ist (oder das auf einer anderen bewegten Baugruppe
+ *   sitzt, oder nur mit „zum Minimum“ + Feder arbeitet), wird ein unsichtbarer Zylinder; die Original-Teile
+ *   fahren als Objekte mit (mount) – so sieht es aus wie in PLC-Lab.
+ *   Hub: Länge des Gelenks; ohne Endlagen-Operanden bis zu den Endschaltern auf dem Weg (die liefern dann die
+ *   Endlagen). Mit Feder (nur „zum Minimum“, Geschwindigkeit umkehren): Ruhe am Maximum, die Datei zeigt
+ *   die betätigte Lage.
+ * - Kollisionskategorien: Ein festes Teil stößt nur dann mit Werkstücken zusammen, wenn seine Kategorie 0 ist
+ *   oder zu einem Werkstück passt – sonst ist es Kulisse (z. B. Ständer vor dem Band).
+ * - Erzeuger mit Vorlage aus mehreren Teilen: Werkstück mit parts; die Vorlage bleibt als Kulisse sichtbar.
+ * - Aussehen: Reihenfolge und Ebene (ZIndex) wie in PLC-Lab, Farben, Randfarbe, Leuchtfarbe (SwitchFillColor).
  */
 export function plclabToSps(model, opts = {}) {
   const imgs = opts.images || {};
@@ -152,47 +170,142 @@ export function plclabToSps(model, opts = {}) {
   // ----- Symbole -----
   const bySym = new Map(); // "Gerät.Name" und "Name" → Symbol
   for (const s of model.symbols) { bySym.set(`${s.device}.${s.name}`, s); if (!bySym.has(s.name)) bySym.set(s.name, s); }
-  const used = new Map(); // Name → { kind, sym }
+  const used = new Map(); // Name → { kind, sym } (Zuordnungstabelle)
+  const internals = new Map(); // Merker der Anlage: Name → Kommentar
+  const clocks = new Map(); // Taktmerker: Name → Hz
+  const isConst = (s) => /^-?[\d.,]+$/.test(s);
+  /** Operand ohne Datentyp und Negation: „Int16 PLCSim.EW256“ → „PLCSim.EW256“. */
+  const clean = (str) => String(str ?? '').trim().replace(/^!+/, '').replace(/^(?:Bool|Byte|SInt|USInt|Int|UInt|DInt|UDInt|Int16|UInt16|Int32|UInt32|Word|DWord|Real|Float|Double)\s+/i, '').trim();
   /** Operand „Advanced.L1“ → Symbolname (oder '' bei Konstante); merkt sich, wofür er gebraucht wird. */
   const sym = (str, kind) => {
-    const s0 = String(str ?? '').trim();
-    if (!s0 || s0 === '0' || /^-?[\d.,]+$/.test(s0)) return '';
+    const s0 = clean(str);
+    if (!s0 || s0 === '0' || isConst(s0)) return '';
     let s = bySym.get(s0) || bySym.get(s0.replace(/^[^.]+\./, ''));
     const bare = s0.replace(/^[A-Za-z]+\.(?=[A-Za-z])/, ''); // „Advanced.M0.1“ → „M0.1“
     // Absolute Adresse statt Symbol (E0.0, A4.1, MW10): Name aus der Adresse, Adresse wie in TIA
     const abs = !s && /^%?([EAIQM])([BWD]?)(\d+)(?:\.(\d))?$/i.exec(bare);
     if (abs) s = { name: bare.replace(/^%/, ''), area: AREA[abs[1].toUpperCase()], byte: Number(abs[3]), bit: Number(abs[4] || 0), bits: abs[2] ? { B: 8, W: 16, D: 32 }[abs[2].toUpperCase()] : 1, comment: '' };
-    const name = (s?.name || s0.replace(/^[^.]+\./, '')).replace(/[^A-Za-z0-9_ÄÖÜäöüß]/g, '_');
-    if (!used.has(name)) used.set(name, { kind, sym: s, internal: /^IM\./.test(s0) || s?.device === 'IM' });
+    let name = (s?.name || s0.replace(/^[^.]+\./, '')).replace(/[^A-Za-z0-9_ÄÖÜäöüß]/g, '_');
+    if (/^IM\./i.test(s0) || s?.device === 'IM') {
+      if (abs) name = `IM_${name}`; // IM.M0.0 → IM_M0_0 (nicht mit M0.0 der SPS verwechseln)
+      if (s?.area === 'M' && s.byte === 65534 && (s.bits || 1) === 1) clocks.set(name, [10, 5, 2.5, 2, 1.25, 1, 0.625, 0.5][s.bit ?? 0]);
+      else if (!internals.has(name)) internals.set(name, s?.comment || '');
+      return name;
+    }
+    if (!used.has(name)) used.set(name, { kind, sym: s });
     return name;
   };
+  const isInternal = (n) => internals.has(n) || clocks.has(n);
+  /** Ausgang der SPS (Bereich Q)? Den beschreibt nur die SPS. */
+  const isPlcOut = (str) => { const s0 = clean(str); const s = bySym.get(s0) || bySym.get(s0.replace(/^[^.]+\./, '')); return s?.area === 'Q' && s.device !== 'IM'; };
   // ----- Objekte -----
   const objs = model.objects;
   const T = (o) => o.SpsVisuObjType?.value__;
   const box = (o) => ({ x: Number(o.LeftPos) || 0, y: Number(o.TopPos) || 0, w: Number(o.SvoWidth) || 0, h: Number(o.SvoHeight) || 0, rot: ((Math.round(Number(o.RotateAngleDegrees) || 0) % 360) + 360) % 360 });
   // Gedrehte Kästen (90°/270°): Breite und Höhe tauschen, Mitte bleibt
   const turned = (b) => (b.rot === 90 || b.rot === 270 ? { ...b, x: b.x + (b.w - b.h) / 2, y: b.y + (b.h - b.w) / 2, w: b.h, h: b.w } : b);
+  const tbox = (o) => turned(box(o));
   const byGuid = new Map(objs.map((o) => [guidKey(o['SpsVisuObjData.ObjectGuid']), o]));
   const members = (o, key) => nrbfList(o[key]).map((g) => byGuid.get(guidKey(g))).filter(Boolean);
+  const bodyType = (o) => o.BodyTypeOfObject?.value__ ?? 0;
+  const isStatic = (o) => bodyType(o) !== 2; // 0 fest, 1 kinematisch
+  const opOf = (str) => { const s0 = clean(str); return !s0 || s0 === '0' || isConst(s0) ? '' : s0; };
+  const zOf = (o) => Number(o.ZIndex) || 0;
   // Bereich aller sichtbaren Objekte → Ursprung und Größe der Anlage
-  const vis = objs.filter((o) => ![5, 6, 7, 8, 9, 10, 12].includes(T(o)) && Number.isFinite(Number(o.LeftPos)));
-  const minX = Math.min(...vis.map((o) => turned(box(o)).x), Infinity);
-  const minY = Math.min(...vis.map((o) => turned(box(o)).y), Infinity);
-  const maxX = Math.max(...vis.map((o) => { const b = turned(box(o)); return b.x + b.w; }), -Infinity);
-  const maxY = Math.max(...vis.map((o) => { const b = turned(box(o)); return b.y + b.h; }), -Infinity);
+  const vis = objs.filter((o) => ![5, 6, 7, 8, 9, 10, 12, 23].includes(T(o)) && Number.isFinite(Number(o.LeftPos)));
+  const minX = Math.min(...vis.map((o) => tbox(o).x), Infinity);
+  const minY = Math.min(...vis.map((o) => tbox(o).y), Infinity);
+  const maxX = Math.max(...vis.map((o) => { const b = tbox(o); return b.x + b.w; }), -Infinity);
+  const maxY = Math.max(...vis.map((o) => { const b = tbox(o); return b.y + b.h; }), -Infinity);
   const ox = Number.isFinite(minX) ? minX - PX * 0.5 : 0;
   const oy = Number.isFinite(minY) ? minY - PX * 0.5 : 0;
   const U = (b) => ({ x: r2((b.x - ox) / PX), y: r2((b.y - oy) / PX), w: r2(b.w / PX), h: r2(b.h / PX) });
   const items = [];
   let n = 0;
   const id = (p) => `${p}${++n}`;
-  const done = new Set(); // Objekte, die schon in einem Zylinder/Erzeuger stecken
+  const done = new Set(); // Objekte, die schon in einem Zylinder/Erzeuger/Behälter stecken
+
+  // ----- Baugruppen (feste Verbindung, Schweiß-Verbindung, Physik-Gruppe) -----
+  const parent = new Map(objs.map((o) => [o, o]));
+  const find = (o) => { let r = o; while (parent.get(r) !== r) r = parent.get(r); return r; };
+  const unite = (a, b) => { const ra = find(a); const rb = find(b); if (ra !== rb) parent.set(ra, rb); };
+  for (const j of objs.filter((o) => T(o) === 10 || T(o) === 12)) {
+    const m = members(j, T(j) === 10 ? 'SpsVisuSolidJointSpecific.JointMembersGuids' : 'SpsVisuWeldJointSpecific.JointMembersGuids');
+    for (let k = 1; k < m.length; k++) unite(m[0], m[k]);
+  }
+  const groupMembers = (g) => [g['groupSpecific.GroupSpecificData'], ...nrbfList(g['groupSpecific.SubGroupsSpecificDatas'])]
+    .flatMap((d) => nrbfList(d?.GroupMembersGuids)).map((x) => byGuid.get(guidKey(x))).filter((o) => o && T(o) !== 5);
+  // Physik-Gruppe: Kennzeichen der Gruppe oder ein Mitglied ist „Master der Physik-Gruppe“
+  for (const g of objs.filter((o) => T(o) === 5)) {
+    const m = groupMembers(g);
+    if (!g.IsPhysicGroup && !m.some((o) => o.MasterOfPhysicsGroup)) continue;
+    for (let k = 1; k < m.length; k++) unite(m[0], m[k]);
+  }
+  const comps = new Map();
+  for (const o of objs) { const r = find(o); if (!comps.has(r)) comps.set(r, []); comps.get(r).push(o); }
+  const compOf = (o) => comps.get(find(o)) || [o];
+  const bboxOf = (list) => {
+    const bs = list.map(tbox);
+    const x0 = Math.min(...bs.map((b) => b.x)); const y0 = Math.min(...bs.map((b) => b.y));
+    return { x: x0, y: y0, w: Math.max(...bs.map((b) => b.x + b.w)) - x0, h: Math.max(...bs.map((b) => b.y + b.h)) - y0 };
+  };
+
+  // Was Taster und Rechenobjekte schreiben – ein Endschalter mit demselben Operanden ist kein Sensor
+  const written = new Set();
+  for (const o of objs) {
+    if (T(o) === 23) written.add(opOf(o['Calculate.OutputOperandStr']));
+    if (T(o) === 3) written.add(opOf(o.ButtonOperandStr));
+    if (T(o) === 16) written.add(opOf(o.GraphicButtonOperandStr));
+  }
+  written.delete('');
+
+  // ----- Werkstücke: Vorlagen der Erzeuger und freie bewegliche Teile → Kollisionskategorien -----
+  const tplRoots = new Set();
+  for (const c of objs.filter((o) => T(o) === 22)) {
+    const tpl = objs.find((o) => o !== c && o.CreatorId === c['Creator.CreatorId'] && T(o) !== 22);
+    if (tpl) tplRoots.add(find(tpl));
+  }
+
+  // ----- Prismen-Gelenke: tragende und bewegte Seite -----
+  const joints = objs.filter((o) => T(o) === 9).map((j) => ({ j, m: members(j, 'SpsVisuPrismaticJointSpecific.JointMembersGuids') }));
+  const movingRoot = new Map(); // Wurzel der bewegten Baugruppe → Gelenk-Info
+  for (let pass = 0; pass < 4; pass++) {
+    for (const ji of joints) {
+      if (ji.moving || ji.m.length < 2) continue;
+      const [a, b] = ji.m;
+      const carries = (x) => compOf(x).some(isStatic) || (movingRoot.has(find(x)) && movingRoot.get(find(x)) !== ji);
+      if (carries(a) && !carries(b)) { ji.fixed = a; ji.moving = b; } else if (carries(b) && !carries(a)) { ji.fixed = b; ji.moving = a; } else continue;
+      ji.carrier = movingRoot.get(find(ji.fixed)) || null;
+      movingRoot.set(find(ji.moving), ji);
+    }
+  }
+  // Werkstück-Kategorien: Vorlagen und freie bewegliche Teile (nicht in einem Gelenk)
+  const wpCats = new Set();
+  for (const o of objs) {
+    if (![1, 2, 4].includes(T(o)) || !o.IsPhysicObject || isStatic(o)) continue;
+    const r = find(o);
+    if (tplRoots.has(r) || !movingRoot.has(r)) wpCats.add(Number(o.CollisionCategories) || 0);
+  }
+  const collides = (o) => { const c = Number(o.CollisionCategories) || 0; return !wpCats.size || c === 0 || wpCats.has(0) || wpCats.has(c); };
 
   // Zylinder: Prismen-Gelenk mit zwei Mitgliedern (Gehäuse fest, Kolbenstange beweglich)
   const cylOf = new Map(); // Objekt (Gehäuse/Stange) → Zylinder-Element
-  for (const j of objs.filter((o) => T(o) === 9)) {
-    const m = members(j, 'SpsVisuPrismaticJointSpecific.JointMembersGuids');
-    const body = m.find((o) => (o.BodyTypeOfObject?.value__ ?? 0) === 0) || m[0];
+  const mountInfo = new Map(); // Objekt → { id, sx, sy } (Zylinder, Verschiebung in px der Datei)
+  const consumedLS = new Set(); // Endschalter, deren Signal ein Zylinder liefert
+  const jointMember = new Set(joints.flatMap((ji) => ji.m));
+  const DIRS = { right: [1, 0], left: [-1, 0], down: [0, 1], up: [0, -1] };
+  const OPP = { right: 'left', left: 'right', up: 'down', down: 'up' };
+  // Verschiebung der Datei-Lage gegenüber Hub 0 (über alle Träger); einfache Zylinder beginnen bei 0
+  const shiftOf = (ji) => (ji ? [(ji.shift?.[0] || 0) + shiftOf(ji.carrier)[0], (ji.shift?.[1] || 0) + shiftOf(ji.carrier)[1]] : [0, 0]);
+  const richJoints = [];
+  for (const ji of joints) {
+    const j = ji.j;
+    const maxOp = opOf(j['PrismaticJoints.MoveToMaximumOperandStr']);
+    const minOp = opOf(j['PrismaticJoints.MoveToMinimumOperandStr']);
+    const rich = ji.moving && (ji.carrier || compOf(ji.moving).length >= 3 || !maxOp || tplRoots.has(find(ji.moving)));
+    if (rich) { richJoints.push(ji); continue; }
+    const m = ji.m;
+    const body = m.find((o) => bodyType(o) === 0) || m[0];
     const rod = m.find((o) => o !== body);
     const out = sym(j['PrismaticJoints.MoveToMaximumOperandStr'], 'out');
     if (!body || !out) { skip('Prismen-Gelenk ohne Gehäuse oder Signal'); continue; }
@@ -214,7 +327,7 @@ export function plclabToSps(model, opts = {}) {
     if (dir === 'right') { x = u.x; y = cy - 0.5; } else if (dir === 'left') { x = u.x + u.w - len; y = cy - 0.5; } else if (dir === 'down') { x = cx - 0.5; y = u.y; } else { x = cx - 0.5; y = u.y + u.h - len; }
     const ret = sym(j['PrismaticJoints.MoveToMinimumOperandStr'], 'out');
     // Beschriftung: nächstes kurzes Textfeld wie „MM1“ (höchstens 3 Einheiten von der Gehäusemitte)
-    const mid = (q) => { const t = turned(box(q)); return [t.x + t.w / 2, t.y + t.h / 2]; };
+    const mid = (q) => { const t = tbox(q); return [t.x + t.w / 2, t.y + t.h / 2]; };
     const [bx, by] = mid(body);
     const label = objs.filter((o) => T(o) === 18 && /^[A-Z]{1,3}\s?\d+$/.test(String(o.GraphicLabelHeaderText || '').trim()))
       .map((o) => [o, Math.hypot(mid(o)[0] - bx, mid(o)[1] - by)]).filter(([, d]) => d < 3 * PX).sort((p, q) => p[1] - q[1])[0]?.[0]?.GraphicLabelHeaderText;
@@ -231,6 +344,82 @@ export function plclabToSps(model, opts = {}) {
     if (rod) done.add(rod);
     cylOf.set(body, cyl);
     if (rod) cylOf.set(rod, cyl);
+  }
+  // Gelenke mit Baugruppe: unsichtbarer Zylinder, die Teile fahren mit (Träger zuerst)
+  const order = [];
+  const visit = (ji) => { if (order.includes(ji)) return; if (ji.carrier && richJoints.includes(ji.carrier)) visit(ji.carrier); order.push(ji); };
+  richJoints.forEach(visit);
+  for (const ji of order) {
+    const j = ji.j;
+    const s = j['PrismaticJoints.StartPointPrismaticJoint'] || { _x: 0, _y: 0 };
+    const e = j['PrismaticJoints.EndPointPrismaticJoint'] || { _x: 1, _y: 0 };
+    const horiz = Math.abs(e._x - s._x) >= Math.abs(e._y - s._y);
+    const dirMax = horiz ? (e._x >= s._x ? 'right' : 'left') : (e._y >= s._y ? 'down' : 'up');
+    const lenPx = Number(j['PrismaticJoints.LengthPrismaticJoint']) || Math.hypot(e._x - s._x, e._y - s._y) || PX;
+    const maxOp = j['PrismaticJoints.MoveToMaximumOperandStr'];
+    const minOp = j['PrismaticJoints.MoveToMinimumOperandStr'];
+    const maxS = j['PrismaticJoints.MaximumSensorPropertyOperandStr'];
+    const minS = j['PrismaticJoints.MinimumSensorPropertyOperandStr'];
+    const spring = !opOf(maxOp) && !!opOf(minOp) && !!j['PrismaticJoints.ReverseVelocityIfMoveOperandsAreZero'];
+    const mov = compOf(ji.moving);
+    const mb = bboxOf(mov);
+    let dir = dirMax;
+    let out = sym(maxOp, 'out');
+    let ret = sym(minOp, 'out');
+    let ext = sym(maxS, 'in');
+    let home = sym(minS, 'in');
+    let strokePx = lenPx;
+    let filePx = 0; // Lage in der Datei, gemessen vom eingefahrenen Ende in Ausfahrrichtung
+    if (spring) {
+      // Nur „zum Minimum“ mit Feder: ausgefahren = Minimum; in Ruhe am Maximum, die Datei zeigt die betätigte Lage
+      dir = OPP[dirMax]; out = ret; ret = ''; [ext, home] = [home, ext]; filePx = strokePx;
+    } else if (!opOf(maxS) && !opOf(minS)) {
+      // Endlagen über Endschalter auf dem Weg (fest, mit Operand): nächster davor bzw. dahinter
+      const [ux, uy] = DIRS[dir];
+      const lo = (b) => (ux ? b.y : b.x);
+      const hi = (b) => (ux ? b.y + b.h : b.x + b.w);
+      const cand = objs.filter((o) => [1, 2, 4].includes(T(o)) && isStatic(o) && !mov.includes(o) && opOf(o.LimitSwitchPropertyOperandStr) && !jointMember.has(o))
+        .map((o) => ({ o, b: tbox(o) })).filter(({ b }) => hi(b) > lo(mb) && lo(b) < hi(mb));
+      const along = (b) => (ux ? (ux > 0 ? [b.x, b.x + b.w] : [-(b.x + b.w), -b.x]) : (uy > 0 ? [b.y, b.y + b.h] : [-(b.y + b.h), -b.y]));
+      const [m0, m1] = along(mb);
+      let ahead = null;
+      let behind = null;
+      let touchAhead = null;
+      let touchBehind = null;
+      for (const c of cand) {
+        const [c0, c1] = along(c.b);
+        if (c0 < m1 && c1 > m0) { if ((c0 + c1) / 2 >= (m0 + m1) / 2) touchAhead = c; else touchBehind = c; continue; }
+        if (c0 >= m1 && (!ahead || c0 < along(ahead.b)[0])) ahead = c;
+        if (c1 <= m0 && (!behind || c1 > along(behind.b)[1])) behind = c;
+      }
+      if (touchAhead) { // am Maximum: Hub bis zum Endschalter dahinter
+        ext = sym(touchAhead.o.LimitSwitchPropertyOperandStr, 'in');
+        consumedLS.add(touchAhead.o);
+        if (behind) { strokePx = Math.min(lenPx, m0 - along(behind.b)[1]); home = sym(behind.o.LimitSwitchPropertyOperandStr, 'in'); consumedLS.add(behind.o); }
+        filePx = strokePx;
+      } else {
+        if (touchBehind) { home = sym(touchBehind.o.LimitSwitchPropertyOperandStr, 'in'); consumedLS.add(touchBehind.o); }
+        if (ahead) { strokePx = Math.min(lenPx, along(ahead.b)[0] - m1); ext = sym(ahead.o.LimitSwitchPropertyOperandStr, 'in'); consumedLS.add(ahead.o); }
+      }
+    }
+    const [ux, uy] = DIRS[dir];
+    ji.shift = [ux * filePx, uy * filePx];
+    const cs = shiftOf(ji.carrier);
+    const stroke = Math.max(0.1, r2(strokePx / PX));
+    const cid = id('achse');
+    const pos = U({ x: mb.x - cs[0], y: mb.y - cs[1], w: mb.w, h: mb.h });
+    const horizC = dir === 'left' || dir === 'right';
+    items.push({
+      id: cid, type: 'cylinder', look: 'hidden', ghost: true, dir, stroke, speed: 2,
+      x: horizC ? pos.x : r2(pos.x + pos.w / 2 - 0.5), y: horizC ? r2(pos.y + pos.h / 2 - 0.5) : pos.y,
+      ...(out ? { out } : {}), ...(ret ? { ret } : {}), ...(ext ? { ext } : {}), ...(home ? { home } : {}),
+      ...(filePx > 0 && !spring ? { startExt: true } : {}),
+      ...(ji.carrier ? ((m) => (m ? { mount: m } : {}))(ji.carrier.cid || cylOf.get(ji.carrier.moving)?.id) : {}),
+      label: String(j['Joints.ObjectDescription'] || '').replace(/\s*\(.*$/, '') === 'Prismen-Gelenk' ? (out || 'Achse') : String(j['Joints.ObjectDescription'] || out || 'Achse'),
+    });
+    ji.cid = cid;
+    const total = shiftOf(ji);
+    for (const o of mov) mountInfo.set(o, { id: cid, sx: total[0], sy: total[1] });
   }
   // Feste Verbindungen: Stange eines Zylinders mit Gehäuse eines anderen → „fährt mit“;
   // Stange mit einem Objekt → Objekt fährt mit (Werkzeug)
@@ -249,26 +438,37 @@ export function plclabToSps(model, opts = {}) {
     } else if (ca && !cb) mountOf.set(b, ca.id);
     else if (cb && !ca) mountOf.set(a, cb.id);
   }
-  // Zwei Zylinder, die über ein drittes Teil verbunden sind, bleiben unverbunden (Hinweis)
 
   // Erzeuger: Vorlage (CreatorId) + Erzeuger-Objekt (Creator.CreatorId, Auslöser)
+  const tplShown = new Set(); // Vorlagen aus mehreren Teilen: bleiben als Kulisse sichtbar
   for (const c of objs.filter((o) => T(o) === 22)) {
     const cid = c['Creator.CreatorId'];
     const tpl = objs.find((o) => o !== c && o.CreatorId === cid && T(o) !== 22);
     if (!tpl) { skip('Erzeuger ohne Vorlage'); continue; }
-    const tb = U(turned(box(tpl)));
+    const group = compOf(tpl).filter((o) => [1, 2, 4].includes(T(o)));
+    const multi = group.length > 1;
+    const tb = U(multi ? bboxOf(group) : tbox(tpl));
     const trig = String(c['Creator.CreatorTriggerOperandStr'] ?? '').trim();
-    const internal = /^IM\./.test(trig);
-    const out = internal ? '' : sym(trig, 'any');
+    const out = sym(trig, 'any');
     const img = String(tpl.ImageLowFileStr || '').trim();
     if (img) needImages.add(img);
+    const parts = multi ? group.map((o) => {
+      const q = U(tbox(o));
+      return { x: r2(q.x - tb.x), y: r2(q.y - tb.y), w: q.w, h: q.h, color: hex(argb(o.fillColorBrush_SolidColorBrush)) || '#cbd5e1', ...(T(o) === 2 ? { shape: 'round' } : {}), ...(T(o) === 4 ? { pts: triPts(o) } : {}) };
+    }) : null;
     items.push({
       id: id('neu'), type: 'creator', x: r2(tb.x), y: r2(Math.max(0, tb.y - 0.8)), ...(out ? { out } : { manual: true, label: 'Teil einlegen' }),
+      ...(multi && out ? { look: 'hidden' } : {}),
       place: { x: tb.x, y: tb.y },
-      object: { w: tb.w, h: tb.h, material: 'plastic', ...(hex(argb(tpl.fillColorBrush_SolidColorBrush)) ? { color: hex(argb(tpl.fillColorBrush_SolidColorBrush)) } : {}), ...(T(tpl) === 2 ? { shape: 'round' } : {}), ...(img && imgs[img] ? { img: imgs[img] } : {}), pick: true },
+      object: {
+        w: tb.w, h: tb.h, material: 'plastic', ...(hex(argb(tpl.fillColorBrush_SolidColorBrush)) ? { color: hex(argb(tpl.fillColorBrush_SolidColorBrush)) } : {}), ...(T(tpl) === 2 ? { shape: 'round' } : {}),
+        ...(img && imgs[img] ? { img: imgs[img] } : {}), ...(parts ? { parts, z: zOf(tpl) } : {}), pick: true,
+      },
     });
-    done.add(tpl);
+    if (multi) group.forEach((o) => tplShown.add(o)); else done.add(tpl);
   }
+  // Abstands-Verbindungen, die nur die Vorlage halten, sind bedeutungslos
+  const holdsTemplate = (j) => members(j, 'SpsVisuDistanceJointSpecific.JointMembersGuids').some((o) => tplShown.has(o));
 
   // Flüssigkeit (Behälter wie „Reaktionsbehälter“) → 🛢 Behälter des SPS-Labors. Was in PLC-Lab den Behälter
   // ausmacht – Gefäßwände, Rohre, Heizflächen, Rührwerk (Rad-Verbindung), Rechenobjekt „Füllstand ≥ Wert“ –,
@@ -283,13 +483,13 @@ export function plclabToSps(model, opts = {}) {
     const max = Number(liq['LiquidObject.MaxFillLevelIncrements']) || 1000;
     const sup = [1, 2, 3].map((k) => part(liq[`LiquidObject.WaterSupply0${k}PropertyOperandStr`])).filter((x) => sym(x.op, 'out'));
     const drn = [1, 2, 3].map((k) => part(liq[`LiquidObject.WaterDrain0${k}PropertyOperandStr`])).filter((x) => sym(x.op, 'out'));
-    const lb = turned(box(liq));
+    const lb = tbox(liq);
     // Gebiet des Behälters: Flüssigkeit, etwas Rand (Wände, Heizung) und die Rohre seiner Ventile
     const tankOps = new Set([...sup, ...drn].map((x) => x.op));
     const pipes = objs.filter((o) => T(o) === 20 && tankOps.has(String(o.TubeOperandStr ?? '').trim()));
     const area = { x0: lb.x - 1.5 * PX, y0: lb.y - 1.2 * PX, x1: lb.x + lb.w + 1.5 * PX, y1: lb.y + lb.h + 1.2 * PX };
-    for (const pp of pipes) { const q = turned(box(pp)); area.x0 = Math.min(area.x0, q.x); area.y0 = Math.min(area.y0, q.y); area.x1 = Math.max(area.x1, q.x + q.w); area.y1 = Math.max(area.y1, q.y + q.h); }
-    const inside = (o) => { const q = turned(box(o)); const cx = q.x + q.w / 2; const cy = q.y + q.h / 2; return cx >= area.x0 && cx <= area.x1 && cy >= area.y0 && cy <= area.y1; };
+    for (const pp of pipes) { const q = tbox(pp); area.x0 = Math.min(area.x0, q.x); area.y0 = Math.min(area.y0, q.y); area.x1 = Math.max(area.x1, q.x + q.w); area.y1 = Math.max(area.y1, q.y + q.h); }
+    const inside = (o) => { const q = tbox(o); const cx = q.x + q.w / 2; const cy = q.y + q.h / 2; return cx >= area.x0 && cx <= area.x1 && cy >= area.y0 && cy <= area.y1; };
     // Heizung: Fläche im Gebiet, deren Farbe ein Signal mit „heiz“ umschaltet
     const heatObj = objs.find((o) => [1, 2].includes(T(o)) && inside(o) && /heiz/i.test(String(o.SwitchFillColorOperandStr ?? '')));
     const heat = heatObj ? sym(heatObj.SwitchFillColorOperandStr, 'out') : '';
@@ -341,12 +541,41 @@ export function plclabToSps(model, opts = {}) {
     done.add(liq);
   }
 
+  // ----- Rechenobjekte → Logik der Anlage -----
+  const OPS = { 100: 'and', 101: 'or', 102: 'xor', 103: 'add', 104: 'mul', 105: 'sub', 106: 'gt', 107: 'ge', 108: 'lt', 109: 'eq', 110: 'le', 111: 'inrange', 112: 'outrange', 119: 'sub', 120: 'bytes' };
+  const logic = [];
+  for (const c of objs.filter((o) => T(o) === 23 && !handled.has(o))) {
+    if (c['Calculate.CalculateObjIsActive'] === false) continue;
+    const code = c['Calculate.SelectedCalculateType']?.value__;
+    const op = OPS[code];
+    const outStr = c['Calculate.OutputOperandStr'];
+    if (!op) { skip(`Rechenobjekt mit unbekannter Funktion ${code}`); continue; }
+    if (isPlcOut(outStr)) { skip(`Rechenobjekt schreibt auf einen Ausgang der SPS (${clean(outStr).replace(/^[^.]+\./, '')})`); continue; }
+    const out = sym(outStr, 'in');
+    if (!out) { skip('Rechenobjekt ohne Ergebnis'); continue; }
+    const ins = [1, 2, 3, 4].map((k) => {
+      const raw = String(c[`Calculate.Input${k}OperandStr`] ?? '').trim();
+      if (!raw) return '';
+      const s0 = clean(raw);
+      if (isConst(s0)) return s0;
+      return `${raw.startsWith('!') ? '!' : ''}${sym(raw, 'any')}`;
+    });
+    while (ins.length && ins[ins.length - 1] === '') ins.pop();
+    logic.push({ op, in: ins, out, ...(c['Calculate.InvertOutput'] ? { inv: true } : {}), ...(String(c['Calculate.DescriptionText'] || '').trim() ? { label: String(c['Calculate.DescriptionText']).trim() } : {}) });
+  }
+
+  // ----- übrige Objekte, in der Reihenfolge von PLC-Lab -----
+  const lineOf = (o) => (Number(o.LineThickness) === 0 ? '' : hex(argb(o.lineColorBrush_SolidColorBrush)) || '#000000');
+  const place = (o, b) => { const mi = mountInfo.get(o); return mi ? U({ ...b, x: b.x - mi.sx, y: b.y - mi.sy }) : U(b); };
   for (const o of objs) {
     if (done.has(o)) continue;
     const t = T(o);
     const b0 = box(o);
-    const u = U(turned(b0));
+    const u = place(o, turned(b0));
     const fill = argb(o.fillColorBrush_SolidColorBrush);
+    const z = zOf(o);
+    const mi = mountInfo.get(o);
+    const mount = mi?.id || mountOf.get(o);
     switch (t) {
       case 16: case 3: { // Grafischer Schalter, Windows-Button
         const main = t === 16 ? o.GraphicButtonOperandStr : o.ButtonOperandStr;
@@ -354,75 +583,114 @@ export function plclabToSps(model, opts = {}) {
         // Interner Merker (IM.…) mit zweitem Kontakt auf die SPS: der zweite zählt
         const name = /^IM\./.test(String(main)) && second && second !== '0' ? sym(second, 'in') : sym(main, 'in');
         if (!name) { skip('Taster ohne Signal'); break; }
+        const contact = t === 16
+          ? (o.GraphicButtonIsToggleButton === false ? 'latch' : o.GraphicButtonIsOpener ? 'NC' : 'NO')
+          : (o.ButtonIsToggleButton ? 'latch' : o.ButtonIsOpener ? 'NC' : 'NO');
         const u2 = used.get(name);
-        if (u2) { u2.contact = o.GraphicButtonIsToggleButton === false ? 'latch' : o.GraphicButtonIsOpener ? 'NC' : 'NO'; }
+        if (u2) u2.contact = contact;
         const lamp = sym(o.GraphicButtonSwitchFillColorOperandStr, 'out');
-        items.push({ id: id('sf'), type: 'button', x: r2(u.x + u.w / 2 - 0.7), y: r2(u.y + u.h / 2 - 0.7), in: name, label: String(o.GraphicButtonText || o.ButtonText || name).trim(), ...(lamp && lamp !== name ? { lamp } : {}) });
+        const text = String(t === 16 ? o.GraphicButtonText ?? '' : o.ButtonText ?? '').trim();
+        const selector = t === 16 && (opOf(o.GraphicButtonSwitchImageOperandStr) || String(o.GraphicButtonImageLowFileStr || '').trim());
+        const high = hex(argb(o.GraphicButtonFillColorBrushHigh_SolidColorBrush));
+        items.push({
+          id: id('sf'), type: 'button', x: u.x, y: u.y, w: u.w, h: u.h, in: name, label: selector ? '' : text || name,
+          look: t === 3 ? 'win' : selector ? 'selector' : 'round', z,
+          ...(t === 16 && !selector && hex(fill) ? { color: hex(fill) } : {}), ...(t === 16 && lamp && high ? { litColor: high } : {}),
+          ...(t === 16 && !selector && o.GraphicButtonIsOpener && /halt|not/i.test(text) ? { ring: '#facc15' } : {}),
+          ...(lamp && lamp !== name ? { lamp } : {}), ...(isInternal(name) ? { contact } : {}),
+        });
         break;
       }
-      case 17: { // Lampe (auch Endlagenanzeige)
+      case 17: { // Lampe (auch Endlagenanzeige); ohne Signal: nur Bild (z. B. LED am Ventil)
         const name = sym(o.LampOperandStr, 'out');
-        if (!name) { skip('Lampe ohne Signal'); break; }
+        if (!name) { items.push({ id: id('obj'), type: 'object', ...u, fixed: true, deco: true, shape: 'round', color: hex(fill) || '#cbd5e1', line: lineOf(o), z, ...(mount ? { mount } : {}) }); break; }
         // Endlagen eines Zylinders zeigt der Zylinder selbst
-        if (items.some((it) => it.type === 'cylinder' && (it.ext === name || it.home === name))) break;
-        // Steht der Name schon in einem Textfeld daneben, bleibt die Lampe ohne eigene Beschriftung
-        const near = objs.some((q) => T(q) === 18 && String(q.GraphicLabelHeaderText || '').trim() === name && Math.hypot(box(q).x - b0.x, box(q).y - b0.y) < 2.5 * PX);
-        items.push({ id: id('pf'), type: 'lamp', x: r2(u.x + u.w / 2 - 0.6), y: r2(u.y + u.h / 2 - 0.6), out: name, color: lampColor(argb(o.FillColorBrushHigh_SolidColorBrush)), label: near ? ' ' : name });
+        if (items.some((it) => it.type === 'cylinder' && it.look !== 'hidden' && (it.ext === name || it.home === name))) break;
+        const high = argb(o.FillColorBrushHigh_SolidColorBrush);
+        const text = String(o.LampText ?? '').trim();
+        items.push({
+          id: id('pf'), type: 'lamp', look: 'plc', x: u.x, y: u.y, w: u.w, h: u.h, out: name, color: lampColor(high), z,
+          ...(hex(high) ? { litColor: hex(high) } : {}), ...(hex(fill) ? { color0: hex(fill) } : {}),
+          ...(text && text !== 'Lamp' ? { label: text } : {}), ...(u.w < 0.6 ? { shape: 'round' } : {}), ...(mount ? { mount } : {}),
+        });
         break;
       }
       case 18: { // Textfeld
         const text = String(o.GraphicLabelHeaderText ?? '').trim();
-        if (!text) break;
+        const text2 = String(o.GraphicLabelText ?? '').replace(/\{\d+(?::[^}]*)?\}/g, '').trim(); // {0}: Platzhalter der Wertanzeige
+        if (!text && !text2) break;
         if (items.some((it) => it.type === 'cylinder' && it.label === text)) break; // schon am Zylinder
-        items.push({ id: id('txt'), type: 'object', ...u, fixed: true, deco: true, look: 'text', label: text, ...(hex(fill) ? { color: hex(fill) } : {}), fontSize: r2(Math.min(0.9, Math.max(0.3, (Number(o.FontSizeGraphicLabel) || 14) / PX))) });
+        const fc = hex(argb(o.GraphicLabelFontColorBrush_SolidColorBrush));
+        items.push({
+          id: id('txt'), type: 'object', ...u, fixed: true, deco: true, look: 'text', label: text, z,
+          ...(text2 ? { text2 } : {}), ...(hex(fill) ? { color: hex(fill) } : {}), ...(fc && fc !== '#000000' ? { textColor: fc } : {}),
+          fontSize: r2(Math.min(0.9, Math.max(0.2, (Number(o.FontSizeGraphicLabel) || 14) / PX))), ...(mount ? { mount } : {}),
+          ...(b0.rot === 90 || b0.rot === 270 ? { rot: b0.rot } : {}),
+        });
         if (o.GraphicLabelTextOperandStr && o.GraphicLabelTextOperandStr !== '0') skip('Textfeld mit Wertanzeige (nur der Text)');
         break;
       }
       case 19: // Rahmen
-        items.push({ id: id('frame'), type: 'object', ...u, fixed: true, deco: true, look: 'panel', ...(hex(fill) ? { color: hex(fill) } : {}) });
+        items.push({ id: id('frame'), type: 'object', ...u, fixed: true, deco: true, look: 'panel', z, ...(hex(fill) ? { color: hex(fill) } : {}) });
         break;
       case 1: case 2: case 4: { // Rechteck, Kreis, Dreieck
         const img = String(o.ImageLowFileStr || '').trim();
         if (img) needImages.add(img);
-        // Endschalter, der auf einen Ausgang schreibt (z. B. Hintergrundbild mit „QA1“), ist kein Sensor
-        const lsOp = String(o.LimitSwitchPropertyOperandStr ?? '').trim();
+        const lsOp = opOf(o.LimitSwitchPropertyOperandStr);
         const lsSym = bySym.get(lsOp) || bySym.get(lsOp.replace(/^[^.]+\./, ''));
-        if (lsSym?.area === 'Q') skip(`Endschalter auf Ausgang ${lsSym.name}`);
-        const sensor = lsSym?.area === 'Q' ? '' : sym(lsOp, 'in');
-        if (sensor) { items.push({ id: id('bg'), type: 'sensor', ...u, in: sensor, kind: 'prox' }); break; }
-        if (o.IsDestroyer) { items.push({ id: id('ab'), type: 'destroyer', ...u }); break; }
+        const swOp = opOf(o.SwitchFillColorOperandStr);
+        const litColor = hex(argb(o.fillColorBrushHigh_SolidColorBrush));
+        if (o.IsDestroyer && !mount) { items.push({ id: id('ab'), type: 'destroyer', ...u, z, ...(hex(fill) ? { color: hex(fill) } : {}) }); break; }
+        // Endschalter, der auf einen Ausgang schreibt (z. B. Hintergrundbild mit „QA1“), ist kein Sensor;
+        // ebenso einer, dessen Signal ein Taster oder Rechenobjekt schreibt, einer auf einem bewegten Teil
+        // oder an einem Gelenk, und einer, den ein Zylinder als Endlage übernommen hat.
+        let sensor = '';
+        if (lsOp) {
+          if (lsSym?.area === 'Q' && lsSym.device !== 'IM') skip(`Endschalter auf Ausgang ${lsSym.name}`);
+          else if (!written.has(lsOp) && !mount && !jointMember.has(o) && !consumedLS.has(o) && !tplShown.has(o)) sensor = sym(lsOp, 'in');
+        }
+        if (sensor) {
+          const solid = swOp && swOp === lsOp;
+          items.push({ id: id('bg'), type: 'sensor', ...u, in: sensor, kind: 'prox', z, ...(solid ? { look: 'solid', color: hex(fill) || '#006400', ...(litColor ? { litColor } : {}) } : {}) });
+          break;
+        }
         if (o.IsSensor && !o.IsPhysicObject) break; // unsichtbare Hilfsfläche
-        const dyn = (o.BodyTypeOfObject?.value__ ?? 0) === 2 && o.IsPhysicObject;
-        const mount = mountOf.get(o);
+        const dyn = bodyType(o) === 2 && o.IsPhysicObject && !tplShown.has(o) && !mi;
         const color = hex(fill) || (img ? '' : '#cbd5e1');
+        const lit = swOp ? sym(swOp, 'any') : '';
         items.push({
-          id: id(dyn && !mount ? 'teil' : 'obj'), type: 'object', ...u,
-          ...(dyn && !mount ? { material: 'plastic', pick: true } : { fixed: true, ...(o.IsPhysicObject ? {} : { deco: true }) }),
-          ...(color ? { color } : {}), ...(t === 2 ? { shape: 'round' } : {}),
+          id: id(dyn && !mount ? 'teil' : 'obj'), type: 'object', ...u, z,
+          ...(dyn && !mount ? { material: 'plastic', pick: true } : { fixed: true, ...(o.IsPhysicObject && !tplShown.has(o) && collides(o) ? {} : { deco: true }) }),
+          ...(color ? { color } : {}), ...(t === 2 ? { shape: 'round' } : {}), ...(t === 4 ? { pts: triPts(o) } : {}),
+          line: lineOf(o), ...(lit ? { lit, ...(litColor ? { litColor } : {}) } : {}),
           ...(mount ? { mount } : {}), ...(img && imgs[img] ? { img: imgs[img] } : {}),
         });
-        if (t === 4) skip('Dreieck (als Kasten)');
         if (b0.rot % 90) skip('schräg gedrehtes Teil (als Kasten)');
         break;
       }
       case 11: { // Förderelement
         const fw = sym(o.ConvBeltMoveRightPropertyOperandStr, 'out');
         const bw = sym(o.ConvBeltMoveLeftPropertyOperandStr, 'out');
-        const v = Number(String(o.VelocityConvBeltOperandStr ?? '').replace(',', '.'));
-        items.push({ id: id('band'), type: 'conveyor', x: u.x, y: u.y, w: u.w, ...(fw ? { out: fw } : bw ? { out: bw } : {}), ...(fw && bw ? { rev: bw } : {}), speed: Number.isFinite(v) && v > 0 ? Math.min(6, r2(v / 2)) : 2 });
+        const vStr = clean(o.VelocityConvBeltOperandStr);
+        const v = Number(vStr.replace(',', '.'));
+        const speedVar = !isConst(vStr) && vStr && vStr !== '0' ? sym(vStr, 'any') : '';
+        items.push({
+          id: id('band'), type: 'conveyor', x: u.x, y: u.y, w: u.w, h: u.h, look: 'plain', z, ...(hex(fill) ? { color: hex(fill) } : {}),
+          ...(fw ? { out: fw } : bw ? { out: bw } : {}), ...(fw && bw ? { rev: bw } : {}),
+          ...(speedVar ? { speedVar, speedScale: 0.5, speed: 2 } : { speed: Number.isFinite(v) && v > 0 ? Math.min(6, r2(v / 2)) : 2 }),
+        });
         if (!fw && bw) skip('Band nur nach links (läuft jetzt mit dem Signal nach rechts)');
         break;
       }
-      case 5: case 10: case 9: case 22: break; // Gruppe, schon verarbeitet
-      case 6: skip('Distanz-Verbindung'); break;
+      case 5: case 10: case 9: case 22: case 23: break; // Gruppe, schon verarbeitet
+      case 6: if (!holdsTemplate(o)) skip('Distanz-Verbindung'); break;
       case 7: skip('Gelenk-Verbindung (Drehung)'); break;
       case 8: if (!handled.has(o)) skip('Rad-Verbindung (Drehung)'); break;
-      case 12: skip('Schweiß-Verbindung'); break;
+      case 12: break; // Schweiß-Verbindung: Baugruppe
       case 14: skip('Tacho-Anzeige'); break;
       case 15: skip('Schieberegler'); break;
       case 20: skip('Rohrleitung'); break;
       case 21: skip('Flüssigkeit (Behälter: im SPS-Labor als 🛢 Behälter neu anlegen)'); break;
-      case 23: if (!handled.has(o)) skip('Rechenobjekt (Calculator)'); break;
       case 24: skip('Digital-Anzeige'); break;
       case 25: skip('Mehrfachschalter'); break;
       default: skip(`Objekttyp ${t}`);
@@ -441,7 +709,6 @@ export function plclabToSps(model, opts = {}) {
   };
   let k = 0;
   const seen = new Set();
-  const internals = [];
   for (const [name, u] of used) {
     if (seen.has(name)) continue;
     seen.add(name);
@@ -450,7 +717,6 @@ export function plclabToSps(model, opts = {}) {
       id: `io${++k}`, kind, name, desc: u.sym?.comment || '', addr: u.sym ? addrOf(u.sym) : '',
       ...(kind === 'in' ? { contact: u.contact || 'NO' } : {}),
     });
-    if (u.internal) internals.push(name);
   }
   // Symbole der Tabelle, die keine Anlage braucht (z. B. Schrittanzeige), mitnehmen
   for (const s of model.symbols) {
@@ -461,12 +727,33 @@ export function plclabToSps(model, opts = {}) {
   }
   const W = Number.isFinite(maxX) ? r2((maxX - ox) / PX + 0.5) : 24;
   const H = Number.isFinite(maxY) ? r2((maxY - oy) / PX + 0.5) : 12;
-  if (internals.length) notes.push(`Interne Merker von PLC-Lab (IM.…) stehen als Ein-/Ausgänge in der Tabelle: ${internals.join(', ')}`);
+  if (internals.size) notes.push(`Merker der Anlage (PLC-Lab „IM“, nicht in der Zuordnungstabelle): ${[...internals.keys()].join(', ')}`);
+  if (logic.length) notes.push(`${logic.length} Rechenobjekt${logic.length === 1 ? '' : 'e'} als Logik der Anlage übernommen`);
   for (const [what, c] of skipped) notes.push(`Nicht übernommen: ${what}${c > 1 ? ` (${c}×)` : ''}`);
   const missing = [...needImages].filter((f) => !imgs[f]);
   if (missing.length) notes.push(`Bilder fehlen (neben der .plclab-Datei mit auswählen): ${missing.join(', ')}`);
   const init = io.find((x) => x.kind === 'in' && /^(x?INIT|RESET)$/i.test(x.name))?.name;
-  return { plant: { v: 2, w: Math.min(60, Math.max(6, W)), h: Math.min(40, Math.max(4, H)), items }, io, ...(init ? { init } : {}), notes, images: [...needImages] };
+  const plant = {
+    v: 2, w: Math.min(60, Math.max(6, W)), h: Math.min(40, Math.max(4, H)), order: 'list', items,
+    ...(logic.length ? { logic } : {}), ...(internals.size ? { internal: [...internals.keys()] } : {}),
+    ...(clocks.size ? { clocks: [...clocks].map(([name, hz]) => ({ name, hz })) } : {}),
+  };
+  return { plant, io, ...(init ? { init } : {}), notes, images: [...needImages] };
+}
+
+/** Dreieck: Eckpunkte (PointList, Anteile 0…1) gedreht wie das Objekt, als Anteile des gedrehten Kastens. */
+function triPts(o) {
+  const list = nrbfList(o['SpsVisuTriangleSpecific.PointList']);
+  const pts = list.length >= 3 ? list.map((p) => [Number(p._x) || 0, Number(p._y) || 0]) : [[0.5, 0], [0, 1], [1, 1]];
+  const w0 = Number(o.SvoWidth) || 1;
+  const h0 = Number(o.SvoHeight) || 1;
+  const a = ((Number(o.RotateAngleDegrees) || 0) * Math.PI) / 180;
+  const rot = pts.map(([fx, fy]) => { const x = (fx - 0.5) * w0; const y = (fy - 0.5) * h0; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; });
+  const xs = rot.map((p) => p[0]);
+  const ys = rot.map((p) => p[1]);
+  const r = Math.round(((Number(o.RotateAngleDegrees) || 0) % 180 + 180) % 180);
+  const [w1, h1] = r === 90 ? [h0, w0] : r === 0 ? [w0, h0] : [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+  return rot.map(([x, y]) => [r2(x / w1 + 0.5), r2(y / h1 + 0.5)]);
 }
 
 /** TIA-Variablentabelle (<Tagtable><Tag type addr remark>Name</Tag>) → Zeilen der Zuordnungstabelle. */

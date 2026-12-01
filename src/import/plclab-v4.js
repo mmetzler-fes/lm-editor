@@ -96,12 +96,18 @@ const FIELDS = {
   30: ['SvoHeight', 'n'],
   31: ['SizePos.ObjectDescription', 's'],
   34: ['fillColorBrush_SolidColorBrush', 'brush'],
+  37: ['fillColorBrushHigh_SolidColorBrush', 'brush'],
   38: ['SwitchFillColorOperandStr', 's'],
   45: ['ImageLowFileStr', 's'],
   46: ['ImageHighFileStr', 's'],
+  54: ['lineColorBrush_SolidColorBrush', 'brush'],
+  55: ['LineThickness', 'n'],
   56: ['IsPhysicObject', 'b'],
   57: ['IsSensor', 'b'],
   64: ['BodyTypeOfObject', 'e'],
+  68: ['MasterOfPhysicsGroup', 'b'],
+  69: ['ZIndex', 'n'],
+  70: ['CollisionCategories', 'n'],
   75: ['CreatorId', 'n'],
   79: ['IsDestroyer', 'b'],
   90: ['LimitSwitchPropertyOperandStr', 's'],
@@ -112,7 +118,13 @@ const FIELDS = {
   // Rechenobjekt
   114: ['Calculate.Input1OperandStr', 's'],
   116: ['Calculate.Input2OperandStr', 's'],
+  118: ['Calculate.Input3OperandStr', 's'],
+  120: ['Calculate.Input4OperandStr', 's'],
   122: ['Calculate.OutputOperandStr', 's'],
+  124: ['Calculate.InvertOutput', 'b'],
+  125: ['Calculate.CalculateObjIsActive', 'b'],
+  126: ['Calculate.DescriptionText', 's'],
+  127: ['Calculate.SelectedCalculateType', 'e'],
   // Förderelement
   272: ['VelocityConvBeltOperandStr', 's'],
   274: ['ConvBeltMoveRightPropertyOperandStr', 's'],
@@ -134,6 +146,7 @@ const FIELDS = {
   417: ['PrismaticJoints.MinimumSensorPropertyOperandStr', 's'],
   419: ['PrismaticJoints.MinimumSensorIsOpener', 'b'],
   420: ['PrismaticJoints.MaximumSensorIsOpener', 'b'],
+  406: ['PrismaticJoints.ReverseVelocityIfMoveOperandsAreZero', 'b'],
   451: ['SpsVisuPrismaticJointSpecific.JointMembersGuids', 'gl'],
   // Flüssigkeit
   452: ['LiquidObject.WaterSupply01PropertyOperandStr', 's'],
@@ -149,6 +162,7 @@ const FIELDS = {
   475: ['LiquidObject.FillLevelAreaBit2PropertyOperandStr', 's'],
   477: ['LiquidObject.FillLevelAreaBit1IsOpener', 'b'],
   478: ['LiquidObject.FillLevelAreaBit2IsOpener', 'b'],
+  481: ['SpsVisuTriangleSpecific.PointList', 'pts'],
   // Windows-Button
   483: ['ButtonText', 's'],
   484: ['ButtonIsOpener', 'b'],
@@ -161,10 +175,15 @@ const FIELDS = {
   499: ['GraphicButtonContactModule2OperandStr', 's'],
   493: ['GraphicButtonOperandStr', 's'],
   505: ['GraphicButtonSwitchFillColorOperandStr', 's'],
+  498: ['FontSizeGraphicButton', 'n'],
+  504: ['GraphicButtonFillColorBrushHigh_SolidColorBrush', 'brush'],
+  507: ['GraphicButtonSwitchImageOperandStr', 's'],
+  509: ['GraphicButtonImageLowFileStr', 's'],
   // Lampe
   543: ['LampText', 's'],
   544: ['LampOperandStr', 's'],
   555: ['FillColorBrushHigh_SolidColorBrush', 'brush'],
+  556: ['FontSizeLamp', 'n'],
   // Rohrleitung
   559: ['TubeOperandStr', 's'],
   // Textfeld
@@ -172,7 +191,12 @@ const FIELDS = {
   577: ['GraphicLabelText', 's'],
   578: ['GraphicLabelTextOperandStr', 's'],
   581: ['GraphicLabelOperandStr', 's'],
+  589: ['GraphicLabelFontColorBrush_SolidColorBrush', 'brush'],
   593: ['FontSizeGraphicLabel', 'n'],
+  // Gruppe: Mitglieder (GUIDs), Untergruppen, Physik-Gruppe (bewegt sich als ein Körper)
+  631: ['groupSpecific.GroupSpecificData', 'grp'],
+  632: ['groupSpecific.SubGroupsSpecificDatas', 'grps'],
+  633: ['IsPhysicGroup', 'b'],
   636: ['SpsVisuObjData.ObjectGuid', 'g'],
 };
 
@@ -184,6 +208,11 @@ function brush(m) {
   // Bytes stehen einzeln (wiederholtes Feld) oder gepackt
   const list = bytes.length === 1 && bytes[0] instanceof Uint8Array ? [...bytes[0]] : bytes.filter((x) => typeof x === 'number');
   return list.length >= 4 ? { SerializeColor: { aRgbBytes: list.slice(0, 4) } } : null;
+}
+
+/** Gruppe { 1: { 1: GUID … } } → { GroupMembersGuids: [GUID] } wie im alten Format. */
+function group(m) {
+  return { GroupMembersGuids: (msg(m, 1).get(1) || []).map((x) => (x instanceof Uint8Array ? dec.decode(x).toLowerCase() : '')) };
 }
 
 function readObject(b) {
@@ -199,6 +228,9 @@ function readObject(b) {
     else if (kind === 'g') o[name] = str(m, k).toLowerCase();
     else if (kind === 'pt') { const p = msg(m, k); o[name] = { _x: num(p, 1), _y: num(p, 2) }; } else if (kind === 'gl') o[name] = (msg(m, k).get(1) || []).map((x) => (x instanceof Uint8Array ? dec.decode(x).toLowerCase() : ''));
     else if (kind === 'brush') o[name] = brush(msg(m, k));
+    else if (kind === 'pts') o[name] = (msg(m, k).get(1) || []).map((x) => { const q = fields(x); return { _x: num(q, 1), _y: num(q, 2) }; });
+    else if (kind === 'grp') o[name] = group(msg(m, k));
+    else if (kind === 'grps') o[name] = (m.get(k) || []).flatMap((x) => (x instanceof Uint8Array ? (fields(x).get(1) || []).map((g) => group(fields(g))) : []));
   }
   return o;
 }

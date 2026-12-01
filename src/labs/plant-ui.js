@@ -6,7 +6,7 @@
 
 import { folderOptions } from './plant-library.js';
 import { mountPlantLibrary, plantStore, builtinEntries, pickPlcFiles, plcEntry, readAs, loadImg, toPng } from './plant-library-ui.js';
-import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody } from './plant-core.js';
+import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal } from './plant-core.js';
 import { spsWalk, spsIsStep, spsInsertIo, spsNextAddr } from './lab-core.js';
 import { h, field, svgPoint } from './labs.js';
 
@@ -662,6 +662,21 @@ export function mountPlant(host, ctx) {
     if (btn && !canEdit()) {
       const it = (plant().items || []).find((x) => x.id === btn.dataset.pbtn);
       const io = ioByName(it?.[btn.dataset.pkey || 'in']);
+      // Merker der Anlage (PLC-Lab „IM“, z. B. Jog-Taster): schaltet in der Anlage, nicht in der Tabelle
+      if (!io && it && plantIsInternal(plant(), it.in)) {
+        if (!ctx.running() || !world) { say('Dieser Taster wirkt im Lauf (▶ Start).'); return; }
+        e.preventDefault();
+        const nc = it.contact === 'NC';
+        if (it.contact === 'latch') plantSetInternal(world, it.in, !(world.im || {})[String(it.in).trim()]);
+        else {
+          plantSetInternal(world, it.in, !nc);
+          const up = () => { plantSetInternal(world, it.in, nc); render(); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
+          window.addEventListener('pointerup', up);
+          window.addEventListener('pointercancel', up);
+        }
+        render();
+        return;
+      }
       if (!io) { say('Dieser Taster hat noch keinen Eingang (antippen, wenn die Steuerung steht).'); return; }
       e.preventDefault();
       if (io.contact === 'latch') ctx.onPress(io, !pressed[io.id]);

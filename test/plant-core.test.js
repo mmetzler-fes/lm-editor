@@ -298,3 +298,36 @@ test('Behälter: Zuläufe, Ablass, Heizung, Füllstand als Analogwert; Mischbeh�
   }
   assert.deepEqual(rt.active, ['s3'], 'bei 25 % weiter');
 });
+
+test('Logik der Anlage: Rechenobjekte, interne Merker, Takt, Tempo aus Wert', async () => {
+  const { plantLogic, plantInputs, plantInputNames, plantSymbols, plantSetInternal, logicEval } = await import('../src/labs/plant-core.js');
+  const plant = {
+    v: 2, w: 20, h: 8, internal: ['jog', 'c_right', 'c_speed', 'slow', 'enc'], clocks: [{ name: 'takt', hz: 2.5 }],
+    logic: [
+      { op: 'or', in: ['xQA1', 'jog', '0', '0'], out: 'c_right' },
+      { op: 'sub', in: ['6', 'slow', 'slow', 'slow'], out: 'c_speed' },
+      { op: 'and', in: ['c_right', 'takt', '1', '1'], out: 'enc' },
+      { op: 'and', in: ['enc', '1'], out: 'xBG8' },
+      { op: 'and', in: ['!enc'], out: 'xBG7' },
+    ],
+    items: [{ id: 'b', type: 'conveyor', x: 0, y: 5, w: 18, out: 'c_right', speedVar: 'c_speed', speedScale: 0.5 }],
+  };
+  const w = plantInit(plant);
+  plantLogic(plant, w, {});
+  assert.deepEqual([w.im.c_right, w.im.c_speed, w.im.xBG8, w.im.xBG7], [0, 6, 0, 1]);
+  plantSetInternal(w, 'jog', 1); // Taster mit internem Merker
+  plantLogic(plant, w, {});
+  assert.equal(w.im.c_right, 1);
+  assert.equal(w.im.enc, 1, 'Takt 2,5 Hz: bei t = 0 an');
+  w.t = 0.25; plantLogic(plant, w, {});
+  assert.equal(w.im.enc, 0, 'nach einer halben Periode aus');
+  assert.equal(plantInputs(plant, w).xBG7, 1, 'Ausgang der Logik ist Eingang der SPS');
+  assert.ok(plantInputNames(plant).has('xBG8'));
+  assert.deepEqual([...plantSymbols(plant).keys()].sort(), ['xBG7', 'xBG8', 'xQA1'], 'interne Merker und Takte nicht in der Tabelle');
+  // Band läuft mit c_speed · 0,5 = 3 E/s
+  w.bodies.push({ id: 'x', x: 1, y: 4, w: 1, h: 1, vx: 0, vy: 0, material: 'plastic', shape: 'box', on: null });
+  plantStep(plant, w, {}, 1);
+  assert.ok(Math.abs(w.bodies[0].x - 4) < 0.3, `x = ${w.bodies[0].x}`);
+  assert.equal(logicEval('inrange', [1, 2, 3, null]), 1);
+  assert.equal(logicEval('eq', [2, 2, null, null]), 1);
+});

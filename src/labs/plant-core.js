@@ -48,8 +48,24 @@
 //   erreicht) und level – ein Analogwert 0…levelMax (wie ein Analogeingang, IW), für Vergleiche wie
 //   iFuellstand >= 6912.
 //
+// Logik in der Anlage (wie die Rechenobjekte in PLC-Lab – z. B. Handbetrieb-Taster ODER Ausgang der SPS):
+//   plant.logic: [{ op, in: [a, b, c, d], out, inv? }] – je Zyklus der Reihe nach (vor der Physik).
+//     op: and, or, xor, add, sub, mul, gt, ge, lt, le, eq, inrange (a ≤ b ≤ c), outrange, mov (a=1: out = b),
+//     bytes (a·2²⁴ + b·2¹⁶ + c·2⁸ + d). Eingänge: Signalname, Zahl (auch „0,5“), „!Name“ = negiert.
+//   plant.internal: [Name] – Merker der Anlage (PLC-Lab „IM“): nicht in der Zuordnungstabelle, nur hier.
+//     Taster, Lampen, Bänder, Zylinder … dürfen sie benutzen; Taster mit internem Signal: contact 'NO'|'NC'|'latch'.
+//   plant.clocks: [{ name, hz }] – Taktmerker (PLC-Lab IM.MB65534): 1 für die halbe Periode, dann 0.
+//   Ausgang der Logik auf einen Eingang der SPS (z. B. xBG5): kommt über plantInputs in die Steuerung.
+// Aussehen wie in PLC-Lab (Import): plant.order 'list' – Reihenfolge der Liste (z: Ebene) statt nach Art;
+//   Objekte: lit (Signal) + litColor (Farbe bei 1), pts ([[fx, fy] …] Vieleck im Kasten, z. B. Dreieck),
+//   line (Randfarbe, durchgezogen), text2 (zweite Zeile), textColor; Zylinder look 'hidden' (unsichtbar – seine
+//   Teile hängen als Objekte mit mount daran); Band look 'plain' + color, speedVar (Tempo = Wert · speedScale);
+//   Taster look 'win' (Windows-Button w × h) | 'round' (Pilz mit color/litColor) | 'selector' (Wahlschalter);
+//   Lampe look 'plc' (w × h, color/litColor, Text darin); Sensor look 'solid' (color/litColor statt Strahl);
+//   Erzeuger: object.parts [{ x, y, w, h, color, shape?, pts? }] – Werkstück aus mehreren Teilen (Physik: Kasten).
+//
 // Ablauf: world = plantInit(plant); je Zyklus plantStep(plant, world, ausgänge, dt) und
-// plantInputs(plant, world) → Eingänge (Sensoren, Endlagen der Zylinder).
+// plantInputs(plant, world) → Eingänge (Sensoren, Endlagen der Zylinder, Ausgänge der Logik).
 
 import { IMG_FLANGING_TOOL } from './plant-images.js';
 
@@ -80,6 +96,8 @@ const SUB = 1 / 120;
 
 const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const sig = (out, name) => !!(name && out && out[String(name).trim()]);
+/** Tempo eines Bandes: fest (speed) oder aus einem Wert (speedVar · speedScale, z. B. PLC-Lab „IM.c_speed“). */
+const beltSpeed = (it, out) => (it.speedVar ? Math.abs(Number(out?.[String(it.speedVar).trim()]) || 0) * num(it.speedScale, 0.5) : Math.abs(num(it.speed, 3)));
 
 /** Leere Anlage (v: 2 – Zylindergehäuse so lang wie der Hub). */
 export function plantDefault() {
@@ -105,8 +123,9 @@ export function plantUpgrade(plant) {
 /** Größe eines Elements (für Bild, Treffer, Ziehen). */
 export function plantSize(it) {
   switch (it?.type) {
-    case 'button': return { w: 1.4, h: 1.4 };
-    case 'lamp': return { w: 1.2, h: 1.2 };
+    case 'button': return it.look ? { w: num(it.w, 1.4), h: num(it.h, 1.4) } : { w: 1.4, h: 1.4 };
+    case 'lamp': return it.look ? { w: num(it.w, 1.2), h: num(it.h, 1.2) } : { w: 1.2, h: 1.2 };
+    case 'conveyor': if (it.look === 'plain') return { w: num(it.w, 8), h: BELT_H }; // Physik: Bandhöhe; Bild: it.h
     case 'conveyor': return { w: num(it.w, 8), h: it.dir ? num(it.h, 3) : BELT_H };
     case 'cylinder': return /^(up|down)$/.test(it.dir) ? { w: CYL.thick, h: cylinderLen(it) } : { w: cylinderLen(it), h: CYL.thick };
     case 'creator': return { w: num(it.object?.w, 1.5) + 0.6, h: 0.6 };
@@ -204,7 +223,7 @@ const tankAnalog = (it, st) => Math.round(st.level * Math.max(1, num(it.levelMax
 
 /** Laufzeit neu: bewegliche Objekte als Körper, Zylinder eingefahren. */
 export function plantInit(plant) {
-  const world = { t: 0, bodies: [], cyl: {}, gate: {}, tank: {}, press: {}, prev: {}, spawnAt: {}, next: 1 };
+  const world = { t: 0, bodies: [], cyl: {}, gate: {}, tank: {}, press: {}, prev: {}, spawnAt: {}, next: 1, im: {} };
   for (const it of plant?.items || []) {
     if (it.type === 'cylinder') world.cyl[it.id] = cylinderStart(it);
     if (it.type === 'gate') world.gate[it.id] = gateStart(it);
@@ -225,6 +244,8 @@ function newBody(world, o, x, y) {
     ...(o.pick ? { pick: true } : {}),
     ...(o.look ? { look: o.look } : {}),
     ...(imgOk(o.img) ? { img: o.img } : {}),
+    ...(Array.isArray(o.parts) && o.parts.length ? { parts: o.parts } : {}),
+    ...(o.z !== undefined ? { z: o.z } : {}),
   };
 }
 
@@ -244,7 +265,7 @@ function solids(plant, world, out, placed = plantPlaced(plant, world)) {
     if (it.type === 'object' && it.fixed) { if (!it.deco) list.push({ x, y, w: num(it.w, 1.5), h: num(it.h, 1.5), vx: 0, kind: 'fixed' }); }
     else if (it.type === 'conveyor' && it.dir) continue; // Band in der Draufsicht: Fläche, kein Hindernis
     else if (it.type === 'conveyor') {
-      const s = Math.abs(num(it.speed, 3));
+      const s = beltSpeed(it, out);
       const v = sig(out, it.out) ? s : sig(out, it.rev) ? -s : 0;
       list.push({ x, y, w: num(it.w, 8), h: BELT_H, vx: 0, belt: v, kind: 'conveyor' });
     } else if (it.type === 'cylinder') {
@@ -310,7 +331,9 @@ function bendAt(b, head, ground) {
 }
 
 /** Ein Zeitschritt der Anlage. `out`: Name → 0/1 (Ausgänge, Merker der SPS). */
-export function plantStep(plant, world, out, dt) {
+export function plantStep(plant, world, out0, dt) {
+  plantLogic(plant, world, out0);
+  const out = plantEnv(plant, world, out0);
   for (const it of plant?.items || []) if (it.type === 'tank') tankStep(it, tankState(it, world), out, Math.max(0, dt));
   let left = Math.max(0, dt);
   while (left > EPS) {
@@ -460,7 +483,7 @@ function topStep(plant, world, out, h, fixed) {
     let vx = 0;
     let vy = 0;
     if (belt) {
-      const s = Math.abs(num(belt.speed, 3));
+      const s = beltSpeed(belt, out);
       const v = sig(out, belt.out) ? s : sig(out, belt.rev) ? -s : 0;
       const [ux, uy] = unit(belt.dir);
       vx = ux * v;
@@ -480,8 +503,14 @@ function topStep(plant, world, out, h, fixed) {
   }
 }
 
-/** Eingänge aus der Anlage: Sensoren (mit Werkstoff, Öffner) und Endlagen der Zylinder. */
+/** Eingänge aus der Anlage: Sensoren (mit Werkstoff, Öffner), Endlagen der Zylinder und Ausgänge der Logik. */
 export function plantInputs(plant, world) {
+  const inp = sensorInputs(plant, world);
+  if (world?.im) for (const n of logicOutputs(plant)) if (n in world.im) inp[n] = world.im[n];
+  return inp;
+}
+
+function sensorInputs(plant, world) {
   const inp = {};
   const set = (name, v) => {
     const n = String(name ?? '').trim();
@@ -521,7 +550,92 @@ export function plantInputNames(plant) {
     if (it.type === 'gate') { if (it.isOpen) names.add(String(it.isOpen).trim()); if (it.isClosed) names.add(String(it.isClosed).trim()); }
     if (it.type === 'tank') { for (const k of ['empty', 'mid', 'full', 'temp', 'level']) if (it[k]) names.add(String(it[k]).trim()); }
   }
+  for (const n of logicOutputs(plant)) names.add(n);
   return names;
+}
+
+// ---------- Logik der Anlage (Rechenobjekte wie in PLC-Lab) ----------
+export const LOGIC_OPS = ['and', 'or', 'xor', 'add', 'sub', 'mul', 'gt', 'ge', 'lt', 'le', 'eq', 'inrange', 'outrange', 'mov', 'bytes'];
+const logicOutputs = (plant) => (plant?.logic || []).map((b) => String(b?.out ?? '').trim()).filter(Boolean);
+const internalSet = (plant) => new Set((plant?.internal || []).map((n) => String(n).trim()));
+
+/** Taktmerker: 1 in der ersten Hälfte jeder Periode (1/hz). */
+function clockVal(c, t) {
+  const hz = num(c?.hz, 1);
+  return hz > 0 && ((t * hz) % 1) < 0.5 ? 1 : 0;
+}
+
+/**
+ * Alle Signale für die Anlage: Ausgänge der SPS, Sensoren, Merker der Anlage (world.im) und Takte.
+ * Ohne Logik, interne Merker und Takte bleibt es bei `out`.
+ */
+export function plantEnv(plant, world, out) {
+  if (!plant?.logic?.length && !plant?.internal?.length && !plant?.clocks?.length) return out || {};
+  const env = { ...(out || {}), ...(world ? sensorInputs(plant, world) : {}), ...(world?.im || {}) };
+  for (const c of plant.clocks || []) if (c?.name) env[String(c.name).trim()] = clockVal(c, world?.t || 0);
+  return env;
+}
+
+/** Ein Eingang eines Logikbausteins: Zahl, Signal oder „!Signal“. */
+function logicIn(src, get) {
+  let s = String(src ?? '').trim();
+  if (!s) return null;
+  let neg = false;
+  while (s.startsWith('!')) { neg = !neg; s = s.slice(1).trim(); }
+  const v = /^-?\d+(?:[.,]\d+)?$/.test(s) ? Number(s.replace(',', '.')) : Number(get(s)) || 0;
+  return neg ? (v ? 0 : 1) : v;
+}
+
+/** Wert eines Bausteins (vor dem Invertieren); undefined = nichts schreiben. */
+export function logicEval(op, ins, prev) {
+  const v = ins.filter((x) => x !== null);
+  const [a = 0, b = 0, c = 0, d = 0] = ins.map((x) => x ?? 0);
+  switch (op) {
+    case 'and': return v.length && v.every((x) => x) ? 1 : 0;
+    case 'or': return v.some((x) => x) ? 1 : 0;
+    case 'xor': return v.filter((x) => x).length % 2;
+    case 'add': return v.reduce((s, x) => s + x, 0);
+    case 'sub': return v.length ? v.slice(1).reduce((s, x) => s - x, v[0]) : 0;
+    case 'mul': return v.length ? v.reduce((s, x) => s * x, 1) : 0;
+    case 'gt': return a > b ? 1 : 0;
+    case 'ge': return a >= b ? 1 : 0;
+    case 'lt': return a < b ? 1 : 0;
+    case 'le': return a <= b ? 1 : 0;
+    case 'eq': return a === b ? 1 : 0;
+    case 'inrange': return a <= b && b <= c ? 1 : 0;
+    case 'outrange': return a > b || b > c ? 1 : 0;
+    case 'mov': return a ? b : prev;
+    case 'bytes': return (((a & 255) << 24) | ((b & 255) << 16) | ((c & 255) << 8) | (d & 255)) >>> 0;
+    default: return undefined;
+  }
+}
+
+/** Logik der Anlage einmal durchrechnen (der Reihe nach – wie PLC-Lab je Zyklus). Schreibt world.im. */
+export function plantLogic(plant, world, out) {
+  if (!world || !plant?.logic?.length) return;
+  world.im ||= {};
+  const env = plantEnv(plant, world, out);
+  const get = (n) => (n in world.im ? world.im[n] : env[n]);
+  for (const blk of plant.logic) {
+    const o = String(blk?.out ?? '').trim();
+    if (!o || blk.off) continue;
+    const ins = [0, 1, 2, 3].map((k) => logicIn(blk.in?.[k], get));
+    let r = logicEval(blk.op, ins, world.im[o]);
+    if (r === undefined) continue;
+    if (blk.inv) r = r ? 0 : 1;
+    world.im[o] = r;
+  }
+}
+
+/** Interner Merker der Anlage (Taster mit internem Signal): setzen. */
+export function plantSetInternal(world, name, v) {
+  if (!world) return;
+  (world.im ||= {})[String(name).trim()] = v ? 1 : 0;
+}
+
+/** Ist `name` ein Merker der Anlage (nicht in der Zuordnungstabelle)? */
+export function plantIsInternal(plant, name) {
+  return internalSet(plant).has(String(name ?? '').trim());
 }
 
 /** Eingänge der Anlage, die Zahlen liefern (Analogwerte, z. B. Füllstand eines Behälters). */
@@ -725,7 +839,8 @@ export const PLANT_EXAMPLES = [
 export const PLANT_SIGNALS = {
   button: [['in', 'in'], ['lamp', 'out']],
   lamp: [['out', 'out']],
-  conveyor: [['out', 'out'], ['rev', 'out']],
+  conveyor: [['out', 'out'], ['rev', 'out'], ['speedVar', 'any']],
+  object: [['lit', 'any']],
   cylinder: [['out', 'out'], ['ret', 'out'], ['ext', 'in'], ['home', 'in'], ['press', 'in']],
   sensor: [['in', 'in']],
   creator: [['out', 'any']],
@@ -736,12 +851,24 @@ export const PLANT_SIGNALS = {
 /** Symbole, die die Anlage verwendet: Name → { kind: 'in'|'out'|'any', uses: [{ it, key }] }. */
 export function plantSymbols(plant) {
   const out = new Map();
+  const internal = internalSet(plant);
+  const clocks = new Set((plant?.clocks || []).map((c) => String(c?.name ?? '').trim()));
   for (const it of plant?.items || []) {
     for (const [key, kind] of PLANT_SIGNALS[it.type] || []) {
       const n = String(it[key] ?? '').trim();
       if (!n) continue;
+      if (internal.has(n)) continue; // Merker der Anlage: nicht in der Tabelle
       if (!out.has(n)) out.set(n, { kind, uses: [] });
       out.get(n).uses.push({ it, key });
+    }
+  }
+  // Logik: Eingänge lesen Ausgänge/Eingänge der SPS, Ausgänge schreiben Eingänge der SPS
+  for (const blk of plant?.logic || []) {
+    for (const [n0, kind, key] of [...(blk.in || []).map((x, k) => [x, 'any', `in${k}`]), [blk.out, 'in', 'out']]) {
+      const n = String(n0 ?? '').trim().replace(/^!+/, '');
+      if (!n || /^-?\d+(?:[.,]\d+)?$/.test(n) || internal.has(n) || clocks.has(n)) continue;
+      if (!out.has(n)) out.set(n, { kind, uses: [] });
+      out.get(n).uses.push({ it: blk, key, logic: true });
     }
   }
   return out;
@@ -749,7 +876,11 @@ export function plantSymbols(plant) {
 
 /** Ein Symbol in der ganzen Anlage umbenennen (z. B. SF1 → xSF1). */
 export function plantRename(plant, from, to) {
-  for (const { it, key } of plantSymbols(plant).get(String(from).trim())?.uses || []) it[key] = to;
+  for (const { it, key, logic } of plantSymbols(plant).get(String(from).trim())?.uses || []) {
+    if (!logic) { it[key] = to; continue; }
+    if (key === 'out') it.out = to;
+    else { const k = Number(key.slice(2)); it.in[k] = String(it.in[k]).replace(/^(!*).*$/, `$1${to}`); }
+  }
 }
 
 /**
@@ -786,7 +917,9 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
   const W = p.w || 24;
   const H = p.h || 12;
   const inp = world ? plantInputs(p, world) : {};
-  const on = (n) => !!(n && vars[String(n).trim()]);
+  const env = world ? plantEnv(p, world, vars) : vars;
+  const on = (n) => !!(n && env[String(n).trim()]);
+  const listMode = p.order === 'list';
   const defs = print ? '' : `<pattern id="pg" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1" fill="none" stroke="#e5e7eb" stroke-width="0.02"/></pattern>`
     + '<pattern id="ph" width="0.4" height="0.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="0.4" stroke="#64748b" stroke-width="0.08"/></pattern>';
   let o = `<rect x="0" y="0" width="${W}" height="${H}" fill="#ffffff"/>`;
@@ -796,9 +929,13 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
   // Zuerst Flächen und Geräte, dann Werkstücke, dann Sensoren (Strahl über allem)
   const order = { destroyer: 0, creator: 1, gate: 1.5, tank: 1.8, object: 2, conveyor: 3, cylinder: 4, lamp: 5, button: 6, sensor: 8 };
   const rank = (it) => (it.type === 'object' && it.mount ? 4.5 : it.type === 'object' && it.deco ? -1 : it.type === 'conveyor' && it.dir ? -0.5 : order[it.type] ?? 5);
-  for (const it of [...items].sort((a, b) => rank(a) - rank(b))) {
+  const parts = []; // [Ebene, Reihenfolge, SVG]
+  const sorted = listMode ? items.map((it, k) => [it, k]).sort((a, b) => num(a[0].z, 0) - num(b[0].z, 0) || a[1] - b[1]).map(([it]) => it)
+    : [...items].sort((a, b) => rank(a) - rank(b));
+  for (const it of sorted) {
     if (it.type === 'object' && !it.fixed && world) continue; // beweglich: während des Laufs aus der Physik
-    if (it.type === 'sensor') continue;
+    if (it.type === 'sensor' && !(listMode && it.look === 'solid')) continue;
+    if (it.type === 'cylinder' && it.look === 'hidden' && (print || !edit)) continue; // Teile hängen daran
     const { w, h: hh } = plantSize(it);
     const x = it.x || 0;
     const y = it.y || 0;
@@ -807,7 +944,29 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
       case 'button': {
         const io = ioByName(it.in);
         const lit = on(it.lamp);
-        const down = !!(io && pressed[io.id]);
+        const down = !!(io && pressed[io.id]) || (!io && on(it.in));
+        if (it.look === 'win') {
+          g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="0.04" fill="${down ? '#bfdbfe' : '#e1f0ef'}" stroke="${down ? '#2563eb' : '#7a9a99'}" stroke-width="0.04"/>`;
+          g += txt(x + w / 2, y + hh / 2 + 0.11, it.label || it.in || 'Taster', Math.min(0.32, hh * 0.5), '#1e293b');
+          break;
+        }
+        if (it.look === 'round' || it.look === 'selector') {
+          const r = Math.min(w, hh) / 2;
+          const cx = x + w / 2;
+          const cy = y + hh / 2;
+          if (it.look === 'selector') {
+            g += `<circle cx="${r3(cx)}" cy="${r3(cy)}" r="${r3(r * 0.9)}" fill="#f1f5f9" stroke="#64748b" stroke-width="0.04"/>`;
+            const a = down ? Math.PI / 4 : -Math.PI / 4;
+            g += `<line x1="${r3(cx - Math.sin(a) * r * 0.7)}" y1="${r3(cy + Math.cos(a) * r * 0.7)}" x2="${r3(cx + Math.sin(a) * r * 0.7)}" y2="${r3(cy - Math.cos(a) * r * 0.7)}" stroke="#334155" stroke-width="${r3(r * 0.25)}" stroke-linecap="round"/>`;
+            break;
+          }
+          const fill = lit && it.litColor ? it.litColor : it.color || '#94a3b8';
+          g += `<circle cx="${r3(cx)}" cy="${r3(cy)}" r="${r3(r)}" fill="#cbd5e1" stroke="#64748b" stroke-width="0.04"/>`;
+          if (it.ring) g += `<circle cx="${r3(cx)}" cy="${r3(cy)}" r="${r3(r * 0.92)}" fill="${it.ring}"/>`;
+          g += `<circle cx="${r3(cx)}" cy="${r3(cy)}" r="${r3(r * (down ? 0.66 : 0.72))}" fill="${fill}" stroke="#334155" stroke-width="0.03"${lit ? ' filter="drop-shadow(0 0 0.15px #ffffff)"' : ''}/>`;
+          g += txt(cx, cy + 0.1, it.label || '', Math.min(0.3, r * 0.5), '#1e293b');
+          break;
+        }
         const ring = io?.contact === 'NC' ? '#dc2626' : io?.contact === 'latch' ? '#2563eb' : '#16a34a';
         g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="0.15" fill="#e2e8f0" stroke="#475569" stroke-width="0.04"/>`;
         g += `<circle cx="${r3(x + w / 2)}" cy="${r3(y + hh / 2)}" r="${down ? 0.45 : 0.5}" fill="${lit ? '#fde047' : down ? '#94a3b8' : '#f8fafc'}" stroke="${ring}" stroke-width="0.12"${lit ? ' filter="drop-shadow(0 0 0.2px #facc15)"' : ''}/>`;
@@ -816,6 +975,14 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
       }
       case 'lamp': {
         const lit = on(it.out);
+        if (it.look === 'plc') {
+          const fill = lit ? it.litColor || LAMP_COLOR[it.color] || '#facc15' : it.color0 || '#d5d5d5';
+          g += it.shape === 'round'
+            ? `<circle cx="${r3(x + w / 2)}" cy="${r3(y + hh / 2)}" r="${r3(Math.min(w, hh) / 2)}" fill="${fill}" stroke="#475569" stroke-width="0.03"/>`
+            : `<rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="0.06" fill="${fill}" stroke="#94a3b8" stroke-width="0.04"/>`;
+          if (it.label) g += txt(x + w / 2, y + hh / 2 + 0.1, it.label, Math.min(0.3, hh * 0.4), '#1e293b');
+          break;
+        }
         g += `<circle cx="${r3(x + w / 2)}" cy="${r3(y + hh / 2)}" r="0.55" fill="${lit ? LAMP_COLOR[it.color] || '#facc15' : '#cbd5e1'}" stroke="#334155" stroke-width="0.05"/>`;
         if (lit) g += `<circle cx="${r3(x + w / 2)}" cy="${r3(y + hh / 2)}" r="0.8" fill="none" stroke="${LAMP_COLOR[it.color] || '#facc15'}" stroke-width="0.08" opacity="0.6"/>`;
         g += `<path d="M${r3(x + w / 2 - 0.3)} ${r3(y + hh / 2 - 0.3)}l0.6 0.6M${r3(x + w / 2 + 0.3)} ${r3(y + hh / 2 - 0.3)}l-0.6 0.6" stroke="#334155" stroke-width="0.05"/>`;
@@ -824,6 +991,10 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
       }
       case 'conveyor': {
         const v = on(it.out) ? 1 : on(it.rev) ? -1 : 0;
+        if (it.look === 'plain') {
+          g += `<rect x="${x}" y="${y}" width="${w}" height="${r3(num(it.h, hh))}" fill="${it.color || '#808080'}"/>`;
+          break;
+        }
         const shift = world ? -(world.t * Math.abs(it.speed || 3) * v) % 0.8 : 0;
         if (it.dir) {
           // Draufsicht: Bandfläche mit Querleisten, die in Laufrichtung wandern
@@ -847,6 +1018,11 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         break;
       }
       case 'cylinder': {
+        if (it.look === 'hidden') {
+          g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" fill="none" stroke="#2563eb" stroke-width="0.04" stroke-dasharray="0.15 0.1"/>`;
+          g += txt(x + w / 2, y - 0.15, `↔ ${it.label || it.out || 'Zylinder'}`, 0.3, '#2563eb');
+          break;
+        }
         const pos = cylPos(it, world);
         const stroke = Math.max(0.2, it.stroke ?? 4);
         const horiz = !/^(up|down)$/.test(it.dir);
@@ -903,8 +1079,17 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         if (it.look === 'rim') { g += rimSvg(x, y, w, hh, it.color); break; }
         // Textfeld und Rahmen (z. B. aus PLC-Lab): Fläche ohne Schraffur, Text mittig
         if (it.look === 'text' || it.look === 'panel') {
-          if (it.color || it.look === 'panel') g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="0.08" fill="${it.color || 'none'}" stroke="${it.look === 'panel' ? '#64748b' : it.color ? '#94a3b8' : 'none'}" stroke-width="${it.look === 'panel' ? 0.08 : 0.03}"/>`;
-          if (it.label) { const fs = Math.max(0.25, Math.min(Number(it.fontSize) || 0.4, hh * 0.8)); g += txt(x + w / 2, y + hh / 2 + fs * 0.35, it.label, fs, '#1e293b'); }
+          const fillT = it.lit && on(it.lit) && it.litColor ? it.litColor : it.color;
+          if (fillT || it.look === 'panel') g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="0.08" fill="${fillT || 'none'}" stroke="${it.look === 'panel' ? '#64748b' : fillT ? '#94a3b8' : 'none'}" stroke-width="${it.look === 'panel' ? 0.08 : 0.03}"/>`;
+          if (it.label || it.text2) {
+            const fs = Math.max(0.2, Math.min(Number(it.fontSize) || 0.4, (it.rot === 90 || it.rot === 270 ? w : hh) * 0.8));
+            const lines = [it.label, it.text2].filter(Boolean);
+            const gap = lines.length > 1 ? Math.min(hh / 2, fs * 2.2) : 0;
+            let tg = '';
+            lines.forEach((t, k) => { tg += txt(x + w / 2, y + hh / 2 + fs * 0.35 + (k - (lines.length - 1) / 2) * gap, t, fs, it.textColor || '#1e293b'); });
+            // Senkrechter Text (in PLC-Lab um 90°/270° gedreht)
+            g += it.rot === 90 || it.rot === 270 ? `<g transform="rotate(${it.rot === 90 ? 90 : -90} ${r3(x + w / 2)} ${r3(y + hh / 2)})">${tg}</g>` : tg;
+          }
           break;
         }
         if (imgOk(it.img)) {
@@ -912,7 +1097,11 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
           if (it.label) g += txt(x + w / 2, y + 0.5, it.label, 0.36, '#334155');
           break;
         }
-        g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="${it.shape === 'round' ? Math.min(w, hh) / 2 : 0.08}" fill="${it.color || (it.fixed ? '#cbd5e1' : MAT_COLOR[it.material] || '#f59e0b')}" stroke="#334155" stroke-width="0.04"${it.deco ? ' stroke-dasharray="0.2 0.1"' : ''}/>`;
+        {
+          const fillO = it.lit && on(it.lit) && it.litColor ? it.litColor : it.color || (it.fixed ? '#cbd5e1' : MAT_COLOR[it.material] || '#f59e0b');
+          const strokeO = it.line !== undefined ? `stroke="${it.line || 'none'}" stroke-width="0.03"` : `stroke="#334155" stroke-width="0.04"${it.deco ? ' stroke-dasharray="0.2 0.1"' : ''}`;
+          g += shapeSvg(it, x, y, w, hh, fillO, strokeO);
+        }
         if (it.fixed && !it.color && !print && it.look !== 'wall' && !it.deco) g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" fill="url(#ph)" opacity="0.5"/>`;
         if (it.look === 'wall') g += brickLines(x, y, w, hh);
         if (it.label) g += txt(x + w / 2, y + 0.5, it.label, 0.36, '#334155');
@@ -942,6 +1131,7 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         break;
       }
       case 'creator':
+        if (it.look === 'hidden') { if (edit && !print) g += txt(x + w / 2, y - 0.15, `⊕ ${it.out || 'Erzeuger'}`, 0.3, '#2563eb'); break; }
         g += `<path d="M${r3(x)} ${r3(y)}h${r3(w)}l-0.3 ${r3(hh)}h${r3(-(w - 0.6))}z" fill="#dbeafe" stroke="#2563eb" stroke-width="0.05"/>`;
         g += txt(x + w / 2, y - 0.15, `⊕ ${it.manual ? (it.label || 'einlegen') : it.out || (it.every ? `${it.every} s` : 'Erzeuger')}`, 0.32, '#2563eb');
         if (it.manual && world) g = `<g data-pcreate="${esc(it.id)}" style="cursor:pointer">${g}</g>`;
@@ -950,21 +1140,33 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         g += tankSvg(it, tankState(it, world), { on, inp, world, x, y, w, h: hh, txt });
         break;
       case 'destroyer':
+        if (it.color) { g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" fill="${it.color}" stroke="#334155" stroke-width="0.03"/>`; break; } // wie in PLC-Lab: nur die Fläche
         g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" fill="#fee2e2" stroke="#dc2626" stroke-width="0.05" stroke-dasharray="0.2 0.12"/>`;
         g += txt(x + w / 2, y + hh / 2 + 0.15, '⊗', 0.5, '#dc2626');
         break;
+      case 'sensor': { // nur look 'solid' (PLC-Lab): Fläche, die bei Betätigung die Farbe wechselt
+        const hit = world ? !!inp[String(it.in ?? '').trim()] : false;
+        g += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" fill="${hit && it.litColor ? it.litColor : it.color || '#006400'}" stroke="${it.line || '#334155'}" stroke-width="0.03"/>`;
+        break;
+      }
       default: break;
     }
-    o += `<g data-pit="${esc(it.id)}"${it.type === 'button' ? ` data-pbtn="${esc(it.id)}" data-pkey="in"` : ''}>${g}</g>`;
+    const gi = `<g data-pit="${esc(it.id)}"${it.type === 'button' ? ` data-pbtn="${esc(it.id)}" data-pkey="in"` : ''}>${g}</g>`;
+    if (listMode) parts.push([num(it.z, 0), parts.length, gi]); else o += gi;
   }
   // Werkstücke aus der Physik (pick: antippen = entnehmen)
   for (const b of world?.bodies || []) {
-    if (b.bend > 0.01) { o += bentSheet(b); continue; }
-    if (imgOk(b.img)) { o += imgSvg(b.img, b.x, b.y, b.w, b.h, b.pick ? ` data-body="${esc(b.id)}" style="cursor:pointer"` : ''); continue; }
-    if (b.look === 'rim') { o += `<g${b.pick ? ` data-body="${esc(b.id)}" style="cursor:pointer"` : ''}>${rimSvg(b.x, b.y, b.w, b.h, b.color)}</g>`; continue; }
-    o += `<rect${b.pick ? ` data-body="${esc(b.id)}" style="cursor:pointer"` : ''} x="${r3(b.x)}" y="${r3(b.y)}" width="${r3(b.w)}" height="${r3(b.h)}" rx="${b.shape === 'round' ? r3(Math.min(b.w, b.h) / 2) : 0.08}" fill="${b.color || MAT_COLOR[b.material] || '#f59e0b'}" stroke="#334155" stroke-width="0.04"/>`;
+    let gb;
+    const pick = b.pick ? ` data-body="${esc(b.id)}" style="cursor:pointer"` : '';
+    if (b.bend > 0.01) gb = bentSheet(b);
+    else if (imgOk(b.img)) gb = imgSvg(b.img, b.x, b.y, b.w, b.h, pick);
+    else if (b.look === 'rim') gb = `<g${pick}>${rimSvg(b.x, b.y, b.w, b.h, b.color)}</g>`;
+    else if (b.parts) gb = `<g${pick}>${b.parts.map((q) => shapeSvg(q, b.x + num(q.x, 0), b.y + num(q.y, 0), num(q.w, 1), num(q.h, 1), q.color || '#cbd5e1', `stroke="${q.line ?? '#000000'}" stroke-width="0.03"`)).join('')}</g>`;
+    else gb = `<rect${pick} x="${r3(b.x)}" y="${r3(b.y)}" width="${r3(b.w)}" height="${r3(b.h)}" rx="${b.shape === 'round' ? r3(Math.min(b.w, b.h) / 2) : 0.08}" fill="${b.color || MAT_COLOR[b.material] || '#f59e0b'}" stroke="#334155" stroke-width="0.04"/>`;
+    if (listMode) parts.push([num(b.z, 0), 1e6 + parts.length, gb]); else o += gb;
   }
-  for (const it of items.filter((x) => x.type === 'sensor')) {
+  if (listMode) for (const [, , gi] of parts.sort((a, b) => a[0] - b[0] || a[1] - b[1])) o += gi;
+  for (const it of items.filter((x) => x.type === 'sensor' && !(listMode && x.look === 'solid'))) {
     const { w, h: hh } = plantSize(it);
     const hit = world ? !!inp[String(it.in ?? '').trim()] : false;
     const c = hit ? '#16a34a' : '#dc2626';
@@ -989,6 +1191,16 @@ export function plantSvg(p, opts = {}) {
   const { w, h, defs, body } = plantSvgParts(p, opts);
   const cls = opts.cls ? ` class="plant-svg${opts.edit ? ' plant-edit' : ''}"` : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${w} ${h}"${opts.cls ? '' : ` width="${w}cm" height="${h}cm"`}${cls}>${defs ? `<defs>${defs}</defs>` : ''}${body}</svg>`;
+}
+
+/** Kasten, Kreis (shape 'round') oder Vieleck (pts: Anteile des Kastens, z. B. Dreieck aus PLC-Lab). */
+function shapeSvg(it, x, y, w, h, fill, strokeAttr) {
+  if (Array.isArray(it.pts) && it.pts.length >= 3) {
+    const pts = it.pts.map(([fx, fy]) => `${r3(x + num(fx, 0) * w)},${r3(y + num(fy, 0) * h)}`).join(' ');
+    return `<polygon points="${pts}" fill="${fill}" ${strokeAttr}/>`;
+  }
+  if (it.shape === 'round') return `<ellipse cx="${r3(x + w / 2)}" cy="${r3(y + h / 2)}" rx="${r3(w / 2)}" ry="${r3(h / 2)}" fill="${fill}" ${strokeAttr}/>`;
+  return `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="${it.line !== undefined ? 0 : 0.08}" fill="${fill}" ${strokeAttr}/>`;
 }
 
 /** Felge von oben: Reifenring, Felgenbett, fünf Speichen. */

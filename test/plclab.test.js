@@ -195,3 +195,40 @@ test('PLC-Lab: Endschalter auf einen Ausgang wird kein Sensor (Ausgang bleibt Au
   assert.equal(r.io.find((x) => x.name === 'H1').kind, 'out');
   assert.match(r.notes.join(' '), /Endschalter auf Ausgang H1/);
 });
+
+test('PLC-Lab → SPS-Labor: Baugruppe am Gelenk fährt mit, Rechenobjekte als Logik, IM-Merker in der Anlage', () => {
+  const sy = (device, n, area, byte, bit) => ({ device, name: n, area, byte, bit, bits: 1, type: 'Boolean', comment: '' });
+  const syms = [sy('Advanced', 'xQA1', 'Q', 0, 0), sy('Advanced', 'xBG1', 'I', 0, 1), sy('IM', 'jog', 'M', 0, 0), sy('IM', 'right', 'M', 0, 1), sy('IM', 'is_right', 'M', 0, 2), sy('IM', 'takt', 'M', 65534, 2)];
+  const g = (k, extra = {}) => ({ 'SpsVisuObjData.ObjectGuid': guid(k), BodyTypeOfObject: { value__: 2 }, IsPhysicObject: true, ...extra });
+  const rail = obj(1, 'Schiene', 0, 100, 400, 10, g(1, { BodyTypeOfObject: { value__: 0 } }));
+  const sled = obj(1, 'Schlitten', 40, 60, 80, 40, g(2));
+  const arm = obj(1, 'Arm', 60, 20, 20, 40, g(3));
+  const tip = obj(4, 'Dreieck', 60, 0, 20, 20, g(4));
+  const sw = obj(1, 'Endschalter', 220, 70, 6, 6, g(5, { BodyTypeOfObject: { value__: 0 }, IsSensor: true, LimitSwitchPropertyOperandStr: 'IM.is_right', SwitchFillColorOperandStr: 'IM.is_right' }));
+  const joint = (k, a, b) => ({ ...obj(10, undefined, undefined, undefined, undefined, undefined), 'SpsVisuObjData.ObjectGuid': guid(k), 'SpsVisuSolidJointSpecific.JointMembersGuids': { _items: [guid(a), guid(b)], _size: 2 } });
+  const prism = { ...obj(9, undefined, undefined, undefined, undefined, undefined), 'PrismaticJoints.LengthPrismaticJoint': 300, 'PrismaticJoints.StartPointPrismaticJoint': { _x: 80, _y: 80 }, 'PrismaticJoints.EndPointPrismaticJoint': { _x: 380, _y: 80 },
+    'PrismaticJoints.MoveToMaximumOperandStr': 'IM.right', 'SpsVisuPrismaticJointSpecific.JointMembersGuids': { _items: [guid(1), guid(2)], _size: 2 } };
+  const calc = (code, i1, i2, out) => obj(23, 'Calculator-Objekt', 500, 0, 60, 15, { 'Calculate.SelectedCalculateType': { value__: code }, 'Calculate.Input1OperandStr': i1, 'Calculate.Input2OperandStr': i2, 'Calculate.Input3OperandStr': '0', 'Calculate.Input4OperandStr': '0', 'Calculate.OutputOperandStr': out, 'Calculate.CalculateObjIsActive': true });
+  const model = {
+    symbols: syms,
+    objects: [rail, sled, arm, tip, sw, joint(6, 2, 3), joint(7, 3, 4), prism,
+      calc(101, 'Advanced.xQA1', 'IM.jog', 'IM.right'), calc(100, 'IM.is_right', 'IM.takt', 'Advanced.xBG1'), calc(101, 'IM.jog', '0', 'Advanced.xQA1'),
+      obj(3, 'Windows-Button', 500, 100, 150, 27, { ButtonText: 'Jog', ButtonOperandStr: 'IM.jog', ButtonIsToggleButton: true })],
+  };
+  const r = plclabToSps(model);
+  const cyl = r.plant.items.find((x) => x.type === 'cylinder');
+  assert.deepEqual([cyl.look, cyl.dir, cyl.out, cyl.ext, cyl.stroke], ['hidden', 'right', 'right', 'is_right', 2.5], 'Hub bis zum Endschalter (100 px)');
+  const mounted = r.plant.items.filter((x) => x.mount === cyl.id);
+  assert.equal(mounted.length, 3, 'Schlitten, Arm und Spitze fahren mit');
+  assert.ok(mounted.some((x) => x.pts?.length === 3), 'Dreieck als Vieleck');
+  assert.ok(!r.plant.items.some((x) => x.type === 'sensor'), 'Endschalter liefert der Zylinder');
+  assert.ok(r.plant.items.some((x) => x.lit === 'is_right'), 'Endschalter bleibt als Leuchtfläche');
+  assert.deepEqual(r.plant.logic.map((b) => [b.op, b.in.filter((x) => x !== '0'), b.out]), [['or', ['xQA1', 'jog'], 'right'], ['and', ['is_right', 'takt'], 'xBG1']]);
+  assert.match(r.notes.join(' '), /Ausgang der SPS \(xQA1\)/);
+  assert.deepEqual(r.plant.clocks, [{ name: 'takt', hz: 2.5 }]);
+  assert.deepEqual([...r.plant.internal].sort(), ['is_right', 'jog', 'right']);
+  assert.ok(!r.io.some((x) => x.name === 'jog'), 'IM-Merker nicht in der Tabelle');
+  const btn = r.plant.items.find((x) => x.type === 'button');
+  assert.deepEqual([btn.look, btn.in, btn.contact, btn.label], ['win', 'jog', 'latch', 'Jog']);
+  assert.equal(r.plant.order, 'list');
+});

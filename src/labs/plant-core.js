@@ -502,11 +502,14 @@ function substep(plant, world, out, h) {
       b.vx = carry !== 0 || sup.kind === 'conveyor' || sup.kind === undefined ? carry : b.vx * Math.max(0, 1 - 12 * h);
       if (Math.abs(b.vx) < 0.01) b.vx = 0;
     }
+    // Was schon vor dem Schritt im Körper steckt (z. B. ein Stopper, der von unten hochfährt, während das Teil
+    // darüber steht), ist kein Hindernis – sonst würde das Teil hinter den Stopper versetzt.
+    const inside = new Set(others.filter((s) => overlap(b, s)));
     // waagrecht
     if (b.vx) {
       b.x += b.vx * h;
       for (const s of others) {
-        if (!overlap(b, s)) continue;
+        if (inside.has(s) || !overlap(b, s)) continue;
         if (b.vx > 0) b.x = s.x - b.w; else b.x = s.x + s.w;
         b.vx = s.vx ?? 0;
       }
@@ -516,7 +519,7 @@ function substep(plant, world, out, h) {
     if (b.vy) {
       b.y += b.vy * h;
       for (const s of others) {
-        if (!overlap(b, s)) continue;
+        if (inside.has(s) || !overlap(b, s)) continue;
         if (b.vy > 0) { b.y = s.y - b.h; b.vy = 0; } else { b.y = s.y + s.h; b.vy = 0; }
       }
     }

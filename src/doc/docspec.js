@@ -1207,6 +1207,28 @@ function cellHtml(tag, c, ctx = null) {
   return `<${tag}${span('colspan', c?.colspan)}${span('rowspan', c?.rowspan)}${alignAttr}>${richText(c?.text ?? '')}${images}${inner}</${tag}>`;
 }
 
+/**
+ * Gesamtpunkte eines Blatts (Klassenarbeit, {{PUNKTE}} in der Vorlage): Punkte der Aufgaben;
+ * Teilaufgaben zählen nur, wenn ihre Aufgabe selbst keine Punkte hat (sonst doppelt).
+ * Teilaufgaben stehen verschachtelt oder als Geschwister nach der Aufgabe. 0: keine Punkte.
+ */
+export function docPointsTotal(spec) {
+  const ok = (p) => (typeof p === 'number' && Number.isFinite(p) && p > 0 ? p : 0);
+  let total = 0;
+  const walk = (blocks, taskHas) => {
+    let has = taskHas;
+    for (const b of Array.isArray(blocks) ? blocks : []) {
+      if (!b || typeof b !== 'object') continue;
+      if (b.type === 'section') has = taskHas;
+      if (b.type === 'task') { total += ok(b.points); has = ok(b.points) > 0; }
+      if (b.type === 'subtask' && !has) total += ok(b.points);
+      walk(b.blocks, has);
+    }
+  };
+  walk(spec?.content, false);
+  return Math.round(total * 100) / 100;
+}
+
 /** „ (6 P)“ hinter der Überschrift einer Aufgabe mit Punkten (Klassenarbeit). */
 export function pointsLabel(points) {
   if (typeof points !== 'number' || !(points > 0)) return '';

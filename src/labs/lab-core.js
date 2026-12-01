@@ -1187,7 +1187,8 @@ export function spsParse(src) {
     const time = /^(?:T|TIME)#[0-9a-z_.,]+/i.exec(s.slice(i));
     if (time) { const v = spsTime(time[0]); if (!Number.isFinite(v)) throw new LabError(`Zeit „${time[0]}“ unklar (z. B. T#2s, T#500ms)`); toks.push({ t: 'num', v }); i += time[0].length; continue; }
     // Name, auch S_2.X, tonT1.Q und Kette.Schritt.X (Schritt einer anderen Kette)
-    const id = /^[A-Za-z_ÄÖÜäöüß][A-Za-z0-9_ÄÖÜäöüß]*(?:\.[A-Za-z_][A-Za-z0-9_]*(?=\.[A-Za-z]))?(?:\.[A-Za-z]+)?/.exec(s.slice(i));
+    // Betriebsmittel wie 1B1, 2M1 (Ziffer vorn, dann ein Buchstabe) sind auch Namen.
+    const id = /^(?:\d+(?=[A-Za-zÄÖÜäöü])(?![eE]\d*(?![A-Za-z0-9_]))|[A-Za-z_ÄÖÜäöüß])[A-Za-z0-9_ÄÖÜäöüß]*(?:\.[A-Za-z_][A-Za-z0-9_]*(?=\.[A-Za-z]))?(?:\.[A-Za-z]+)?/.exec(s.slice(i));
     if (id) {
       const w = id[0];
       const up = w.toUpperCase();

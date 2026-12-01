@@ -85,3 +85,9 @@ test('HMI-Merker: von Hand gesetzt, in Bedingungen lesbar, bleibt Merker', () =>
   spsCycle(st, rt, { xACT_EN: 1 }, 50);
   assert.deepEqual([rt.vars.xACT_EN, rt.vars.H1, rt.active], [1, 1, ['s2']]);
 });
+
+test('Namen mit Ziffer vorn (1B1, 2M1) in Bedingungen', async () => {
+  const { spsParse } = await import('../src/labs/lab-core.js');
+  assert.deepEqual(spsParse('1B1 AND NOT 2B2'), { op: 'AND', a: { id: '1B1' }, b: { op: 'NOT', a: { id: '2B2' } } });
+  assert.deepEqual(spsParse('x >= 12'), { op: '>=', a: { id: 'x' }, b: { num: 12 } });
+});

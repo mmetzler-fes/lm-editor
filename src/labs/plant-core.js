@@ -1034,6 +1034,11 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
           g += it.shape === 'round'
             ? `<circle cx="${r3(x + w / 2)}" cy="${r3(y + hh / 2)}" r="${r3(Math.min(w, hh) / 2)}" fill="${fill}" stroke="#475569" stroke-width="0.03"/>`
             : `<rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="0.06" fill="${fill}" stroke="#94a3b8" stroke-width="0.04"/>`;
+          // Leuchtet: heller Kern und Schein (wie die Meldeleuchte in PLC-Lab)
+          if (lit) {
+            g += `<rect x="${r3(x - 0.12)}" y="${r3(y - 0.12)}" width="${r3(w + 0.24)}" height="${r3(hh + 0.24)}" rx="0.15" fill="none" stroke="${fill}" stroke-width="0.1" opacity="0.5"/>`;
+            g += `<ellipse cx="${r3(x + w / 2)}" cy="${r3(y + hh / 2)}" rx="${r3(w * 0.3)}" ry="${r3(hh * 0.3)}" fill="#ffffff" opacity="0.55"/>`;
+          }
           if (it.label) g += txt(x + w / 2, y + hh / 2 + 0.1, it.label, Math.min(0.3, hh * 0.4), '#1e293b');
           break;
         }

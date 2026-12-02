@@ -405,12 +405,12 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       isInst ? h('span', { class: 'lab-hint', text: `Instanz-DB von ${b.of} – die Variablen legt der FB fest.` }) : null,
       h('span', { style: { flex: '1' } }),
       // Lehrkraft: frei → 🔒 Schnittstelle (Deklaration fest, Netzwerke frei; nur OB/FB/FC) → 🔒 ganz fest → frei
-      teacher ? h('button', { type: 'button', class: `lab-mini${b.locked || b.lockVars ? ' lab-on' : ''}`, title: b.locked ? 'Für Schüler ganz fest (nur ansehen) – klicken: freigeben' : b.lockVars ? 'Schnittstelle fest: Schüler programmieren nur die Netzwerke – klicken: ganz fest' : 'Für Schüler festlegen – klicken: erst Schnittstelle, dann ganz', onclick: () => {
+      teacher ? h('button', { type: 'button', class: `lab-mini${b.locked || b.lockVars ? ' lab-on' : ''}`, title: b.locked ? 'Für Schüler ganz fest (nur ansehen) – klicken: freigeben' : b.lockVars ? 'Schnittstelle fest (Input, Output, InOut): Schüler ergänzen Static/Temp und programmieren die Netzwerke – klicken: ganz fest' : 'Für Schüler festlegen – klicken: erst Schnittstelle, dann ganz', onclick: () => {
         const hasNets = ['OB', 'FB', 'FC'].includes(b.type);
         if (b.locked) delete b.locked;
         else if (b.lockVars || !hasNets) { delete b.lockVars; b.locked = true; } else b.lockVars = true;
         changed();
-      } }, b.locked ? '🔒 fest' : b.lockVars ? '🔒 Schnittstelle' : '🔓') : (b.locked ? h('span', { title: 'vorgegeben', text: '🔒' }) : b.lockVars ? h('span', { title: 'Schnittstelle vorgegeben – die Netzwerke programmierst du', text: '🔒 Schnittstelle' }) : null),
+      } }, b.locked ? '🔒 fest' : b.lockVars ? '🔒 Schnittstelle' : '🔓') : (b.locked ? h('span', { title: 'vorgegeben', text: '🔒' }) : b.lockVars ? h('span', { title: 'Schnittstelle (Input, Output, InOut) vorgegeben – Static, Temp und die Netzwerke gestaltest du', text: '🔒 Schnittstelle' }) : null),
       ok && !(b.type === 'OB' && Number(b.no) === 1) ? h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Baustein löschen', onclick: () => {
         if (!confirm(`${plcBlockLabel(b)} löschen?`)) return;
         st.blocks = blocks().filter((x) => x !== b);
@@ -466,7 +466,6 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   /** Deklaration bearbeiten: Lehrkraft immer; Schüler nicht bei 🔒 (ganz) und 🔒 Schnittstelle. */
   const canDecl = (b) => teacher || !(b?.locked || b?.lockVars);
   function declTable(b) {
-    const ok = canDecl(b);
     const isInst = b.type === 'DB' && !!b.of;
     const secs = isInst ? [] : PLC_SECTIONS[b.type] || [];
     const scope = b.type === 'DB' ? `db:${b.name}` : b.type === 'FB' ? `inst:${b.name}` : null;
@@ -479,6 +478,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       }
     }
     for (const sec of secs) {
+      const ok = teacher || (!b.locked && !(b.lockVars && ['input', 'output', 'inout'].includes(sec))); // 🔒 Schnittstelle: Static, Temp, Constant bleiben frei
       const list = (b.vars ||= {})[sec] ||= [];
       rows.push(h('tr', { class: 'pro-sec-row' }, h('td', { colspan: b.hmi ? 8 : 7 },
         h('span', { class: 'pro-sec', text: PLC_SECTION_LABEL[sec] }),

@@ -5,7 +5,7 @@ import { audioSourceOf, scoreDictation, dictationOptions } from './dictation.js'
 import { generateValues, fillPlaceholders, evaluate, parseUserNumber, isWithinTolerance, formatNumber, checkFormulaTask } from './formula.js';
 import { renderSorting, renderMemory, renderCrossword } from './puzzle-views.js';
 import { normalizeShareUrl, sanitizeModuleDescriptionHtml, sanitizeWorksheetHtml, escapeHtml, escapeAttr, hexTint, showContextMenu, attachPointerDrag, effectiveZoom, solutionSwitch, scrollAnchor } from '../util/dom.js';
-import { renderDocSpecHtml } from '../doc/docspec.js';
+import { renderDocSpecHtml, latexToMathml, INLINE_MATH_SOURCE } from '../doc/docspec.js';
 import { seededOrder } from './seeded-order.js';
 import { icon } from '../util/icons.js';
 
@@ -285,9 +285,44 @@ const SUBSCRIPT_RE = /(^|[^\p{L}\p{N}_])([\p{L}])_(\{([^{}]{1,12})\}|([\p{L}\p{N
  * Tiefstellung in sichtbarem Quiztext: `U_A` → U<sub>A</sub>, `R_{K1}` → R<sub>K1</sub>. Nur Textknoten,
  * nicht in Eingabefeldern, Code, Skripten oder SVG – die Auswertung vergleicht weiter den Originaltext.
  */
+const MATH_RE = new RegExp(INLINE_MATH_SOURCE, 'g');
+
+/** Formeln im Quiztext wie im Dokument: `$1/\\sqrt{3}$` → MathML. Nur Textknoten, Auswertung unberührt. */
+function inlineFormulas(root, skip) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+  const hits = [];
+  let node;
+  while ((node = walker.nextNode())) {
+    if (node.nodeValue.includes('$') && !node.parentElement?.closest(skip)) hits.push(node);
+  }
+  for (const t of hits) {
+    const text = t.nodeValue;
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    let any = false;
+    for (const m of text.matchAll(MATH_RE)) {
+      if (m.index > 0 && text[m.index - 1] === '\\') continue;
+      let mathml;
+      try { mathml = latexToMathml(m.groups.math, false); } catch (_) { continue; }
+      frag.append(text.slice(last, m.index));
+      const span = document.createElement('span');
+      span.className = 'ds-math';
+      span.dataset.tex = m.groups.math;
+      span.innerHTML = mathml;
+      frag.append(span);
+      last = m.index + m[0].length;
+      any = true;
+    }
+    if (!any) continue;
+    frag.append(text.slice(last));
+    t.replaceWith(frag);
+  }
+}
+
 export function subscriptFormulaSymbols(root) {
   if (!root || typeof document === 'undefined') return;
-  const skip = 'input, textarea, select, code, pre, script, style, svg, math, .katex, .ds-formula, sub, sup';
+  const skip = 'input, textarea, select, code, pre, script, style, svg, math, .katex, .ds-formula, .ds-math, sub, sup';
+  inlineFormulas(root, skip);
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
   const hits = [];
   let node;

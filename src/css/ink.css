@@ -276,6 +276,9 @@ body.ink-open { overflow: hidden; }
 /* Seitenumbruch im Blatt: am Bildschirm eine gestrichelte Linie (wie in der Vorschau), im Druck nur der Umbruch. */
 .lm-paper .ds-pagebreak-mark { border-top: 1px dashed #94a3b8; margin: 1.2em 0; text-align: center; line-height: 0; }
 .lm-paper .ds-pagebreak-mark span { background: #fff; color: #64748b; font-size: 9pt; padding: 0 8px; }
+/* Berechnete Umbrüche (page-breaks.js): gestrichelte Linie mit „Seite n“ am Rand – auch ohne die Stile des Textbearbeitens. */
+.lm-paper .ds-autobreak { position: absolute; left: 0; right: 0; height: 0; border-top: 2px dashed #94a3b8; pointer-events: none; }
+.lm-paper .ds-autobreak span { position: absolute; right: 6px; top: -0.75em; background: #fff; color: #64748b; font-size: 9pt; padding: 0 6px; line-height: 1.5; }
 
 /* Unsichtbares Schreibfeld: beim Beschriften gestrichelt angedeutet, im Druck nicht. */
 .ink-paper-host .ds-karo-frei { outline: 1px dashed rgba(100, 116, 139, 0.35); outline-offset: -1px; }

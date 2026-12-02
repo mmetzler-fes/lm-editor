@@ -1217,6 +1217,88 @@ export function odtPackageToHtml(pkg, fileName = '', opts = {}) {
         // Satzspiegel einer A4-Seite mit üblichen Rändern: rund 17 cm.
         return x + w / 2 > 320 ? 'right' : 'left';
     };
+    // ---- Zeichenebenen (opts.layouts, Probe) ----
+    // Bilder, Zeichnungen und Textrahmen, die in LibreOffice übereinanderliegen, als ein
+    // Zeichenrahmen (Baustein group): Bilder in ihrer Ebene, Textrahmen als Text darüber.
+    const layoutOf = new Map();
+    for (const g of opts.layouts || [])
+        for (const m of g.members || [])
+            layoutOf.set(m.name, g);
+    const layoutEls = new Map();
+    if (layoutOf.size) {
+        const walk = (n) => {
+            for (const c of elements(n)) {
+                const name = c.attrs?.['draw:name'];
+                if (name && layoutOf.has(name) && !layoutEls.has(name))
+                    layoutEls.set(name, c);
+                walk(c);
+            }
+        };
+        walk(body);
+    }
+    const layoutDone = new Map(); // Gruppe → HTML des Rahmens bzw. false (dann wie bisher je Teil)
+    const ptOf = (v) => {
+        const m = /^([\d.]+)\s*pt$/i.exec(String(v || '').trim());
+        return m ? Math.max(4, Math.min(72, Math.round(Number(m[1]) * 2) / 2)) : undefined;
+    };
+    const layoutItem = (m) => {
+        const el = layoutEls.get(m.name);
+        if (m.kind === 'drawing') {
+            const d = opts.drawings?.get(m.name);
+            if (!d)
+                return null;
+            const stored = opts.stored?.get(m.name);
+            stats.exported++;
+            return { src: stored ? stored.url : `data:image/svg+xml;base64,${d.svgBase64}`, alt: 'Zeichnung', ...(stored ? { source: stored.source } : {}) };
+        }
+        if (!el)
+            return null;
+        if (m.kind === 'image') {
+            const html = image(el);
+            const src = html && /src="([^"]+)"/.exec(html)?.[1];
+            return src ? { src } : null;
+        }
+        const box = elements(el).find((x) => x.name === 'draw:text-box');
+        const paras = box ? elements(box).filter((x) => x.name === 'text:p' || x.name === 'text:h') : [];
+        const text = paras.map((p) => textOf(p).replace(/\s+/g, ' ').trim()).join('\n').trim();
+        if (!text)
+            return null;
+        const first = paras[0];
+        const span = first && elements(first).find((x) => x.name === 'text:span' && styles.prop(x.attrs['text:style-name'], 'fontSize'));
+        const size = ptOf(styles.prop(span?.attrs['text:style-name'], 'fontSize') || styles.prop(first?.attrs['text:style-name'], 'fontSize'));
+        const align = styles.prop(first?.attrs['text:style-name'], 'align');
+        return { text, ...(size ? { size } : {}), ...(align === 'center' || align === 'right' ? { align } : {}) };
+    };
+    /** Zeichenrahmen für den Teil `c` einer Zeichenebene: HTML beim ersten Teil, '' bei den übrigen, null ohne Ebene. */
+    const layoutAt = (c) => {
+        const g = layoutOf.get(c.attrs?.['draw:name'] || '');
+        if (!g)
+            return null;
+        if (!layoutDone.has(g)) {
+            const W = Math.max(...g.members.map((m) => m.x + m.w));
+            const H = Math.max(...g.members.map((m) => m.y + m.h));
+            const pct = (v, of) => Math.round((v / of) * 100000) / 1000;
+            const items = [];
+            for (const m of g.members) {
+                const it = layoutItem(m);
+                if (!it) {
+                    items.length = 0;
+                    break;
+                }
+                items.push({ ...it, x: pct(m.x, W), y: pct(m.y, H), w: pct(m.w, W), h: pct(m.h, H) });
+            }
+            if (!items.length || !(W > 0) || !(H > 0)) {
+                layoutDone.set(g, false);
+            }
+            else {
+                stats.images += items.filter((it) => it.src).length;
+                const block = { type: 'group', width: `${Math.round(Math.min(W / 10, 25.5) * 100) / 100}cm`, ratio: Math.round((H / W) * 10000) / 10000, align: 'center', items };
+                layoutDone.set(g, `<div data-block="${encodeURIComponent(JSON.stringify(block))}"></div>`);
+                return layoutDone.get(g);
+            }
+        }
+        return layoutDone.get(g) === false ? null : '';
+    };
     /**
      * Von LibreOffice gezeichnet (OdtOptions.drawings)? Dann das SVG als Bild, sonst null.
      * '' für Teile einer zusammengefassten Zeichnung (lmdraw-<n>-teil<k>) – sie
@@ -1271,6 +1353,12 @@ export function odtPackageToHtml(pkg, fileName = '', opts = {}) {
             }
             if (SKIP.has(c.name))
                 continue;
+            const layer = layoutAt(c);
+            if (layer !== null) {
+                if (layer)
+                    out.push({ block: layer, y: yOf(c) });
+                continue;
+            }
             const ready = exported(c);
             if (ready === '')
                 continue;

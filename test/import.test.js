@@ -77,3 +77,40 @@ test('.odt: zugeschnittenes Bild (fo:clip) – nur der Ausschnitt, als SVG um da
   assert.match(svg, /viewBox="50 0 150 100"/);
   assert.match(svg, /<image width="200" height="100"/);
 });
+
+test('.odt: Zeichenebene (opts.layouts) – Bild, Zeichnung und Textrahmen als ein Zeichenrahmen', async () => {
+  const { zipSync, strToU8 } = await import('../src/vendor/fflate/fflate.js');
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 200, 0, 0, 0, 100, 8, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+  const ns = 'xmlns:office="o" xmlns:draw="d" xmlns:text="t" xmlns:style="st" xmlns:svg="s" xmlns:fo="f" xmlns:xlink="x"';
+  const bytes = zipSync({
+    mimetype: strToU8('application/vnd.oasis.opendocument.text'),
+    'Pictures/a.png': png,
+    'content.xml': strToU8(`<office:document-content ${ns}><office:automatic-styles>`
+      + '<style:style style:name="T1" style:family="text"><style:text-properties fo:font-size="9pt"/></style:style>'
+      + '</office:automatic-styles><office:body><office:text><text:p>Vorher</text:p><text:p>'
+      + '<draw:frame draw:name="lmpart-1" text:anchor-type="char" svg:width="10cm" svg:height="5cm"><draw:image xlink:href="Pictures/a.png"/></draw:frame>'
+      + '<draw:custom-shape draw:name="lmdraw-1" text:anchor-type="char" svg:width="8cm" svg:height="4cm"/>'
+      + '<draw:frame draw:name="lmpart-2" text:anchor-type="char" svg:width="2cm" svg:height="1cm"><draw:text-box><text:p><text:span text:style-name="T1">U in V</text:span></text:p></draw:text-box></draw:frame>'
+      + '</text:p><text:p>Nachher</text:p></office:text></office:body></office:document-content>'),
+  }, { level: 0 });
+  const svg = btoa('<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="40mm"/>');
+  const layouts = [{ members: [
+    { name: 'lmpart-1', kind: 'image', x: 0, y: 0, w: 100, h: 50 },
+    { name: 'lmdraw-1', kind: 'drawing', x: 10, y: 5, w: 80, h: 40 },
+    { name: 'lmpart-2', kind: 'text', x: 0, y: 0, w: 20, h: 10 },
+  ] }];
+  const { html } = odtToHtml(bytes, 'e.odt', { drawings: new Map([['lmdraw-1', { svgBase64: svg, widthMm: 80 }]]), layouts });
+  // Der Rahmen steht als fertiger Baustein im HTML (htmlToDocSpec übernimmt div[data-block]).
+  assert.match(html, /^<p>Vorher<\/p><div data-block="[^"]+"><\/div><p>Nachher<\/p>$/);
+  const g = JSON.parse(decodeURIComponent(/data-block="([^"]+)"/.exec(html)[1]));
+  assert.equal(g.type, 'group');
+  assert.equal(g.width, '10cm');
+  assert.equal(g.ratio, 0.5);
+  assert.deepEqual(g.items.map(({ src, ...it }) => ({ ...it, src: src?.slice(0, 22) })), [
+    { x: 0, y: 0, w: 100, h: 100, src: 'data:image/png;base64,' },
+    { alt: 'Zeichnung', x: 10, y: 10, w: 80, h: 80, src: 'data:image/svg+xml;bas' },
+    { text: 'U in V', size: 9, x: 0, y: 0, w: 20, h: 20, src: undefined },
+  ]);
+  // Ohne Ebenen bleibt alles wie bisher: Bild, Zeichnung und Text einzeln.
+  assert.doesNotMatch(odtToHtml(bytes, 'e.odt', { drawings: new Map([['lmdraw-1', { svgBase64: svg, widthMm: 80 }]]) }).html, /data-block/);
+});

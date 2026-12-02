@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { plcDefault, plcCompile, plcInit, plcCycle, plcErrorText, plcCallTree, fupToScl, fupSvg, plcParse, plcTime, plcOverviewSvg, plcNewBlock } from '../src/labs/plc-core.js';
+import { hmiSvg, hmiFromDb, plcDefault, plcCompile, plcInit, plcCycle, plcErrorText, plcCallTree, fupToScl, fupSvg, plcParse, plcTime, plcOverviewSvg, plcNewBlock } from '../src/labs/plc-core.js';
 import { labDefault, labSvg, labValidate, LAB_NAMES } from '../src/labs/lab-core.js';
 import { plantInit, plantStep, plantInputs, plantExample } from '../src/labs/plant-core.js';
 
@@ -214,4 +214,53 @@ test('Labor-Anbindung: Name, Grundeinstellung, Bild, Prüfung', () => {
   assert.equal(b.ret, 'VOID');
   void plantExample;
   void plcParse;
+});
+
+test('Beobachten: Werte je SCL-Zeile, Haltepunkt, FUP-Werte über Hilfsvariablen', () => {
+  const st = prog1('#a := #a + 1;\nIF #a > 2 THEN\n  #q := TRUE;\nELSE\n  #q := FALSE;\nEND_IF;', { stat: [V('a', 'INT'), V('q', 'BOOL')] });
+  const prog = plcCompile(st);
+  const rt = plcInit(st);
+  rt.watch = 'fb1';
+  plcCycle(st, rt, prog, {}, 50);
+  const tr = rt.trace.f1;
+  assert.deepEqual(tr[1]['#a'], [1, 'INT']);
+  assert.ok(!tr[3] && tr[5]); // ELSE-Zweig lief
+  assert.deepEqual(tr[5]['#q'], [false, 'BOOL']);
+  rt.breaks = new Set(['fb1|f1|3']);
+  plcCycle(st, rt, prog, {}, 50);
+  assert.ok(!rt.hit);
+  plcCycle(st, rt, prog, {}, 50);
+  assert.equal(rt.hit.line, 3);
+  assert.ok(rt.hitTrace.f1[1] && !rt.hitTrace.f1[3]?.['#q']); // Werte bis zur Zeile
+  assert.equal(rt.dbs.DB1.q, true); // der Zyklus lief zu Ende
+  // FUP: Pfad → Hilfsvariable, Wert im Speicher des letzten Aufrufs
+  const fb = st.blocks[1];
+  fb.nets = [{ id: 'g', lang: 'FUP', rungs: [{ id: 'r', src: { box: { op: 'AND', ins: [{ var: '#x' }, { var: '#y', neg: true }] } }, coils: [{ op: '=', var: '#q' }] }] }];
+  fb.vars.input = [V('x', 'BOOL'), V('y', 'BOOL')];
+  const p2 = plcCompile(st);
+  assert.deepEqual(p2.errors, []);
+  const map = p2.blocks.get('fb1').maps.g;
+  assert.deepEqual(Object.keys(map).sort(), ['r:', 'r:0', 'r:1']);
+  const rt2 = plcInit(st);
+  rt2.dbs.DB1.x = true;
+  plcCycle(st, rt2, p2, {}, 50);
+  const mem = rt2.snap.fb1;
+  assert.equal(mem[map['r:0']], true);
+  assert.equal(mem[map['r:1']], false); // Wert vor der Negation
+  assert.equal(mem[map['r:']], true);
+  assert.match(fupSvg(st, fb.nets[0]), /data-wire="r:1"/);
+  // Konstante am Zähler (PV := 3) bleibt Ganzzahl
+  fb.nets = [{ id: 'h', lang: 'FUP', rungs: [{ id: 'r', src: { box: { op: 'CTU', inst: '#c', ins: [{ var: '#x' }, { var: '#y' }, { var: '3' }] } }, coils: [] }] }];
+  fb.vars.static.push(V('c', 'CTU'));
+  assert.deepEqual(errs(st), []);
+});
+
+test('HMI-Bild: Zeichnen, Übernahme der ersten Fassung', () => {
+  const st = plcDefault();
+  assert.ok(st.hmi.items.length >= 4);
+  const svg = hmiSvg(st.hmi, { vals: { xBetrieb: true, iAnzahl: 2 }, types: { iAnzahl: 'INT' }, running: true });
+  assert.match(svg, /data-hvar="xStart"/);
+  assert.match(svg, />2<\/text>/);
+  const old = { vars: { static: [{ name: 'xS', type: 'BOOL', hmi: 'button', comment: 'Start' }, { name: 'iN', type: 'INT', hmi: 'display' }] } };
+  assert.deepEqual(hmiFromDb(old).items.map((i) => [i.type, i.var]), [['button', 'xS'], ['display', 'iN']]);
 });

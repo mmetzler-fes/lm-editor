@@ -1896,6 +1896,7 @@ export function labMerge(name, preset, state) {
   }
   // SPS: vorgegebene Anlage (🔒) gilt, wie die Lehrkraft sie gebaut hat – Schüler bedienen sie nur.
   if ((name === 'sps' || name === 'spspro') && base.plant?.locked) out.plant = JSON.parse(JSON.stringify(base.plant));
+  if (name === 'spspro' && base.hmi?.locked) out.hmi = JSON.parse(JSON.stringify(base.hmi));
   if (name === 'logik' && base.lockAll) {
     const ids = new Set((base.parts || []).map((p) => p.id));
     out.parts = [...(base.parts || []).map((p) => ({ ...p, locked: true, on: (state.parts || []).find((q) => q.id === p.id)?.on ?? p.on })),

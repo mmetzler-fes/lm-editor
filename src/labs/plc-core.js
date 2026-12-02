@@ -505,7 +505,7 @@ function checkStmt(s, ctx, loop) {
       case 'set': {
         const e = checkExpr(s.e, ctx);
         if (ctx.implicit && s.target.k === 'name' && /^__/.test(s.target.name) && !ctx.scope.has(lc(s.target.name))) {
-          ctx.scope.set(lc(s.target.name), { name: s.target.name, sec: 'temp', type: e === 'ANYINT' ? 'DINT' : e, hidden: true });
+          ctx.scope.set(lc(s.target.name), { name: s.target.name, sec: 'temp', type: e, hidden: true });
         }
         const r = checkRef(s.target, ctx, true);
         if (r.std || r.fb) throw new PlcError(`${r.show} ist ein Baustein – aufrufen mit ${r.show}(…);`, s.line);
@@ -617,7 +617,7 @@ function checkRef(node, ctx, write) {
   if (!chain.length && ref.root !== 'tag') {
     const up = String(ref.type).toUpperCase();
     if (PLC_STD_FB[up]) ref.std = true;
-    else if (!PLC_ELEM.includes(up)) ref.fb = true;
+    else if (!PLC_ELEM.includes(up) && up !== 'ANYINT') ref.fb = true;
   }
   if (write && ref.sec === 'const') throw new PlcError(`${ref.show} ist eine Konstante`, node.line);
   return ref;
@@ -870,14 +870,25 @@ export function fupSetPinAt(st, rung, path, pin) {
 }
 
 /**
- * FUP-Netzwerk → SCL (für die Ausführung und zum Zeigen). Liefert { code, rungOf(line) }.
- * Hilfsvariablen heißen #__n…; sie gelten nur im Netzwerk.
+ * FUP-Netzwerk → SCL (für die Ausführung und zum Zeigen). Liefert { code, rungOf(line), map }.
+ * Hilfsvariablen heißen #__n…; sie gelten nur im Netzwerk. opts.trace: jeden Eingang und jeden
+ * Boxausgang zusätzlich in eine Hilfsvariable – map: „Zuweisung:Pfad“ → Name (Einfärben im Lauf).
  */
-export function fupToScl(st, net, tag = 'n') {
+export function fupToScl(st, net, tag = 'n', opts = {}) {
   const lines = [];
   const rungAt = [];
+  const map = {};
   let k = 0;
   const tmp = () => `#__${tag}${++k}`;
+  const keyOf = (path, x) => `${rid}:${path}${x ? `${path ? '.' : ''}${x}` : ''}`;
+  /** Wert merken (opts.trace): Ausdruck in eine Hilfsvariable, die liest man im Lauf aus. */
+  const traced = (key, x) => {
+    if (!opts.trace) return x;
+    const t = tmp();
+    emit(`${t} := ${x};`);
+    map[key] = t.slice(1);
+    return t;
+  };
   let rid = null;
   const emit = (s) => { lines.push(s); rungAt.push(rid); };
   const opnd = (pin) => {
@@ -886,9 +897,10 @@ export function fupToScl(st, net, tag = 'n') {
     return v;
   };
   const neg = (pin, x) => (pin?.neg ? `NOT ${/^[\w#".]+$/.test(x) ? x : `(${x})`}` : x);
-  const expr = (pin) => {
+  const sub = (path, i) => `${path ? `${path}.` : ''}${i}`;
+  const expr = (pin, path = '', raw = false) => {
     if (!pin) throw new PlcError('Ein Eingang ist noch leer (??)');
-    if (!pin.box) return neg(pin, opnd(pin));
+    if (!pin.box) return neg(pin, raw ? opnd(pin) : traced(keyOf(path), opnd(pin)));
     const box = pin.box;
     const d = FUP_BOXES[box.op];
     if (!d) throw new PlcError(`Unbekannte Box ${box.op}`);
@@ -898,16 +910,18 @@ export function fupToScl(st, net, tag = 'n') {
     if (d.n) {
       if (ins.length < 2) throw new PlcError(`${d.sym}: mindestens zwei Eingänge`);
       const op = box.op;
-      out = ins.map((p) => expr(p)).join(` ${op} `);
+      out = ins.map((p, i) => expr(p, sub(path, i))).join(` ${op} `);
       out = `(${out})`;
     } else if (box.op === 'CMP') {
       const cmp = FUP_CMP.includes(box.cmp) ? box.cmp : '==';
-      out = `(${expr(ins[0])} ${cmp === '==' ? '=' : cmp} ${expr(ins[1])})`;
+      out = `(${expr(ins[0], sub(path, 0))} ${cmp === '==' ? '=' : cmp} ${expr(ins[1], sub(path, 1))})`;
     } else if (box.op === 'SR' || box.op === 'RS') {
       const m = String(box.mem ?? '').trim();
       if (!m) throw new PlcError(`${box.op}: Operand (Merker) über der Box fehlt`);
-      const set = expr(ins[box.op === 'SR' ? 0 : 1]);
-      const rst = expr(ins[box.op === 'SR' ? 1 : 0]);
+      const a0 = expr(ins[0], sub(path, 0));
+      const a1 = expr(ins[1], sub(path, 1));
+      const set = box.op === 'SR' ? a0 : a1;
+      const rst = box.op === 'SR' ? a1 : a0;
       if (box.op === 'SR') { emit(`IF ${set} THEN ${m} := TRUE; END_IF;`); emit(`IF ${rst} THEN ${m} := FALSE; END_IF;`); } else { emit(`IF ${rst} THEN ${m} := FALSE; END_IF;`); emit(`IF ${set} THEN ${m} := TRUE; END_IF;`); }
       out = m;
     } else if (box.op === 'P_TRIG' || box.op === 'N_TRIG') {
@@ -915,21 +929,26 @@ export function fupToScl(st, net, tag = 'n') {
       if (!m) throw new PlcError(`${d.sym}: Flankenmerker über der Box fehlt`);
       const a = tmp();
       const q = tmp();
-      emit(`${a} := ${expr(ins[0])};`);
+      emit(`${a} := ${expr(ins[0], sub(path, 0))};`);
       emit(`${q} := ${box.op === 'P_TRIG' ? `${a} AND NOT ${m}` : `NOT ${a} AND ${m}`};`);
       emit(`${m} := ${a};`);
       out = q;
     } else if (d.inst) {
       const inst = String(box.inst ?? '').trim();
       if (!inst) throw new PlcError(`${d.sym}: Instanz über der Box fehlt (z. B. #ton${box.op === 'TON' ? 'Warte' : '1'})`);
-      const parts = d.pins.map((p, i) => (ins[i] ? `${p} := ${expr(ins[i])}` : null)).filter(Boolean);
+      const parts = d.pins.map((p, i) => (ins[i] ? `${p} := ${expr(ins[i], sub(path, i))}` : null)).filter(Boolean);
       emit(`${inst}(${parts.join(', ')});`);
-      for (const x of d.extra || []) if (String(box.outs?.[x] ?? '').trim()) emit(`${String(box.outs[x]).trim()} := ${inst}.${x};`);
+      for (const x of d.extra || []) {
+        if (String(box.outs?.[x] ?? '').trim()) emit(`${String(box.outs[x]).trim()} := ${inst}.${x};`);
+        traced(keyOf(path, x), `${inst}.${x}`);
+      }
       out = `${inst}.${d.out}`;
     } else if (box.op === 'CALL') {
       const b = plcBlockByName(st, box.block);
       if (!b) throw new PlcError(`Baustein „${box.block || '?'}“ gibt es nicht`);
-      const parts = pins.map((p, i) => (ins[i] ? `${p} := ${expr(ins[i])}` : null)).filter(Boolean);
+      // InOut braucht die Variable selbst (Verweis) – nicht über eine Hilfsvariable
+      const inouts = new Set(plcVars(b, 'inout').map((v) => lc(v.name)));
+      const parts = pins.map((p, i) => (ins[i] ? `${p} := ${expr(ins[i], sub(path, i), inouts.has(lc(p)))}` : null)).filter(Boolean);
       for (const x of fupOuts(st, box)) if (String(box.outs?.[x] ?? '').trim()) parts.push(`${x} => ${String(box.outs[x]).trim()}`);
       if (b.type === 'FB') {
         const inst = String(box.inst ?? '').trim();
@@ -946,6 +965,7 @@ export function fupToScl(st, net, tag = 'n') {
       }
     }
     if (out === null) return null;
+    out = traced(keyOf(path), out);
     return pin.neg ? `NOT ${out}` : out;
   };
   for (const r of net?.rungs || []) {
@@ -976,7 +996,7 @@ export function fupToScl(st, net, tag = 'n') {
       else emit(`${t} := ${v};`);
     }
   }
-  return { code: lines.join('\n'), rungOf: (line) => rungAt[line - 1] ?? null };
+  return { code: lines.join('\n'), rungOf: (line) => rungAt[line - 1] ?? null, map };
 }
 
 // ==================== Übersetzen (alle Bausteine) ====================
@@ -1042,11 +1062,13 @@ export function plcCompile(st) {
     const scope = blockScope(st, b, declErrors);
     for (const e of declErrors) errors.push({ block: b.id, msg: e.msg });
     const calls = [];
+    const maps = {};
     const nets = (b.nets || []).map((net, i) => {
       const ctx = { st, block: b, scope, errors: [], net: net.id, calls, implicit: false };
       let src = net.code;
       if (net.lang === 'FUP') {
-        const g = fupToScl(st, net, `${i + 1}_`);
+        const g = fupToScl(st, net, `${i + 1}_`, { trace: true });
+        maps[net.id] = g.map;
         src = g.code;
         ctx.implicit = true;
         ctx.rungOf = g.rungOf;
@@ -1062,7 +1084,7 @@ export function plcCompile(st) {
       for (const e of ctx.errors) errors.push({ block: b.id, ...e, msg: String(e.msg).replace(/\bANYINT\b/g, 'Ganzzahl') });
       return { id: net.id, stmts };
     });
-    blocks.set(lc(b.name), { block: b, nets, calls, scope });
+    blocks.set(lc(b.name), { block: b, nets, calls, scope, maps });
   }
   // Instanz-DBs, die nicht zum aufgerufenen FB passen
   for (const { block: b, calls } of blocks.values()) {
@@ -1130,8 +1152,20 @@ function initTemps(st, b, mem) {
   for (const sec of ['temp', 'const']) for (const v of plcVars(b, sec)) if (v.name) mem[String(v.name).trim()] = makeValue(st, normType(st, v.type), v.init);
 }
 
+/**
+ * Beobachten (Debug): rt.snap[Baustein] = Speicher seines letzten Aufrufs (FUP-Farben); für den Baustein
+ * rt.watch (klein geschrieben) schreibt der Zyklus je Netzwerk und Zeile die gelesenen und geschriebenen Werte
+ * mit: rt.trace[Netz][Zeile] = { Name: [Wert, Typ] } (Zeile ohne Werte = ausgeführt). Haltepunkte:
+ * rt.breaks (Set „baustein|netz|zeile“) – beim ersten Treffer rt.hit und rt.hitTrace (Werte bis dahin).
+ */
 function runBlock(st, rt, prog, cb, frame) {
+  const key = lc(cb.block.name);
+  (rt.snap ||= {})[key] = frame.mem;
+  frame.tr = rt.watch && rt.watch === key ? {} : null;
+  if (frame.tr) rt.trace = frame.tr;
   for (const net of cb.nets) {
+    frame.net = net.id;
+    frame.bp = `${key}|${net.id}|`;
     try {
       execList(st, rt, prog, net.stmts, frame);
     } catch (e) {
@@ -1167,9 +1201,22 @@ const setRef = (rt, ref, frame, v) => { const [o, k] = locate(rt, ref, frame); o
 function execList(st, rt, prog, list, frame) {
   for (const s of list) execStmt(st, rt, prog, s, frame);
 }
+function trace(frame, line, show, v, t) {
+  const n = (frame.tr[frame.net] ||= {});
+  const l = (n[line] ||= {});
+  if (show !== undefined) l[show] = [v, t];
+}
 function execStmt(st, rt, prog, s, frame) {
+  if (frame.tr) trace(frame, s.line);
+  if (rt.breaks?.size && !rt.hit && frame.bp && rt.breaks.has(frame.bp + s.line)) {
+    rt.hit = { key: frame.bp + s.line, net: frame.net, line: s.line, cycle: rt.cycle };
+    rt.hitTrace = frame.tr ? JSON.parse(JSON.stringify(frame.tr)) : null;
+  }
   switch (s.k) {
-    case 'set': setRef(rt, s.ref, frame, convertTo(s.ref.type, evalE(st, rt, prog, s.e, frame), s.e.t)); return;
+    case 'set':
+      setRef(rt, s.ref, frame, convertTo(s.ref.type, evalE(st, rt, prog, s.e, frame), s.e.t));
+      if (frame.tr) trace(frame, s.line, s.ref.show, getRef(rt, s.ref, frame), s.ref.type);
+      return;
     case 'if':
       for (const a of s.arms) if (evalE(st, rt, prog, a.c, frame)) { execList(st, rt, prog, a.body, frame); return; }
       if (s.els) execList(st, rt, prog, s.els, frame);
@@ -1236,7 +1283,11 @@ function arith(t, v, line) {
 function evalE(st, rt, prog, e, frame) {
   switch (e.k) {
     case 'lit': return e.v;
-    case 'name': case 'field': return getRef(rt, e.ref, frame);
+    case 'name': case 'field': {
+      const v = getRef(rt, e.ref, frame);
+      if (frame.tr && !/^#__/.test(e.ref.show)) trace(frame, e.line, e.ref.show, v, e.ref.type);
+      return v;
+    }
     case 'un': {
       const a = evalE(st, rt, prog, e.a, frame);
       if (e.op === 'NOT') return e.t === 'BOOL' ? !a : arith(e.t, ~a);
@@ -1477,6 +1528,13 @@ export function plcDefault() {
       { id: 'o1', kind: 'out', name: 'Y1', type: 'BOOL', addr: '%Q0.0', desc: 'Zylinder ausfahren' },
       { id: 'o2', kind: 'out', name: 'H1', type: 'BOOL', addr: '%Q0.1', desc: 'Meldeleuchte Betrieb' },
     ],
+    hmi: { w: 10, h: 7, items: [
+      { id: 'hf', type: 'frame', x: 0.3, y: 0.3, w: 9.4, h: 6.4, label: 'Zylinderstation' },
+      { id: 'hb', type: 'button', x: 0.8, y: 1.2, w: 3, h: 1.2, var: 'xStart', label: 'Start' },
+      { id: 'hl', type: 'lamp', x: 5, y: 1.3, w: 1, h: 1, var: 'xBetrieb', label: 'Betrieb', color: 'green' },
+      { id: 'hi', type: 'input', x: 0.8, y: 3.6, w: 3, h: 1, var: 'iSoll', label: 'Anzahl Teile' },
+      { id: 'hd', type: 'display', x: 5, y: 3.6, w: 3, h: 1, var: 'iAnzahl', label: 'geschoben' },
+    ] },
     blocks: [
       {
         id: 'ob1', type: 'OB', name: 'Main', no: 1, comment: 'Zyklisches Programm', lang: 'FUP', vars: { temp: [], const: [] },
@@ -1531,10 +1589,10 @@ export function plcDefault() {
       {
         id: 'db2', type: 'DB', name: 'HMI', no: 2, hmi: true, comment: 'Schnittstelle SPS–HMI',
         vars: { static: [
-          { id: 'h1', name: 'xStart', type: 'BOOL', init: 'FALSE', comment: 'Start', hmi: 'button' },
-          { id: 'h2', name: 'xBetrieb', type: 'BOOL', init: 'FALSE', comment: 'Betrieb', hmi: 'lamp' },
-          { id: 'h3', name: 'iSoll', type: 'INT', init: '3', comment: 'Anzahl Teile', hmi: 'input' },
-          { id: 'h4', name: 'iAnzahl', type: 'INT', init: '0', comment: 'geschoben', hmi: 'display' },
+          { id: 'h1', name: 'xStart', type: 'BOOL', init: 'FALSE', comment: 'Start' },
+          { id: 'h2', name: 'xBetrieb', type: 'BOOL', init: 'FALSE', comment: 'Betrieb' },
+          { id: 'h3', name: 'iSoll', type: 'INT', init: '3', comment: 'Anzahl Teile' },
+          { id: 'h4', name: 'iAnzahl', type: 'INT', init: '0', comment: 'geschoben' },
         ] },
       },
     ],
@@ -1567,11 +1625,12 @@ const R = (x, y, w, h, { fill = '#fff', stroke = '#334155', sw = 0.035, extra = 
  * data-coil / data-add-in / data-add-coil („Zuweisung:Pfad“); opts.values: Ausdruck → Wert (Beobachten).
  */
 export function fupSvg(st, net, opts = {}) {
+  /** Leitung mit Schlüssel (Wert im Lauf: plcpro-ui.js färbt nach data-wire, schreibt Zahlen in data-val). */
+  const W_ = (x1, y1, x2, y2, key) => L(x1, y1, x2, y2).replace('<line ', `<line data-wire="${esc(key)}" `);
+  const V_ = (x, y, key, anchor = 'end') => `<text data-val="${esc(key)}" x="${r3(x)}" y="${r3(y)}" font-size="0.24" text-anchor="${anchor}" fill="#2563eb" font-family="Liberation Mono, monospace"></text>`;
   const ROW = 0.62;
   const HEAD = 0.5;
   const edit = !!opts.edit;
-  const val = (key) => (opts.values ? opts.values[key] : undefined);
-  const on = (x) => (x === true ? '#16a34a' : '#334155');
 
   function lay(pin, rid, path) {
     if (!pin || !pin.box) {
@@ -1582,11 +1641,10 @@ export function fupSvg(st, net, opts = {}) {
       const oy = 0.45;
       return {
         w, h, oy, draw: (x, y) => {
-          const vv = name ? val(name) : undefined;
           return `<g${edit ? ` data-pin="${esc(rid)}:${path}" style="cursor:pointer"` : ''}>${R(x, y, w, h, { fill: 'transparent', stroke: 'none', sw: 0 })}`
             + T(x + w - 0.08, y + oy - 0.09, txt, { anchor: 'end', fill: name ? '#1e293b' : '#dc2626', mono: true })
-            + L(x, y + oy, x + w, y + oy, on(vv))
-            + (vv !== undefined && typeof vv !== 'boolean' ? T(x + w - 0.08, y + oy + 0.3, plcShow(typeof vv === 'number' && !Number.isInteger(vv) ? 'REAL' : 'DINT', vv), { size: 0.24, anchor: 'end', fill: '#16a34a' }) : '')
+            + W_(x, y + oy, x + w, y + oy, `${rid}:${path}`)
+            + V_(x + w - 0.08, y + oy + 0.27, `${rid}:${path}`)
             + '</g>';
         },
       };
@@ -1628,14 +1686,14 @@ export function fupSvg(st, net, opts = {}) {
     const h = Math.max(y - 0.12, boxTop + bh);
     const oy = rowAt[0];
     return {
-      w: bx + bw + 0.3, h, oy, full: w,
+      w: bx + bw + 0.3, h, oy, full: w, pad: 0.3,
       draw: (x, y0) => {
         let s = '';
         kids.forEach((k, i) => {
           const ky = y0 + kidY[i];
           s += k.draw(x + colW - k.w, ky);
           const toY = y0 + rowAt[i];
-          s += L(x + colW, toY, x + bx, toY);
+          s += W_(x + colW - (k.pad || 0), toY, x + bx, toY, `${rid}:${path ? `${path}.` : ''}${i}`);
           const p = fupGetIn(box, i, pins[i]);
           if (p?.neg) s += `<circle cx="${r3(x + bx - 0.08)}" cy="${r3(toY)}" r="0.08" fill="#fff" stroke="#334155" stroke-width="0.03"/>`;
         });
@@ -1654,7 +1712,8 @@ export function fupSvg(st, net, opts = {}) {
           const oy2 = by + pinY(row + i);
           s += T(x + bx + bw - 0.08, oy2 + 0.09, o, { size: 0.26, anchor: 'end', fill: '#475569' });
           const tgt = String(box.outs?.[o] ?? '').trim();
-          if (tgt) s += L(x + bx + bw, oy2, x + bx + bw + 0.3, oy2) + T(x + bx + bw + 0.36, oy2 + 0.1, tgt, { mono: true });
+          const k2 = `${rid}:${path ? `${path}.` : ''}${o}`;
+          if (tgt) s += W_(x + bx + bw, oy2, x + bx + bw + 0.3, oy2, k2) + T(x + bx + bw + 0.36, oy2 + 0.1, tgt, { mono: true }) + V_(x + bx + bw + 0.36, oy2 + 0.36, k2, 'start');
         });
         return s;
       },
@@ -1672,11 +1731,11 @@ export function fupSvg(st, net, opts = {}) {
     const topPad = coils.length ? Math.max(0, 0.55 - src.oy) : 0;
     let s = src.draw(0.2, y + topPad);
     const lineY = y + topPad + src.oy;
-    let x = 0.2 + src.w;
-    if (r.src?.neg && r.src.box) s += `<circle cx="${r3(x - 0.2)}" cy="${r3(lineY)}" r="0.08" fill="#fff" stroke="#334155" stroke-width="0.03"/>`;
+    let x = 0.2 + src.w - (src.pad || 0);
+    if (r.src?.neg && r.src.box) s += `<circle cx="${r3(x + 0.08)}" cy="${r3(lineY)}" r="0.08" fill="#fff" stroke="#334155" stroke-width="0.03"/>`;
     coils.forEach((c, k) => {
       const w = cw[k];
-      s += L(x, lineY, x + 0.35, lineY);
+      s += W_(x, lineY, x + 0.35, lineY, `${r.id}:`);
       const cx = x + 0.35;
       const t = String(c.var ?? '').trim();
       s += `<g${edit ? ` data-coil="${esc(r.id)}:${k}" style="cursor:pointer"` : ''}>${R(cx, lineY - 0.3, w, 0.6, { fill: '#f8fafc' })}${T(cx + w / 2, lineY + 0.11, c.op === 'S' ? 'S' : c.op === 'R' ? 'R' : '=', { size: 0.32, anchor: 'middle', bold: true })}${T(cx + w / 2, lineY - 0.4, t || '??', { anchor: 'middle', mono: true, fill: t ? '#1e293b' : '#dc2626' })}</g>`;
@@ -1715,4 +1774,112 @@ export function plcOverviewSvg(st) {
     s += R(0.2 + r.depth * 0.7, y - 0.32, textW(r.text) + 0.3, 0.5, { fill: '#f1f5f9', stroke: '#94a3b8', sw: 0.02 }) + T(0.35 + r.depth * 0.7, y + 0.03, r.text, { size: 0.3 });
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${r3(W)}cm" height="${r3(H)}cm" viewBox="0 0 ${r3(W)} ${r3(H)}">${s}</svg>`;
+}
+
+// ==================== HMI-Bild ====================
+//
+// st.hmi = { w, h, locked?, items: [{ id, type, x, y, w, h, var, label, color, unit, digits, min, max }] } – wie die
+// Anlage aufgebaut; jedes Element hängt an einer Variable des HMI-Datenbausteins (Schnittstelle SPS–HMI,
+// im Programm "HMI".Name). Taster und Schalter schreiben (HMI → SPS), Eingabefelder setzen eine Zahl,
+// Lampen, Anzeigen und Balken lesen (SPS → HMI).
+
+export const HMI_TYPES = {
+  button: { label: '🔘 Taster', w: 3, h: 1.2, bool: true, write: true, what: 'Taster: gedrückt = TRUE' },
+  switch: { label: '⏻ Schalter', w: 1.8, h: 1, bool: true, write: true, what: 'Schalter: antippen = ein/aus' },
+  lamp: { label: '💡 Lampe', w: 1, h: 1, bool: true, what: 'Anzeige-Lampe (BOOL)' },
+  display: { label: '🔢 Anzeige', w: 3.4, h: 1, what: 'Ausgabefeld für eine Zahl' },
+  input: { label: '⌨ Eingabe', w: 3, h: 1, write: true, what: 'Eingabefeld: Zahl an die SPS' },
+  bar: { label: '▮ Balken', w: 1, h: 4, what: 'Balkenanzeige (Füllstand) zwischen min und max' },
+  text: { label: 'T Text', w: 4, h: 0.8, none: true, what: 'Beschriftung' },
+  frame: { label: '▭ Rahmen', w: 8, h: 5, none: true, what: 'Rahmen bzw. Fläche zum Gliedern' },
+};
+const HMI_COLORS = { green: '#22c55e', red: '#ef4444', yellow: '#facc15', blue: '#3b82f6', white: '#f8fafc' };
+
+/** HMI-Bild für die Variablen mit altem hmi-Feld (Stufe 1) bzw. leer. */
+export function hmiFromDb(db) {
+  const items = [];
+  let y = 0.6;
+  for (const v of plcVars(db, 'static')) {
+    const type = { button: 'button', switch: 'switch', lamp: 'lamp', input: 'input', display: 'display' }[v.hmi];
+    if (!type || !v.name) continue;
+    const d = HMI_TYPES[type];
+    items.push({ id: `h${items.length + 1}`, type, x: type === 'button' ? 0.6 : 3.6, y, w: d.w, h: d.h, var: String(v.name).trim(), label: v.comment || v.name, ...(type === 'lamp' ? { color: 'green' } : {}) });
+    y += Math.max(d.h, 1) + (type === 'display' || type === 'input' ? 1 : 0.8);
+  }
+  return { w: 12, h: Math.max(8, Math.ceil(y + 0.5)), items };
+}
+
+/** Bild des HMI. opts: { vals: Variable → Wert, types: Variable → Typ, edit, sel, pressed: Variable → bool, running }. */
+export function hmiSvg(hmi, opts = {}) {
+  const W = Number(hmi?.w) || 12;
+  const H = Number(hmi?.h) || 8;
+  const vals = opts.vals || {};
+  const types = opts.types || {};
+  const has = (n) => opts.running && n in vals;
+  let s = `<rect x="0" y="0" width="${W}" height="${H}" fill="#cbd5e1"/>`;
+  if (opts.edit) {
+    for (let x = 1; x < W; x++) s += L(x, 0, x, H, '#b6c2d1', 0.01);
+    for (let y = 1; y < H; y++) s += L(0, y, W, y, '#b6c2d1', 0.01);
+  }
+  const order = [...(hmi?.items || [])].sort((a, b) => (a.type === 'frame' ? 0 : 1) - (b.type === 'frame' ? 0 : 1));
+  for (const it of order) {
+    const d = HMI_TYPES[it.type];
+    if (!d) continue;
+    const x = Number(it.x) || 0;
+    const y = Number(it.y) || 0;
+    const w = Number(it.w) || d.w;
+    const h = Number(it.h) || d.h;
+    const n = String(it.var ?? '').trim();
+    const v = vals[n];
+    const label = String(it.label ?? '').trim();
+    let g = '';
+    const lbl = (tx, ty, anchor = 'start') => (label ? T(tx, ty, label, { size: 0.36, anchor }) : '');
+    switch (it.type) {
+      case 'button': {
+        const on = !!opts.pressed?.[n];
+        g = `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.15" fill="${on ? '#fde68a' : '#f1f5f9'}" stroke="${on ? '#d97706' : '#475569'}" stroke-width="0.05"/>${T(x + w / 2, y + h / 2 + 0.13, label || n || '??', { size: 0.38, anchor: 'middle', bold: true })}`;
+        break;
+      }
+      case 'switch': {
+        const on = !!opts.pressed?.[n];
+        g = `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="${r3(h / 2)}" fill="${on ? '#22c55e' : '#94a3b8'}" stroke="#475569" stroke-width="0.04"/><circle cx="${r3(on ? x + w - h / 2 : x + h / 2)}" cy="${r3(y + h / 2)}" r="${r3(h / 2 - 0.1)}" fill="#fff"/>${lbl(x + w + 0.2, y + h / 2 + 0.13)}`;
+        break;
+      }
+      case 'lamp': {
+        const r = Math.min(w, h) / 2;
+        const on = has(n) && !!v;
+        g = `<circle cx="${r3(x + r)}" cy="${r3(y + r)}" r="${r3(r)}" fill="${on ? HMI_COLORS[it.color] || HMI_COLORS.green : '#e2e8f0'}" stroke="#334155" stroke-width="0.05"/>${lbl(x + 2 * r + 0.2, y + r + 0.13)}`;
+        break;
+      }
+      case 'display': case 'input': {
+        const t = types[n] || 'INT';
+        const shown = has(n) ? (it.digits !== undefined && t === 'REAL' ? Number(v).toFixed(Number(it.digits) || 0) : plcShow(t, v)) : (opts.inputs?.[n] !== undefined ? String(opts.inputs[n]) : '–');
+        const unit = String(it.unit ?? '').trim();
+        const box = it.type === 'display' ? `fill="#0f172a" stroke="#334155"` : `fill="#fff" stroke="#2563eb"`;
+        g = `${lbl(x, y - 0.12)}<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.08" ${box} stroke-width="0.05"/>${T(x + w - 0.15, y + h / 2 + 0.14, `${shown}${unit ? ` ${unit}` : ''}`, { size: 0.4, anchor: 'end', mono: true, fill: it.type === 'display' ? '#4ade80' : '#0f172a' })}`;
+        break;
+      }
+      case 'bar': {
+        const lo = Number(it.min) || 0;
+        const hi = Number(it.max ?? 100) || 100;
+        const f = has(n) ? Math.max(0, Math.min(1, (Number(v) - lo) / ((hi - lo) || 1))) : 0;
+        g = `${lbl(x, y - 0.12)}<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" fill="#fff" stroke="#334155" stroke-width="0.05"/><rect x="${r3(x + 0.05)}" y="${r3(y + h - 0.05 - (h - 0.1) * f)}" width="${r3(w - 0.1)}" height="${r3((h - 0.1) * f)}" fill="${HMI_COLORS[it.color] || HMI_COLORS.blue}"/>`;
+        if (has(n)) g += T(x + w + 0.15, y + h - 0.1, plcShow(types[n] || 'INT', v), { size: 0.3, mono: true });
+        break;
+      }
+      case 'text':
+        g = T(x, y + h * 0.7, label || 'Text', { size: Math.max(0.25, Math.min(1.2, h * 0.6)), bold: !!it.bold });
+        break;
+      case 'frame':
+        g = `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.15" fill="${it.color === 'white' ? '#f8fafc' : '#e2e8f0'}" stroke="#64748b" stroke-width="0.04"/>${label ? T(x + 0.2, y + 0.45, label, { size: 0.34, bold: true, fill: '#475569' }) : ''}`;
+        break;
+      default: break;
+    }
+    const selected = opts.sel === it.id;
+    const pad = it.type === 'display' || it.type === 'input' || it.type === 'bar' ? 0.5 : 0;
+    const hitW = it.type === 'lamp' || it.type === 'switch' ? w + 0.3 + textW(label, 0.36) : w;
+    g += `<rect x="${r3(x - 0.1)}" y="${r3(y - 0.1 - pad)}" width="${r3(hitW + 0.2)}" height="${r3(h + 0.2 + pad)}" fill="transparent" stroke="${selected ? '#2563eb' : 'none'}" stroke-width="0.05" stroke-dasharray="0.15 0.1"/>`;
+    s += `<g data-hid="${esc(it.id)}" data-htype="${esc(it.type)}"${n ? ` data-hvar="${esc(n)}"` : ''}>${g}</g>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="hmi-svg${opts.edit ? ' hmi-edit' : ''}" width="${r3(W)}cm" height="${r3(H)}cm" viewBox="0 0 ${r3(W)} ${r3(H)}">${s}</svg>`;
 }

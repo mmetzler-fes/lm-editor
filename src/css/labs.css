@@ -200,8 +200,8 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .pro-mono, .lab-live input.pro-mono { font-family: ui-monospace, "Liberation Mono", monospace; }
 .pro-boxes .lab-row { margin: 1px 0; }
 .pro-boxbtn { border-color: #cbd5e1 !important; background: #f8fafc !important; font-weight: 600; }
-.pro-sim { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; margin-top: 10px; }
-.pro-hmi { border: 2px solid #475569; border-radius: 8px; background: #e2e8f0; padding: 6px 8px; min-width: 12em; max-width: 18em; }
+.pro-sim { display: grid; grid-template-columns: minmax(0, 1fr) minmax(14em, auto); gap: 10px; align-items: start; margin-top: 10px; }
+.pro-hmi { border: 2px solid #475569; border-radius: 8px; background: #e2e8f0; padding: 6px 8px; min-width: 14em; width: 24em; max-width: 100%; }
 .pro-hmi-title { font-weight: 700; font-size: 0.85em; color: #334155; margin-bottom: 6px; }
 .pro-hmi-panel { display: flex; flex-direction: column; gap: 6px; }
 .pro-hmi-item { display: flex; align-items: center; gap: 6px; background: #fff; border-radius: 5px; padding: 4px 6px; }
@@ -212,3 +212,19 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .pro-hmi-input { width: 6em; font: inherit; }
 @media (max-width: 720px) { .pro-main, .pro-sim { grid-template-columns: minmax(0, 1fr); } .pro-nav { position: static; } .pro-hmi { max-width: none; } }
 .sps-full .pro-sim { grid-template-columns: minmax(0, 1fr) auto; }
+/* HMI-Bild (hmi-ui.js) */
+.hmi-bar { flex-wrap: wrap; gap: 3px; margin: 0 0 4px; }
+.hmi-stage svg { display: block; width: 100%; height: auto; border-radius: 4px; user-select: none; -webkit-user-select: none; touch-action: none; }
+.hmi-stage [data-htype="button"], .hmi-stage [data-htype="switch"], .hmi-stage [data-htype="input"] { cursor: pointer; }
+.hmi-stage .hmi-edit [data-hid] { cursor: move; }
+.pro-hmi-use { font-size: 0.85em; color: #475569; }
+/* Beobachten und Haltepunkte im SCL */
+.pro-mode-hit { background: #f59e0b; color: #fff; }
+.pro-gutter span { cursor: pointer; border-radius: 3px; padding: 0 2px; position: relative; }
+.pro-gutter span.pro-ran { background: #dcfce7; color: #166534; }
+.pro-gutter span.pro-bp::before { content: '●'; color: #dc2626; position: absolute; left: -0.1em; font-size: 0.8em; }
+.pro-gutter span.pro-bp { padding-left: 0.8em; }
+.pro-gutter span.pro-hit-line { background: #f59e0b; color: #fff; }
+.pro-mon { display: none; flex: 0 0 42%; min-width: 0; padding: 4px 6px; border-left: 1px solid #e2e8f0; background: #f8fafc; font: 12px/1.45 ui-monospace, "Liberation Mono", monospace; color: #2563eb; overflow: hidden; }
+.pro-monitor .pro-mon { display: block; }
+.pro-mon-line { height: calc(13px * 1.45); line-height: calc(13px * 1.45); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

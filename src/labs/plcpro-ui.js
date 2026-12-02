@@ -78,6 +78,15 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       return [n, byPlant.has(n) ? spsInputSignal(x, !!fromPlant[n]) : spsInputSignal(x, !!pressed[x.id])];
     }));
   };
+  /** Schalter des HMI stehen zu Beginn wie der Startwert ihrer Variable im HMI-DB. */
+  function seedHmi() {
+    const db = plcHmiDb(st);
+    for (const [n0, kind] of Object.entries(hmiWrites(st.hmi))) {
+      if (kind !== 'switch' || n0 in hmiPress) continue;
+      const v = plcVars(db, 'static').find((x) => lc(x.name) === lc(n0));
+      if (v) hmiPress[n0] = /^(true|1)$/i.test(String(v.init ?? '').trim());
+    }
+  }
   /** Bedienung am HMI in den HMI-DB schreiben (vor jedem Zyklus). */
   function hmiIn() {
     const db = plcHmiDb(st);
@@ -86,11 +95,12 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     for (const [n0, kind] of Object.entries(hmiWrites(st.hmi))) {
       const [n, t] = types[lc(n0)] || [];
       if (!n) continue;
-      if (kind === 'input') { if (n0 in hmiValue) rt.dbs[db.name][n] = plcCoerce(t, hmiValue[n0]); } else rt.dbs[db.name][n] = plcCoerce(t, !!hmiPress[n0]);
+      if (kind === 'input') { if (n0 in hmiValue) rt.dbs[db.name][n] = plcCoerce(t, hmiValue[n0]); } else if (n0 in hmiPress) rt.dbs[db.name][n] = plcCoerce(t, !!hmiPress[n0]);
     }
   }
   function tick() {
     if (!rt) return;
+    seedHmi();
     hmiIn();
     // Beobachten: der gewählte Baustein schreibt seine Werte je Zeile mit; Haltepunkte
     const b = sel.kind === 'block' ? blockById(sel.id) : null;
@@ -838,7 +848,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     else if (sel.kind === 'hmi') renderHmiEdit();
     else renderOverview();
   }
-  function renderAll() { renderBar(); renderNav(); renderEditor(); renderLive(); }
+  function renderAll() { seedHmi(); renderBar(); renderNav(); renderEditor(); renderLive(); }
 
   renderAll();
   return {

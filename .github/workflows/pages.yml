@@ -31,6 +31,8 @@ jobs:
       - run: npm test
       # Nur, was die App braucht – ohne Tests, Werkzeuge und Pläne.
       - run: mkdir site && cp -r index.html manifest.webmanifest sw.js icons src examples LICENSE site/
+      # Python für die Python-Blöcke (Pyodide, numpy, matplotlib) – von hier statt von einem fremden Dienst.
+      - run: node tools/fetch-pyodide.mjs site/vendor/pyodide
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

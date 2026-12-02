@@ -14,6 +14,7 @@ on:
       - 'manifest.webmanifest'
       - 'sw.js'
       - 'tools/serve.mjs'
+      - 'tools/fetch-pyodide.mjs'
       - 'Dockerfile'
       - '.github/workflows/docker.yml'
   workflow_dispatch:

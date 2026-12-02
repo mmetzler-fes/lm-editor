@@ -5,6 +5,8 @@
 // darum holt `install` die Grundausstattung gleich mit.
 
 const CACHE = 'lm-editor';
+// Eigener Cache je Version von Pyodide (tools/fetch-pyodide.mjs): eine neue Version lädt neu.
+const PY_CACHE = 'lm-editor-pyodide-314.0.7';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'icons/app-192.png',
   'src/app/app.js', 'src/app/app.css', 'src/css/modules.css', 'src/css/ink.css', 'src/css/paper.css', 'src/css/labs.css',
@@ -52,6 +54,13 @@ const CORE = [
   'src/editor/pm-link.js',
   'src/ink/template-head.js',
   'src/ink/form-state.js',
+  // Python-Blöcke: der Teil der App (Pyodide selbst kommt erst beim ersten Lauf, siehe unten).
+  'src/python/python-run.js',
+  'src/python/py-worker.js',
+  'src/python/lm.py',
+  // HTML-Apps aus der .zlm
+  'src/apps/html-app-offline.js',
+  'src/apps/lm-bridge.js',
   'src/editor/pm-editor.js',
   'src/editor/pm-gutter.js',
   'src/editor/pm-ids.js',
@@ -81,11 +90,48 @@ self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => Promise.all(CORE.map((u) => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
 });
 
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('activate', (e) => e.waitUntil((async () => {
+  // Pyodide einer früheren Version wegräumen (25 MB).
+  for (const name of await caches.keys()) if (name.startsWith('lm-editor-pyodide-') && name !== PY_CACHE) await caches.delete(name);
+  await self.clients.claim();
+})()));
+
+// input() im Python-Block (src/python/py-worker.js): Der Worker fragt synchron …/__py-input__?key=… an;
+// die Antwort kommt erst, wenn die Seite die Eingabe schickt (wie py-sw.js in LearningModules).
+const waiting = new Map();
+const answers = new Map();
+self.addEventListener('message', (e) => {
+  const d = e.data || {};
+  if (d.type !== 'py-input-answer' || typeof d.key !== 'string') return;
+  const done = waiting.get(d.key);
+  if (done) { waiting.delete(d.key); done(String(d.value ?? '')); } else answers.set(d.key, String(d.value ?? ''));
+});
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  const url = new URL(req.url);
+  if (url.origin === self.location.origin && url.pathname.endsWith('/__py-input__')) {
+    const key = url.searchParams.get('key') || '';
+    e.respondWith(new Promise((resolve) => {
+      const done = (value) => resolve(new Response(value, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } }));
+      if (answers.has(key)) { const value = answers.get(key); answers.delete(key); done(value); } else waiting.set(key, done);
+    }));
+    return;
+  }
+  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  // Python (vendor/pyodide/, gut 25 MB): Dateien mit fester Version – einmal geholt, dann aus dem Cache
+  // (auch online, das spart jedes Mal den Abgleich). Geholt wird erst beim ersten Python-Block.
+  if (url.pathname.includes('/vendor/pyodide/')) {
+    e.respondWith((async () => {
+      const cache = await caches.open(PY_CACHE);
+      const hit = await cache.match(req, { ignoreSearch: true });
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res.ok) await cache.put(req, res.clone());
+      return res;
+    })());
+    return;
+  }
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {

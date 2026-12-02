@@ -23,12 +23,22 @@ export function captureForms(root) {
   root?.querySelectorAll('.ds-lab.lab-live[data-lab-key]').forEach((el) => {
     try { if (el._lab) out[`lab:${el.dataset.labKey}`] = el._lab.getState(); } catch (_) { /* ohne diesen Stand */ }
   });
+  // HTML-Apps aus der .zlm (apps/html-app-offline.js): ihr Stand – als „app:<Modul>“.
+  root?.querySelectorAll('.lm-app-offline[data-app-key]').forEach((el) => {
+    if (el._appState != null) out[`app:${el.dataset.appKey}`] = el._appState;
+  });
   return out;
 }
 
 /** Werte wieder einsetzen; nur wo Anzahl und Art der Felder noch passen. */
 export function restoreForms(root, forms) {
   if (!root || !forms) return;
+  // HTML-Apps starten später (eigener Rahmen): Sie holen ihren Stand beim Start hier ab.
+  root._lmAppForms = forms;
+  root.querySelectorAll('.lm-app-offline[data-app-key]').forEach((el) => {
+    const st = forms[`app:${el.dataset.appKey}`];
+    if (st !== undefined && el._appState == null) el._appPending = st;
+  });
   // Labore: über ihre Block-ID (der Schlüssel entsteht erst beim Aufbau, der kann noch laufen).
   root.querySelectorAll('.ds-lab[data-block]').forEach((el) => {
     const bid = el.closest('[data-bid]')?.dataset.bid;

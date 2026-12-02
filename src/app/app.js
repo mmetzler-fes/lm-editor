@@ -252,6 +252,49 @@ function documentEditing(session) {
   };
 }
 
+/** Wo etwas nur online läuft: Hinweis mit Link auf das Dokument in LearningModules (manifest.source). */
+function onlineNote(el, what, source) {
+  el.textContent = '';
+  const note = document.createElement('div');
+  note.className = 'py-offline';
+  const strong = document.createElement('strong');
+  strong.textContent = what;
+  note.append(strong, document.createElement('br'), 'Läuft nur online in LearningModules.');
+  if (/^https?:\/\//i.test(source || '')) {
+    const a = document.createElement('a');
+    a.href = source;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = 'Online in LearningModules öffnen';
+    note.append(document.createElement('br'), a);
+  }
+  el.appendChild(note);
+}
+
+/**
+ * Gastgeber für die Ansicht: Python-Blöcke (Pyodide neben der App, offline nach dem ersten Laden) und
+ * HTML-Apps, deren Datei in der .zlm liegt (apps/html-app-offline.js). Was hier nicht laufen kann, zeigt
+ * einen Hinweis mit Link (manifest.source) statt Quelltext.
+ */
+function offlineHost(doc) {
+  const source = typeof doc.manifest.source === 'string' ? doc.manifest.source : null;
+  return {
+    pythonBlocks: (args) => import('../python/python-run.js').then(({ configurePython, mountPythonBlocks }) => {
+      configurePython({ source });
+      mountPythonBlocks(args);
+    }),
+    htmlApp: ({ el, moduleId, content, title }) => {
+      // Untermodul (ein Schritt): die Datei steht an der App (rootId).
+      const root = content?.rootId ? doc.modules[content.rootId] : null;
+      const ref = content?.app?.file || root?.content?.app?.file;
+      const bytes = typeof ref === 'string' && ref.startsWith('media/') ? doc.media[ref.slice(6)] : null;
+      if (!bytes) { onlineNote(el, '🧩 HTML-App', source); return; }
+      const html = new TextDecoder().decode(bytes);
+      void import('../apps/html-app-offline.js').then(({ mountOfflineApp }) => mountOfflineApp({ el, html, moduleId: root?.id || moduleId, content, title }));
+    },
+  };
+}
+
 async function openSession(doc, { fileName = null, handle = null } = {}) {
   // Feste IDs, damit die Striche auch nach Änderungen beim richtigen Baustein bleiben
   // (fehlende nach der Position, wie die Striche sie bisher kennen).
@@ -259,8 +302,8 @@ async function openSession(doc, { fileName = null, handle = null } = {}) {
   const session = { doc, fileName, handle };
   const isStudent = doc.manifest.variant === 'student';
   const ownLayer = isStudent ? 'student' : 'teacher';
-  const renderer = new H5pRenderer();
   const embedModule = (id) => doc.modules[id] || null;
+  const renderer = new H5pRenderer({ host: offlineHost(doc) });
   // Mit Renderer zusätzlich „PDF mit Vorlage“ im Druckmenü.
   const withRenderer = await rendererAvailable();
   $('#start').hidden = true;

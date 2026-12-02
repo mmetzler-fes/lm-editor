@@ -1382,3 +1382,76 @@ body {
 
 /* Bild im Text (![…](…){width=…}): wie ein Zeichen, mittig zur Zeile. */
 .ds-inline-img { display: inline-block; vertical-align: middle; max-width: 100%; height: auto; }
+
+/* ---- Python-Blöcke und HTML-Apps (aus styles.css von LearningModules, von Hand übernommen: src/python, src/apps) ---- */
+.lm-app-verdict { font-weight: 600; white-space: nowrap; }
+/* Leiste über einer HTML-App: eine Zeile, zu lang → seitlich wischen. */
+.lm-app-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.lm-app-bar > * { flex: 0 0 auto; }
+.lm-app-bar .btn { white-space: nowrap; }
+.lm-app-bar > .lm-app-nav { flex: 0 1 auto; min-width: 10em; display: inline-flex; align-items: center; gap: 4px; }
+.lm-app-gap { flex: 1 1 auto !important; }
+/* 🐍 Ausführbares Python im Dokument (js/python/python-run.js) */
+.py-block { margin: 0.6em 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-secondary, #f8fafc); overflow: hidden; }
+.py-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--border); font-size: 0.85rem; }
+.py-label { font-weight: 600; }
+.py-spacer { flex: 1 1 auto; }
+.py-mini { background: none; border: none; padding: 2px 4px; font: inherit; color: var(--text-secondary); cursor: pointer; }
+.py-mini:hover { color: var(--accent); text-decoration: underline; }
+.py-code { display: block; width: 100%; box-sizing: border-box; min-height: 3em; padding: 8px 10px; border: none; resize: vertical; background: var(--bg-primary, #fff); color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; line-height: 1.4; tab-size: 4; white-space: pre; overflow-x: auto; }
+.py-code:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Ausgabe hell wie das Blatt (auch für den späteren Druck), Fehler rot. */
+.py-out { margin: 0; padding: 8px 10px; border-top: 1px solid var(--border); max-height: 40em; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85em; background: #fff; color: #111827; }
+.py-out .py-err { color: #b91c1c; }
+.py-out.py-quiet { color: #6b7280; font-style: italic; }
+/* Python lädt nicht bzw. etwas läuft nur online (lm-editor, .zlm offline): Hinweis statt Quelltext. */
+.py-offline { white-space: normal; font-family: inherit; padding: 10px 12px; border: 1px dashed var(--border); border-radius: var(--radius-md, 8px); background: var(--surface-2, #f8fafc); color: var(--text, #1e293b); line-height: 1.5; }
+.py-offline a { font-weight: 600; }
+.py-offline .py-retry { margin-top: 6px; }
+.py-out .py-offline { font-family: var(--font-sans, system-ui, -apple-system, 'Segoe UI', sans-serif); font-size: 0.95rem; text-align: left; }
+.py-out .py-img { display: block; max-width: 100%; height: auto; margin: 6px 0; }
+.py-ask { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border-top: 1px dashed var(--border); background: #fff; color: #111827; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85em; }
+.py-ask input { flex: 1 1 auto; min-width: 6em; font: inherit; padding: 2px 6px; }
+@media print { .py-head, .py-out, .py-ask { display: none; } .py-block { border: none; } }
+.py-block [hidden] { display: none !important; }
+/* 🐍 Konsole im Dokument-Editor (docspec-editor.js mountPythonConsole): unten angeheftet, Fläche bleibt frei */
+.py-console { position: sticky; bottom: 0; z-index: 5; margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg-secondary, #f8fafc); box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.08); }
+.py-console[hidden], .py-console [hidden] { display: none !important; }
+.py-console .py-out { max-height: 14em; }
+.py-out .py-run-head { color: #2563eb; }
+/* ⤢ Python-Block groß: Code oben, Ausgabe darunter, über die ganze Seite */
+.py-block.py-full { position: fixed; inset: 16px; z-index: 10050; margin: 0; display: flex; flex-direction: column; box-shadow: 0 0 0 100vmax rgba(15, 23, 42, 0.45), 0 10px 40px rgba(0, 0, 0, 0.35); }
+.py-block.py-full .py-code { flex: 1 1 55%; min-height: 6em; height: auto; resize: none; overflow: auto; font-size: 1rem; }
+.py-block.py-full .py-out { flex: 1 1 45%; max-height: none; min-height: 4em; font-size: 0.95rem; }
+.py-block.py-full .py-out[hidden] { display: none; }
+@media (max-width: 560px) { .py-block.py-full { inset: 0; border-radius: 0; } }
+/* 📊 Interaktive Darstellung (view: result): Code versteckt, Regler über dem Bild */
+.py-result .py-label { color: var(--accent); }
+.py-result .py-code-area { border-bottom: 1px solid var(--border); }
+.py-code-bar { display: flex; gap: 6px; align-items: center; padding: 4px 8px; border-top: 1px solid var(--border); }
+.py-controls { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 8px 12px; background: #fff; color: #111827; }
+.py-result .py-head { color: var(--text-primary); }
+.py-ctl { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; flex: 1 1 260px; min-width: 0; }
+.py-ctl-name { font-weight: 600; white-space: nowrap; }
+.py-ctl-regler input[type="range"] { flex: 1 1 auto; min-width: 80px; accent-color: var(--accent); touch-action: pan-y; }
+.py-ctl-value { min-width: 5.5em; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.py-ctl-auswahl select { font: inherit; padding: 2px 4px; }
+.py-ctl-schalter { flex: 0 1 auto; cursor: pointer; }
+/* ▶ Zeitregler (zeit()): ganze Breite, großer Knopf zum Abspielen, Ziehen mit Maus/Stift. */
+.py-ctl-zeit { flex: 1 1 100%; }
+.py-ctl-zeit input[type="range"] { flex: 1 1 auto; min-width: 120px; accent-color: var(--accent); touch-action: none; height: 32px; }
+.py-play { flex: none; width: 40px; height: 40px; border-radius: 50%; border: none; background: var(--accent); color: #fff; font-size: 1.1rem; line-height: 1; cursor: pointer; touch-action: manipulation; }
+.py-play.active { background: #ea580c; }
+.py-stop-time { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--border); background: var(--bg-secondary); color: var(--text-primary); font-size: 1rem; line-height: 1; cursor: pointer; touch-action: manipulation; }
+.py-speed { font: inherit; padding: 2px 4px; }
+.py-result .py-result-out { border-top: 1px solid var(--border); text-align: center; min-height: 3em; }
+.py-result .py-result-out { max-height: none; }
+.py-result .py-result-out .py-img { margin: 4px auto; width: auto; max-height: 75vh; }
+.py-result .py-placeholder { color: #6b7280; font-style: italic; font-family: system-ui, sans-serif; }
+.py-block.py-result.py-full .py-code-area:not([hidden]) { flex: 0 1 40%; display: flex; flex-direction: column; min-height: 0; }
+.py-block.py-result.py-full .py-code-area .py-code { flex: 1 1 auto; }
+.py-block.py-result.py-full .py-result-out { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; }
+.py-block.py-result.py-full .py-result-out .py-img { max-height: 100%; max-width: 100%; object-fit: contain; flex: 1 1 auto; min-height: 0; }
+@media print { .py-result .py-controls, .py-result .py-code-area { display: none; } .py-result .py-result-out { display: block !important; border: none; } }

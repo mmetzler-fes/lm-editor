@@ -37,6 +37,8 @@ sie als `worksheet`.
 `variant` (optional): `student` bei einer Schülerfassung. Sie enthält keine Lösungen und keine Ebene der Lehrkraft
 (höchstens die eigene des Schülers, `layers/student.json`),
 und das Programm zeigt dafür keine Lampe. Quizze prüfen selbst und haben ihre Antworten weiter in der Datei.
+`source` (optional): Adresse des Dokuments in LearningModules. Was nur online läuft (eine HTML-App ohne
+Datei, Python ohne Netz beim ersten Mal), zeigt einen Hinweis mit diesem Link statt Quelltext.
 `id`: erkennt das Dokument wieder (z. B. seinen Entwurf im Browser); fehlt
 sie, vergibt das Programm beim Öffnen eine.
 
@@ -87,7 +89,9 @@ speichern, z. B. für die Sicherung eines Lernthemas oder zum Weitergeben.
   (`{ "spec": { "titel": "…", "content": [{ "type": "quiz", "module": "k3f9a2x1" }] } }`). Ein Programm,
   das die Art nicht kennt, zeigt die Datei so als Dokument mit diesem Quiz.
 - **HTML-App:** Die Datei der App liegt in `media/` (z. B. `media/app-3f2a9c1e.html`), im Modul steht statt
-  der Kennung auf dem Server `content.app.file: "media/app-3f2a9c1e.html"`.
+  der Kennung auf dem Server `content.app.file: "media/app-3f2a9c1e.html"`. Das gilt ebenso für HTML-Apps,
+  die ein Dokument einbettet (Download aus LearningModules). Der lm-editor startet sie dann ohne Server
+  (eigener Ursprung, kein Netz); ihr Stand steht in der Ebene unter `forms` als `"app:<Modul-ID>"`.
 - Bilder in Quizzen stehen wie bei eingebetteten Modulen als `data:`-Adresse im Modul.
 
 ## layers/&lt;id&gt;.json

@@ -12,6 +12,9 @@ COPY icons icons
 COPY examples examples
 COPY src src
 COPY tools/serve.mjs tools/serve.mjs
+# Python für die Python-Blöcke (Pyodide) – beim Bauen geholt, mit Prüfsummen.
+COPY tools/fetch-pyodide.mjs tools/fetch-pyodide.mjs
+RUN node tools/fetch-pyodide.mjs vendor/pyodide
 
 USER node
 ENV PORT=5180

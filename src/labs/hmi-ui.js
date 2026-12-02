@@ -145,7 +145,9 @@ export function mountHmi(host, ctx) {
     stage.hidden = !p;
     if (!p) { stage.replaceChildren(); return; }
     const { vals, types } = ctx.values();
-    stage.innerHTML = hmiSvg(p, { vals, types, edit: canEdit(), sel: canEdit() ? sel : null, pressed, inputs, running: ctx.running() });
+    // Eingabefelder: eingegebener Wert, sonst der Startwert der Variable im HMI-DB
+    const starts = Object.fromEntries(dbVars().filter((v) => String(v.init ?? '').trim()).map((v) => [String(v.name).trim(), String(v.init).trim()]));
+    stage.innerHTML = hmiSvg(p, { vals, types, edit: canEdit(), sel: canEdit() ? sel : null, pressed, inputs: { ...starts, ...inputs }, running: ctx.running() });
   }
 
   // ---------- Zeiger: ziehen (Aufbauen) bzw. bedienen (Lauf) ----------

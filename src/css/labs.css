@@ -232,3 +232,13 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .pro-monitor .pro-mon { display: block; }
 .pro-mon-line { height: calc(13px * 1.45); line-height: calc(13px * 1.45); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pro-net.pro-net-paused { border-color: #f59e0b; box-shadow: 0 0 0 2px #fde68a; }
+/* SPS-Labor Pro im Vollbild: oben Bausteine (scrollt), Trennlinie ziehbar, unten Anlage | HMI */
+.pro-vsplit { display: none; }
+.sps-full.pro-root { overflow: hidden; }
+.sps-full.pro-root > .pro-main { overflow: auto; }
+.sps-full.pro-root > .pro-vsplit { display: block; height: 10px; cursor: row-resize; touch-action: none; position: relative; flex: none; }
+.pro-vsplit::after { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 2px; border-radius: 1px; background: #cbd5e1; }
+.pro-vsplit:hover::after, .pro-vsplit.pro-split-drag::after { background: #2563eb; height: 4px; top: 3px; }
+.sps-full.pro-root > .pro-sim { margin-top: 0; overflow: auto; }
+.sps-full.pro-root .plant-svg { max-height: calc(var(--pro-sim-h, 50vh) - 56px); }
+.sps-full.pro-root .hmi-stage svg { max-height: calc(var(--pro-sim-h, 50vh) - 80px); }

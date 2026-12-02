@@ -98,7 +98,56 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     splitter.addEventListener('pointercancel', up);
   });
   splitter.addEventListener('dblclick', () => { delete st.split; applySplit(); onChange(clone(st)); });
-  el.append(bar, status, h('div', { class: 'pro-main' }, nav, editor), sim);
+  // Vollbild (⛶ an der Anlage): oben Bausteine (scrollt), unten Anlage | HMI; die waagrechte Trennlinie lässt
+  // sich ziehen – st.vsplit = Anteil oben (gespeichert, Doppelklick = Standard).
+  const VSPLIT0 = 0.5;
+  const mainBox = h('div', { class: 'pro-main' }, nav, editor);
+  const vsplit = h('div', { class: 'pro-vsplit', role: 'separator', 'aria-orientation': 'horizontal', title: 'Ziehen: oben Bausteine, unten Anlage und HMI größer/kleiner – Doppelklick: Standard' });
+  el.classList.add('pro-root');
+  el.append(bar, status, mainBox, vsplit, sim);
+  const isFull = () => el.classList.contains('sps-full');
+  /** Höhe für beide Bereiche im Vollbild (ohne Leiste, Statuszeile, Trennlinie, Rand). */
+  const avail = () => Math.max(160, el.clientHeight - mainBox.offsetTop - vsplit.offsetHeight - 10);
+  function layoutFull(f = st.vsplit) {
+    if (!isFull()) {
+      mainBox.style.height = '';
+      sim.style.height = '';
+      el.style.removeProperty('--pro-sim-h');
+      return;
+    }
+    const k = Math.min(0.88, Math.max(0.12, Number(f) || VSPLIT0));
+    const a = avail();
+    const top = Math.round(a * k);
+    mainBox.style.height = `${top}px`;
+    sim.style.height = `${a - top}px`;
+    el.style.setProperty('--pro-sim-h', `${a - top}px`);
+  }
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => layoutFull()).observe(el);
+  if (typeof MutationObserver !== 'undefined') new MutationObserver(() => layoutFull()).observe(el, { attributes: true, attributeFilter: ['class'] });
+  vsplit.addEventListener('pointerdown', (e) => {
+    if (!isFull()) return;
+    e.preventDefault();
+    try { vsplit.setPointerCapture(e.pointerId); } catch (_) { /* ohne Zeiger */ }
+    vsplit.classList.add('pro-split-drag');
+    let f = st.vsplit ?? VSPLIT0;
+    const move = (ev) => {
+      const top = mainBox.getBoundingClientRect().top;
+      f = Math.round(Math.min(0.88, Math.max(0.12, (ev.clientY - top) / avail())) * 1000) / 1000;
+      layoutFull(f);
+    };
+    const up = () => {
+      vsplit.removeEventListener('pointermove', move);
+      vsplit.removeEventListener('pointerup', up);
+      vsplit.removeEventListener('pointercancel', up);
+      vsplit.classList.remove('pro-split-drag');
+      st.vsplit = f;
+      onChange(clone(st)); // nur merken – die Simulation läuft weiter
+    };
+    vsplit.addEventListener('pointermove', move);
+    vsplit.addEventListener('pointerup', up);
+    vsplit.addEventListener('pointercancel', up);
+  });
+  vsplit.addEventListener('dblclick', () => { delete st.vsplit; layoutFull(); onChange(clone(st)); });
 
   // ---------- Simulation ----------
   const inputs = () => {

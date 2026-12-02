@@ -1551,58 +1551,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   const anchorY = (it) => (it.points ? it.points[0][1] : it.y);
 
   function leavePaper() {
-    undockBank();
     paperView?.observer?.disconnect();
     paperView = null;
   }
 
-  /**
-   * Wörter zum Ziehen (Drag the Words) neben dem Blatt: Hat das Blatt genau eine Wortablage und ist
-   * neben dem Blatt Platz, kommt sie in eine Leiste rechts – sie verdeckt dann keinen Text, und das Blatt
-   * passt sich an die übrige Breite an. Gezogen wird wie vorher (über den Bildschirmpunkt). Vor dem
-   * Speichern, Neuaufbau und Schließen kehrt sie an ihren Platz im Quiz zurück.
-   */
-  let bankDock = null; // { panel, bank, mark }
-  const BANK_ROOM = 860; // so breit muss die Fläche mindestens sein (Blatt + Leiste)
-  function dockBank(sheet) {
-    undockBank();
-    const banks = sheet.querySelectorAll('.dtw-word-bank');
-    if (banks.length !== 1 || overlay.querySelector('.ink-stage').clientWidth < BANK_ROOM) return;
-    const bank = banks[0];
-    // Das Quiz, zu dem die Wörter gehören: Nur solange es im Bild ist, steht die Leiste da.
-    const quiz = bank.closest('.ds-quiz, .ds-quiz-slot, form') || bank.parentElement;
-    const mark = document.createComment('wortablage');
-    bank.replaceWith(mark);
-    const panel = document.createElement('aside');
-    panel.className = 'ink-bank-side';
-    panel.setAttribute('aria-label', 'Wörter zum Ziehen');
-    panel.innerHTML = '<div class="ink-bank-head">Wörter zum Ziehen</div>';
-    panel.appendChild(bank);
-    overlay.querySelector('.ink-stage').appendChild(panel);
-    const stage = overlay.querySelector('.ink-stage');
-    // Der Platz rechts bleibt (sonst spränge das Blatt beim Scrollen), nur die Leiste kommt und geht.
-    const show = (on) => { panel.hidden = !on; };
-    show(false);
-    stage.classList.add('ink-has-bank');
-    let seen = null;
-    if (quiz && typeof IntersectionObserver === 'function') {
-      seen = new IntersectionObserver((entries) => { for (const e of entries) show(e.isIntersecting); });
-      seen.observe(quiz);
-    } else show(true);
-    bankDock = { panel, bank, mark, seen };
-  }
-  function undockBank() {
-    if (!bankDock) return;
-    const { panel, bank, mark, seen } = bankDock;
-    bankDock = null;
-    seen?.disconnect();
-    if (mark.isConnected) mark.replaceWith(bank);
-    panel.remove();
-    overlay.querySelector('.ink-stage')?.classList.remove('ink-has-bank');
-  }
-
   async function layoutPaper({ keep = false } = {}) {
-    undockBank();
     if (paperView) { if (!keep) layer = toLayer(); captureForms(); }
     leavePaper();
     status('Wird geladen …');
@@ -1638,7 +1591,6 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       sheet.addEventListener('input', changed);
       sheet.addEventListener('change', changed);
     }
-    dockBank(sheet);
     if (headOn && paper.headerPdf) {
       try { placeHead(sheet, await headStrip()); } catch (err) { status(`Kopfzeile: ${err.message}`); }
     }
@@ -4787,7 +4739,6 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     return closing;
   }
   async function closeNow() {
-    undockBank();
     if (document.activeElement?.classList?.contains('ink-text')) document.activeElement.blur();
     await persist();
     void store?.flush?.();

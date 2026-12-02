@@ -1087,8 +1087,10 @@ export class H5pRenderer {
           <div class="dtw-container">
             ${content.taskDescription ? `<div class="dtw-description">${sanitizeModuleDescriptionHtml(content.taskDescription)}</div>` : ''}
             ${this.renderModuleImage(content)}
-            <div class="dtw-text-area" id="dtwTextArea"></div>
-            <div class="dtw-word-bank" id="dtwWordBank"></div>
+            <div class="dtw-split">
+              <div class="dtw-text-area" id="dtwTextArea"></div>
+              <div class="dtw-word-bank" id="dtwWordBank" aria-label="Wörter zum Ziehen"></div>
+            </div>
             ${suppressFeedback ? '' : '<button class="btn btn-primary btn-sm" style="margin-top:16px;" id="dtwCheck">Überprüfen</button><div id="dtwFeedback" style="margin-top:12px;"></div>'}
           </div>`;
 

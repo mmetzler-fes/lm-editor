@@ -1296,6 +1296,28 @@ export function createPmEditor(element, spec, host = {}) {
       editor.view.focus();
     },
     /** Schreibmarke an die Stelle der Maus (Rechtsklick), außer sie steht schon in der Markierung. */
+    /**
+     * Baustein unter der Maus (äußerster unter der Dokumentebene, der den Punkt enthält) – auch leere
+     * Kästen/Spalten/Tabellen, in die keine Schreibmarke passt. → { pos, node } oder null.
+     */
+    blockAt(x, y) {
+      const { view, state } = editor;
+      const at = view.posAtCoords({ left: x, top: y });
+      if (!at) return null;
+      const p = at.inside >= 0 ? at.inside : at.pos;
+      const $p = state.doc.resolve(Math.max(0, Math.min(p, state.doc.content.size)));
+      if ($p.depth >= 1) return { pos: $p.before(1), node: $p.node(1) };
+      const node = state.doc.nodeAt(p);
+      return node ? { pos: p, node } : null;
+    },
+    /** Baustein an `pos` entfernen (nur wenn dort noch `node` steht). */
+    removeBlock({ pos, node }) {
+      const { state, view } = editor;
+      if (state.doc.nodeAt(pos) !== node) return false;
+      view.dispatch(state.tr.delete(pos, pos + node.nodeSize).scrollIntoView());
+      view.focus();
+      return true;
+    },
     placeAt(x, y) {
       const { view, state } = editor;
       const at = view.posAtCoords({ left: x, top: y });

@@ -15,6 +15,15 @@ import { openLinkDialog } from './link-dialog.js';
 import { openCropDialog, dataUrlFile } from './image-crop.js';
 import { drawioAvailable, drawioToBlock, drawioGroupToBlock } from './drawio.js';
 
+const BLOCK_NAMES = { box: 'Kasten', note: 'Hinweis', solution: 'Lösung', columns: 'Spalten', table: 'Tabelle', bulletList: 'Liste', orderedList: 'Liste', codeBlock: 'Code', blockquote: 'Zitat' };
+/** Einfügen im Kontextmenü: „¶ Text“ direkt, der Rest im Untermenü – sonst wird das Menü höher als das Fenster. */
+function insertMenu(entries) {
+  const list = entries.filter((x, i, a) => !(x === '-' && (i === 0 || a[i - 1] === '-')));
+  const text = list.find((x) => x !== '-' && /^¶/.test(x.label || ''));
+  const rest = list.filter((x) => x !== text);
+  while (rest[0] === '-') rest.shift();
+  return [...(text ? [text] : []), ...(rest.length ? [{ label: '➕ Einfügen', submenu: rest }] : [])];
+}
 const COLOR_NAMES = { blau: '🟦 Blau', gruen: '🟩 Grün', orange: '🟧 Orange', lila: '🟪 Lila', grau: '⬜ Grau' };
 const HL_NAMES = { gelb: '🟨 Gelb', gruen: '🟩 Grün', blau: '🟦 Blau', rosa: '🩷 Rosa' };
 const MARKS = [['bold', '<b>F</b>', 'Fett (Strg+B)'], ['italic', '<i>K</i>', 'Kursiv (Strg+I)'], ['underline', '<u>U</u>', 'Unterstrichen (Strg+U)'],
@@ -588,11 +597,16 @@ export function mountTiptapSurface(box, host) {
     const head = !atom && e.target.closest?.('[data-pm="heading"]');
     // Markierung über mehrere Bilder (mit der Maus aufgezogen): bleibt, auch beim Rechtsklick auf ein Bild darin.
     const marked = drawioAvailable() ? pm.imagesInSelection() : [];
+    const images0 = marked;
     if (atom && marked.length && pm.inSelection(pm.posOfDom(atom))) { /* Markierung behalten */ } else if (atom) pm.selectAt(pm.posOfDom(atom));
     // Überschrift (auch ihre Nummer oder die Punkte): Schreibmarke in den Titel – sonst bliebe z. B. ein gewähltes Karo gewählt.
     else if (head) pm.placeInHeading(head, e.clientX, e.clientY);
     else pm.placeAt(e.clientX, e.clientY);
     const fields = fieldEntries();
+    // Baustein unter der Maus – vor dem Setzen der Schreibmarke ermittelt (die kann in einen anderen springen).
+    // Nicht bei Absätzen/Überschriften (Tastatur) und Bausteinen am Stück (eigenes Menü) – sonst Kasten, Hinweis, Spalten, Tabelle, Liste, Code ….
+    const hit = images0.length ? null : pm.blockAt(e.clientX, e.clientY);
+    const under = hit && !['paragraph', 'heading'].includes(hit.node.type.name) && !hit.node.isAtom ? hit : null;
     const images = drawioAvailable() ? pm.imagesInSelection() : [];
     const entries = [
       ...(images.length ? [{
@@ -616,7 +630,8 @@ export function mountTiptapSurface(box, host) {
       { label: '↑ Nach oben', onClick: () => pm.move(-1) },
       { label: '↓ Nach unten', onClick: () => pm.move(1) },
       { label: '⧉ Verdoppeln', onClick: () => pm.duplicate() },
-      '-', ...host.insertEntries(pm),
+      ...(under ? [{ label: `🗑 ${BLOCK_NAMES[under.node.type.name] || 'Baustein'} entfernen`, danger: true, onClick: () => pm.removeBlock(under) }] : []),
+      '-', ...insertMenu(host.insertEntries(pm)),
     ];
     showContextMenu(e.clientX, e.clientY, entries);
   });

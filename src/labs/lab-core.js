@@ -510,7 +510,15 @@ export function zeigerSvg(state, { selected = null, handles = false } = {}) {
     const lx = x1 + dx * 0.78 + nx * 0.32;
     const ly = y1 + dy * 0.78 + ny * 0.32 + 0.13;
     const name = String(it.name ?? '');
-    if (name) {
+    // U_R oder U_{R1}: Index tiefgestellt wie in der Formelsammlung, unterstrichen nur das Formelzeichen.
+    const sub = /^([^_\s]+)_\{?([^{}\s]+)\}?$/.exec(name);
+    if (sub) {
+      const bw = sub[1].length * 0.22;
+      const tw = bw + sub[2].length * 0.16;
+      const x0 = lx - tw / 2;
+      s += `<text x="${r3(x0)}" y="${r3(ly)}" font-size="0.4" ${FONT} fill="${c}" font-weight="bold">${escX(sub[1])}<tspan dy="0.12" font-size="0.28">${escX(sub[2])}</tspan></text>`
+        + line(x0, ly + 0.07, x0 + bw, ly + 0.07, c, 0.022);
+    } else if (name) {
       const tw = name.length * 0.22;
       s += text(lx, ly, name, { size: 0.4, fill: c, anchor: 'middle', bold: true })
         + line(lx - tw / 2, ly + 0.07, lx + tw / 2, ly + 0.07, c, 0.022);

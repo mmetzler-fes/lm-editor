@@ -150,9 +150,10 @@ export function mountPlant(host, ctx) {
     zoomBox.replaceChildren(
       h('button', { type: 'button', class: 'lab-mini', title: 'Verkleinern (Strg + Mausrad)', disabled: view.z <= 1.001, onclick: () => zoomTo(view.z / 1.25) }, '−'),
       h('button', { type: 'button', class: 'lab-mini plant-zoom-pct', title: 'Ganze Anlage zeigen (Einpassen)', onclick: fit }, `${Math.round(view.z * 100)} %`),
-      h('button', { type: 'button', class: 'lab-mini', title: 'Vergrößern (Strg + Mausrad, zwei Finger auseinander) – Ausschnitt verschieben: auf freier Fläche ziehen bzw. mit zwei Fingern', disabled: view.z >= ZMAX, onclick: () => zoomTo(view.z * 1.25) }, '+'),
-      ctx.fullEl ? h('button', { type: 'button', class: `lab-mini${isFull() ? ' lab-on' : ''}`, title: isFull() ? 'Vollbild beenden (Esc)' : 'Vollbild – Labor über den ganzen Bildschirm (Tafel, Beamer)', onclick: toggleFull }, isFull() ? '✕ Vollbild' : '⛶ Vollbild') : null);
+      h('button', { type: 'button', class: 'lab-mini', title: 'Vergrößern (Strg + Mausrad, zwei Finger auseinander) – Ausschnitt verschieben: auf freier Fläche ziehen bzw. mit zwei Fingern', disabled: view.z >= ZMAX, onclick: () => zoomTo(view.z * 1.25) }, '+'));
   }
+  /** ⛶ Vollbild – steht in der Leiste mit ▶ Start des Labors (der Gastgeber holt ihn mit fullButton()). */
+  const fullButton = () => (ctx.fullEl ? h('button', { type: 'button', class: `lab-btn${isFull() ? ' lab-on' : ''}`, title: isFull() ? 'Vollbild beenden (Esc)' : 'Vollbild – Labor über den ganzen Bildschirm (Tafel, Beamer)', onclick: toggleFull }, isFull() ? '✕ Vollbild' : '⛶ Vollbild') : null);
 
   // ---------- Vollbild: das ganze Labor (Kette, Anlage, Tabelle) ----------
   const isFull = () => !!ctx.fullEl?.classList.contains('sps-full');
@@ -173,6 +174,7 @@ export function mountPlant(host, ctx) {
     el.classList.toggle('sps-full', on);
     document.documentElement.classList.toggle('sps-full-open', on);
     renderZoom();
+    ctx.onFull?.(on); // Leiste des Labors: Knopf zeigt „✕ Vollbild“
   }
   function toggleFull() {
     const el = ctx.fullEl;
@@ -859,5 +861,5 @@ export function mountPlant(host, ctx) {
   stage.addEventListener('pointerup', end);
   stage.addEventListener('pointercancel', () => { if (drag?.moved) changed(); drag = null; });
 
-  return { render };
+  return { render, fullButton };
 }

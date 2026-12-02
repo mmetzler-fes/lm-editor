@@ -13,7 +13,7 @@ import {
   FILL_COLORS, DASHES, SHAPE_WIDTHS, usesPoints, shapeCorners, rotateHandle, resizedShape, rotatedShape,
   normalizedAngle, toPolygon, shapeFromDrag, shapeCenter, shapeBox, isClosed, SHAPE_TEXT_SIZE, rotatePoint,
 } from './ink-shapes.js';
-import { showContextMenu, solutionSwitch } from '../util/dom.js';
+import { showContextMenu, solutionSwitch, scrollAnchor } from '../util/dom.js';
 import { FONT_SIZES } from '../doc/docspec.js';
 import { headStripFromPdf } from './template-head.js';
 import { safeInsertContent } from './ink-print.js';
@@ -543,7 +543,15 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
   const solSwitch = solutionSwitch({
     compact: true,
     showing: state.variant === 'loesung',
-    onChange: (on) => { state.variant = on ? 'loesung' : 'blatt'; paintToolbar(); void layout(); },
+    // Die Lesestelle bleibt: derselbe Baustein (bzw. dieselbe Seite) steht danach wieder an derselben Stelle.
+    onChange: async (on) => {
+      const restore = scrollAnchor(pagesEl, { scroller, items: doc.bg === 'paper' && paper ? '[data-bid]' : '.ink-page' });
+      state.variant = on ? 'loesung' : 'blatt';
+      paintToolbar();
+      await layout();
+      restore();
+      requestAnimationFrame(restore); // nach dem ersten Nachmessen (Bilder, Quizze) noch einmal
+    },
   });
   $('.ink-solution')?.append(solSwitch.el);
 

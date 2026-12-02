@@ -280,6 +280,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       h('button', { type: 'button', class: 'lab-btn', onclick: stop, disabled: !rt, title: 'Stoppen und alle Werte zurücksetzen (STOP)' }, '⏹ Stopp'),
       h('button', { type: 'button', class: 'lab-btn', onclick: stepInto, disabled: running, title: rt?.gen ? 'Nächste Anweisung ausführen (auch in aufgerufene Bausteine hinein; FUP: Netzwerk für Netzwerk)' : 'Neuen Zyklus Anweisung für Anweisung abarbeiten' }, '⤵ Einzelschritt'),
       h('button', { type: 'button', class: 'lab-btn', onclick: step, disabled: running, title: rt?.gen ? 'Den angehaltenen Zyklus zu Ende rechnen (ohne Haltepunkte) und anhalten' : 'Genau einen Zyklus rechnen und anhalten – Werte im SCL und FUP ansehen' }, rt?.gen ? '⏭ Zyklus beenden' : '⏭ 1 Zyklus'),
+      plant.fullButton(),
       h('span', { class: `pro-mode${running ? ' pro-mode-run' : rt?.error ? ' pro-mode-err' : rt?.paused ? ' pro-mode-hit' : ''}`, text: running ? 'RUN' : rt?.error ? 'STOP (Fehler)' : rt?.paused ? (rt.paused.bp ? 'HALT (Haltepunkt)' : 'HALT (Einzelschritt)') : rt ? 'HALT' : 'STOP' }),
       h('span', { class: 'lab-hint', text: rt ? '' : 'Bausteine links wählen · Netzwerke in SCL oder FUP · Eingänge an der Anlage, in „Anlage ↔ SPS“ oder am HMI betätigen.' }));
   }
@@ -982,7 +983,8 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     openPop: (e, title, ...rows) => openPop(e, title, ...rows), closePop: () => closePop(),
     running: () => !!rt,
     onPress: press,
-    fullEl: el,
+    fullEl: el, // ⛶ Vollbild: Knopf in der Leiste mit ▶ Start
+    onFull: () => renderBar(),
   });
 
   function renderEditor() {

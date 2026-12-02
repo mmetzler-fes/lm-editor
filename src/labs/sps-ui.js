@@ -70,7 +70,56 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   const status = h('div', { class: 'sps-status' });
   const panel = h('div', { class: 'lab-panel' });
   const chainBar = h('div', { class: 'lab-row sps-chains' });
-  el.append(bar, chainBar, h('div', { class: 'sps-main' }, canvas, plantHost), status, panel);
+  // Vollbild: oben Kette und Anlage, unten Statuszeile und Tabelle (scrollt); die waagrechte Trennlinie lässt
+  // sich ziehen – st.vsplit = Anteil oben (gespeichert, Doppelklick = Standard). Wie im SPS-Labor Pro.
+  const VSPLIT0 = 0.62;
+  const mainBox = h('div', { class: 'sps-main' }, canvas, plantHost);
+  const vsplit = h('div', { class: 'pro-vsplit sps-vsplit', role: 'separator', 'aria-orientation': 'horizontal', title: 'Ziehen: oben Kette und Anlage, unten Tabelle größer/kleiner – Doppelklick: Standard' });
+  const lower = h('div', { class: 'sps-lower' }, status, panel);
+  el.classList.add('sps-root');
+  el.append(bar, chainBar, mainBox, vsplit, lower);
+  const isFull = () => el.classList.contains('sps-full');
+  /** Höhe für beide Bereiche im Vollbild (ohne Leisten, Trennlinie, Rand). */
+  const avail = () => Math.max(160, el.clientHeight - mainBox.offsetTop - vsplit.offsetHeight - 10);
+  function layoutFull(f = st.vsplit) {
+    if (!isFull()) {
+      mainBox.style.height = '';
+      lower.style.height = '';
+      el.style.removeProperty('--sps-top-h');
+      return;
+    }
+    const k = Math.min(0.88, Math.max(0.12, Number(f) || VSPLIT0));
+    const a = avail();
+    const top = Math.round(a * k);
+    mainBox.style.height = `${top}px`;
+    lower.style.height = `${a - top}px`;
+    el.style.setProperty('--sps-top-h', `${top}px`);
+  }
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => layoutFull()).observe(el);
+  vsplit.addEventListener('pointerdown', (e) => {
+    if (!isFull()) return;
+    e.preventDefault();
+    try { vsplit.setPointerCapture(e.pointerId); } catch (_) { /* ohne Zeiger */ }
+    vsplit.classList.add('pro-split-drag');
+    let f = st.vsplit ?? VSPLIT0;
+    const move = (ev) => {
+      const top = mainBox.getBoundingClientRect().top;
+      f = Math.round(Math.min(0.88, Math.max(0.12, (ev.clientY - top) / avail())) * 1000) / 1000;
+      layoutFull(f);
+    };
+    const up = () => {
+      vsplit.removeEventListener('pointermove', move);
+      vsplit.removeEventListener('pointerup', up);
+      vsplit.removeEventListener('pointercancel', up);
+      vsplit.classList.remove('pro-split-drag');
+      st.vsplit = f;
+      onChange(canon()); // nur merken – die Simulation läuft weiter
+    };
+    vsplit.addEventListener('pointermove', move);
+    vsplit.addEventListener('pointerup', up);
+    vsplit.addEventListener('pointercancel', up);
+  });
+  vsplit.addEventListener('dblclick', () => { delete st.vsplit; layoutFull(); onChange(canon()); });
 
   /** Reiter der Ketten (nur bei mehreren Ketten; Lehrkraft: „+ Kette“). */
   function renderChains() {
@@ -103,7 +152,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       cur = 0;
       changed();
     } }, '✕ Kette') : null;
-    chainBar.replaceChildren(h('span', { class: 'lab-label', text: 'Kette:' }), ...tabs, add, del);
+    chainBar.replaceChildren(...[h('span', { class: 'lab-label', text: 'Kette:' }), ...tabs, add, del].filter(Boolean));
   }
 
   // ---------- Simulation ----------
@@ -149,6 +198,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     bar.replaceChildren(
       h('button', { type: 'button', class: 'lab-btn', onclick: running ? pause : resume, title: running ? 'Anhalten' : 'Steuerung starten (Initialschritt aktiv)' }, running ? '⏸ Anhalten' : rt ? '▶ Weiter' : '▶ Start'),
       h('button', { type: 'button', class: 'lab-btn', onclick: stop, disabled: !rt, title: 'Steuerung stoppen und zurücksetzen' }, '⏹ Stopp'),
+      plant.fullButton(),
       h('span', { class: 'lab-hint', text: rt ? '' : 'Eingänge in der Zuordnungstabelle betätigen (Taster: drücken, rastend: antippen).' }));
   }
   function renderLive() {
@@ -583,6 +633,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     running: () => !!rt,
     onPress: press,
     fullEl: el, // ⛶ Vollbild: das ganze Labor (Start/Stopp, Kette, Anlage, Tabelle)
+    onFull: () => { renderBar(); layoutFull(); },
   });
   function renderAll() { renderChains(); renderBar(); renderPanel(); }
 

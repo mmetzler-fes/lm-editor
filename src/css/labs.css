@@ -242,3 +242,12 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .sps-full.pro-root > .pro-sim { margin-top: 0; overflow: auto; }
 .sps-full.pro-root .plant-svg { max-height: calc(var(--pro-sim-h, 50vh) - 56px); }
 .sps-full.pro-root .hmi-stage svg { max-height: calc(var(--pro-sim-h, 50vh) - 80px); }
+/* SPS-Labor im Vollbild: oben Kette | Anlage, Trennlinie zum Ziehen, unten Statuszeile und Tabelle (scrollt) */
+.sps-full.sps-root { overflow: hidden; }
+.sps-full.sps-root > .sps-main { overflow: hidden; align-items: stretch; }
+.sps-full.sps-root > .sps-main > .sps-canvas { max-height: none; height: 100%; }
+.sps-full.sps-root > .sps-main > .plant-host { display: flex; flex-direction: column; overflow: hidden; }
+.sps-full.sps-root > .sps-main > .plant-host > .plant-stage { flex: 1 1 0; min-height: 0; }
+.sps-full.sps-root .plant-svg { max-height: 100%; }
+.sps-full.sps-root > .pro-vsplit { display: block; height: 10px; cursor: row-resize; touch-action: none; position: relative; flex: none; }
+.sps-full.sps-root > .sps-lower { overflow: auto; }

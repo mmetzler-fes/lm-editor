@@ -4,7 +4,7 @@ import { dtwAlternatives, dtwMatches, dndExpectedMappings, dndIsPairs, dndIsTabl
 import { audioSourceOf, scoreDictation, dictationOptions } from './dictation.js';
 import { generateValues, fillPlaceholders, evaluate, parseUserNumber, isWithinTolerance, formatNumber, checkFormulaTask } from './formula.js';
 import { renderSorting, renderMemory, renderCrossword } from './puzzle-views.js';
-import { normalizeShareUrl, sanitizeModuleDescriptionHtml, sanitizeWorksheetHtml, escapeHtml, escapeAttr, hexTint, showContextMenu, attachPointerDrag, effectiveZoom, solutionSwitch } from '../util/dom.js';
+import { normalizeShareUrl, sanitizeModuleDescriptionHtml, sanitizeWorksheetHtml, escapeHtml, escapeAttr, hexTint, showContextMenu, attachPointerDrag, effectiveZoom, solutionSwitch, scrollAnchor } from '../util/dom.js';
 import { renderDocSpecHtml } from '../doc/docspec.js';
 import { seededOrder } from './seeded-order.js';
 import { icon } from '../util/icons.js';
@@ -1934,7 +1934,12 @@ export class H5pRenderer {
         if (!options.noSolutionToggle && div.querySelector('.ds-solution')) {
           const sw = solutionSwitch({
             showing: !div.querySelector('.docspec').classList.contains('ds-hide-solutions'),
-            onChange: (on) => div.querySelector('.docspec').classList.toggle('ds-hide-solutions', !on),
+            // Die Lesestelle bleibt: derselbe Baustein steht nach dem Wechsel an derselben Stelle.
+            onChange: (on) => {
+              const restore = scrollAnchor(div);
+              div.querySelector('.docspec').classList.toggle('ds-hide-solutions', !on);
+              restore();
+            },
           });
           sw.el.classList.add('ds-solutions-toggle');
           div.prepend(sw.el);

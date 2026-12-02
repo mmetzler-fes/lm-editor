@@ -611,6 +611,48 @@ export function penSelects(el) {
   };
 }
 
+/** Nächster Vorfahr, der senkrecht scrollt – sonst das Dokument. */
+function scrollParentOf(el) {
+  for (let n = el?.parentElement; n && n !== document.body; n = n.parentElement) {
+    const oy = getComputedStyle(n).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && n.scrollHeight > n.clientHeight + 1) return n;
+  }
+  return null;
+}
+
+/**
+ * Lesestelle merken (z. B. beim Wechsel Arbeitsblatt ↔ Lösung): der erste Baustein (`items`, Vorgabe
+ * [data-bid]), der oben im sichtbaren Bereich beginnt – Lösungen selbst zählen nicht, sie kommen und gehen.
+ * Gibt `restore()` zurück: scrollt so, dass derselbe Baustein wieder an derselben Stelle steht.
+ */
+export function scrollAnchor(root, { scroller = null, items = '[data-bid]' } = {}) {
+  if (!root) return () => {};
+  const sc = scroller || scrollParentOf(root);
+  const viewTop = () => (sc ? sc.getBoundingClientRect().top : 0);
+  const list = () => {
+    let els = [...root.querySelectorAll(items)];
+    if (!els.length && items === '[data-bid]') els = [...root.querySelectorAll('.docspec > *')];
+    return els.filter((el) => !el.closest('.ds-solution') && el.getClientRects().length);
+  };
+  const els = list();
+  const top0 = viewTop();
+  // Erster Baustein, der im Bild beginnt; ragt keiner herein, der letzte darüber.
+  let k = els.findIndex((el) => el.getBoundingClientRect().top >= top0 - 1);
+  if (k < 0) k = els.length - 1;
+  const a = els[k];
+  if (!a) return () => {};
+  const bid = a.dataset?.bid || null;
+  const off = a.getBoundingClientRect().top - top0;
+  return () => {
+    const now = list();
+    const el = (bid && now.find((x) => x.dataset?.bid === bid)) || now[Math.min(k, now.length - 1)];
+    if (!el) return;
+    const d = el.getBoundingClientRect().top - viewTop() - off;
+    if (Math.abs(d) < 1) return;
+    if (sc) sc.scrollTop += d; else (document.scrollingElement || document.documentElement).scrollTop += d;
+  };
+}
+
 /**
  * Umschalter „📄 Arbeitsblatt | 💡 Lösung“ – überall gleich (Dokument-Ansicht,
  * Vorschau im Modul-Editor, Stift-Editor). Statt „Lösungen zeigen/verbergen“

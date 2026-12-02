@@ -200,8 +200,12 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .pro-mono, .lab-live input.pro-mono { font-family: ui-monospace, "Liberation Mono", monospace; }
 .pro-boxes .lab-row { margin: 1px 0; }
 .pro-boxbtn { border-color: #cbd5e1 !important; background: #f8fafc !important; font-weight: 600; }
-.pro-sim { display: grid; grid-template-columns: minmax(0, 1fr) minmax(14em, auto); gap: 10px; align-items: start; margin-top: 10px; }
-.pro-hmi { border: 2px solid #475569; border-radius: 8px; background: #e2e8f0; padding: 6px 8px; min-width: 14em; width: 24em; max-width: 100%; }
+.pro-sim { display: grid; grid-template-columns: minmax(0, 0.68fr) 10px minmax(0, 0.32fr); gap: 0; align-items: stretch; margin-top: 10px; }
+.pro-sim > .plant-host, .pro-sim > .pro-hmi { align-self: start; min-width: 0; }
+.pro-split { cursor: col-resize; touch-action: none; position: relative; }
+.pro-split::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; border-radius: 1px; background: #cbd5e1; }
+.pro-split:hover::after, .pro-split-drag::after { background: #2563eb; width: 4px; left: 3px; }
+.pro-hmi { border: 2px solid #475569; border-radius: 8px; background: #e2e8f0; padding: 6px 8px; }
 .pro-hmi-title { font-weight: 700; font-size: 0.85em; color: #334155; margin-bottom: 6px; }
 .pro-hmi-panel { display: flex; flex-direction: column; gap: 6px; }
 .pro-hmi-item { display: flex; align-items: center; gap: 6px; background: #fff; border-radius: 5px; padding: 4px 6px; }
@@ -210,11 +214,10 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .pro-hmi-btn.lab-on, .pro-hmi-switch.lab-on { background: #fde68a; border-color: #d97706; }
 .pro-hmi-display { font: 600 1em ui-monospace, "Liberation Mono", monospace; background: #0f172a; color: #4ade80; padding: 1px 8px; border-radius: 4px; min-width: 4em; text-align: right; }
 .pro-hmi-input { width: 6em; font: inherit; }
-@media (max-width: 720px) { .pro-main, .pro-sim { grid-template-columns: minmax(0, 1fr); } .pro-nav { position: static; } .pro-hmi { max-width: none; } }
-.sps-full .pro-sim { grid-template-columns: minmax(0, 1fr) auto; }
+@media (max-width: 720px) { .pro-main, .pro-sim { grid-template-columns: minmax(0, 1fr) !important; } .pro-split { display: none; } .pro-sim { gap: 10px; } .pro-nav { position: static; } .pro-hmi { max-width: none; } }
 /* HMI-Bild (hmi-ui.js) */
 .hmi-bar { flex-wrap: wrap; gap: 3px; margin: 0 0 4px; }
-.hmi-stage svg { display: block; width: 100%; height: auto; border-radius: 4px; user-select: none; -webkit-user-select: none; touch-action: none; }
+.hmi-stage svg { display: block; width: 100%; height: auto; max-height: 62vh; border-radius: 4px; user-select: none; -webkit-user-select: none; touch-action: none; }
 .hmi-stage [data-htype="button"], .hmi-stage [data-htype="switch"], .hmi-stage [data-htype="input"] { cursor: pointer; }
 .hmi-stage .hmi-edit [data-hid] { cursor: move; }
 .pro-hmi-use { font-size: 0.85em; color: #475569; }

@@ -65,7 +65,40 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   const editor = h('div', { class: 'pro-edit' });
   const plantHost = h('div', { class: 'plant-host' });
   const hmiHost = h('div', { class: 'pro-hmi' });
-  el.append(bar, status, h('div', { class: 'pro-main' }, nav, editor), h('div', { class: 'pro-sim' }, plantHost, hmiHost));
+  // Anlage | HMI: die Trennlinie lässt sich ziehen; st.split = Anteil der Anlage (gespeichert, Doppelklick = Standard)
+  const SPLIT0 = 0.68;
+  const splitter = h('div', { class: 'pro-split', role: 'separator', 'aria-orientation': 'vertical', title: 'Ziehen: Anlage und HMI breiter/schmaler – Doppelklick: Standard' });
+  const sim = h('div', { class: 'pro-sim' }, plantHost, splitter, hmiHost);
+  const applySplit = (f = st.split) => {
+    const k = Math.min(0.88, Math.max(0.3, Number(f) || SPLIT0));
+    sim.style.gridTemplateColumns = `minmax(0, ${k}fr) 10px minmax(0, ${1 - k}fr)`;
+  };
+  applySplit();
+  splitter.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { splitter.setPointerCapture(e.pointerId); } catch (_) { /* ohne Zeiger */ }
+    splitter.classList.add('pro-split-drag');
+    let f = st.split ?? SPLIT0;
+    const move = (ev) => {
+      const r = sim.getBoundingClientRect();
+      if (!r.width) return;
+      f = Math.round(Math.min(0.88, Math.max(0.3, (ev.clientX - r.left) / r.width)) * 1000) / 1000;
+      applySplit(f);
+    };
+    const up = () => {
+      splitter.removeEventListener('pointermove', move);
+      splitter.removeEventListener('pointerup', up);
+      splitter.removeEventListener('pointercancel', up);
+      splitter.classList.remove('pro-split-drag');
+      st.split = f;
+      onChange(clone(st)); // nur merken – die Simulation läuft weiter
+    };
+    splitter.addEventListener('pointermove', move);
+    splitter.addEventListener('pointerup', up);
+    splitter.addEventListener('pointercancel', up);
+  });
+  splitter.addEventListener('dblclick', () => { delete st.split; applySplit(); onChange(clone(st)); });
+  el.append(bar, status, h('div', { class: 'pro-main' }, nav, editor), sim);
 
   // ---------- Simulation ----------
   const inputs = () => {
@@ -853,7 +886,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   renderAll();
   return {
     getState: () => clone(st),
-    setState: (s) => { st = clone(s); plantUpgrade(st.plant); upgradeHmi(); prog = plcCompile(st); stop(); renderAll(); },
+    setState: (s) => { st = clone(s); applySplit(); plantUpgrade(st.plant); upgradeHmi(); prog = plcCompile(st); stop(); renderAll(); },
     destroy: () => { clearInterval(timer); el.replaceChildren(); },
   };
 }

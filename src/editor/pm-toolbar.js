@@ -13,7 +13,7 @@ import { openParagraphDialog } from './paragraph-dialog.js';
 import { openSpecialCharDialog } from './special-chars.js';
 import { openLinkDialog } from './link-dialog.js';
 import { openCropDialog, dataUrlFile } from './image-crop.js';
-import { drawioAvailable, drawioToBlock } from './drawio.js';
+import { drawioAvailable, drawioToBlock, drawioGroupToBlock } from './drawio.js';
 
 const COLOR_NAMES = { blau: '🟦 Blau', gruen: '🟩 Grün', orange: '🟧 Orange', lila: '🟪 Lila', grau: '⬜ Grau' };
 const HL_NAMES = { gelb: '🟨 Gelb', gruen: '🟩 Grün', blau: '🟦 Blau', rosa: '🩷 Rosa' };
@@ -571,6 +571,11 @@ export function mountTiptapSurface(box, host) {
         if (!next) return;
         const { float, align, alt, caption } = run.images[0];
         pm.replaceRange(run.from, run.to, [{ type: 'image', ...(float ? { float } : {}), ...(align ? { align } : {}), ...(alt ? { alt } : {}), ...(caption ? { caption } : {}), ...next }]);
+      } }] : []),
+      // Zeichenrahmen: Bilder als draw.io-Elemente, Textfenster auf einer gesperrten Ebene darüber.
+      ...(sel.block.type === 'group' && drawioAvailable() ? [{ label: '📐 In draw.io bearbeiten …', title: 'Bilder in draw.io bearbeiten – die Texte liegen als gesperrte Ebene „Text (Dokument)“ darüber und bleiben Text im Dokument', onClick: async () => {
+        const next = await drawioGroupToBlock(sel.block, { page: drawioPage() });
+        if (next) sel.apply(next);
       } }] : []),
       ...(sel.block.type === 'group' ? [{ label: '⊟ Gruppierung lösen', onClick: () => sel.apply(ungroup(sel.block)) }] : []),
       '-',

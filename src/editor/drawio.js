@@ -12,6 +12,9 @@
 // draw.io läuft vom eigenen Server (Gastgeber: window.lmDrawio = { url: '/drawio/' }), Einbettungsmodus
 // mit postMessage (https://www.drawio.com/doc/faq/embed-mode).
 
+import { toCm, fromCm } from '../doc/image-group.js';
+import { isTextItem, FRAME_FILLS, FRAME_TEXT_COLORS } from '../doc/docspec.js';
+
 /** Adresse des eigenen draw.io – oder null (dann gibt es keine Knöpfe). */
 export const drawioAvailable = () => !!window.lmDrawio?.url;
 
@@ -181,10 +184,11 @@ async function startModel(images, page) {
  * Vollbild mit draw.io. `images`: Bilder, mit denen es losgeht ([] = leere Grafik).
  * Liefert das neue SVG als data:-URL samt Breite in px – oder null (abgebrochen).
  */
-export async function editInDrawio({ images = [], title = 'Grafik', page = {} } = {}) {
+export async function editInDrawio({ images = [], title = 'Grafik', page = {}, model = null, prepare = null } = {}) {
   const base = window.lmDrawio?.url;
   if (!base) throw new Error('draw.io ist auf diesem Server nicht eingerichtet.');
-  const xml = await startModel(images, pageOf(page));
+  const xml = model || await startModel(images, pageOf(page));
+  let kept = null; // was `prepare` beim Speichern mitgibt (Zeichenrahmen: die Texte)
   const overlay = document.createElement('div');
   overlay.className = 'lm-drawio';
   overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:#fff;';
@@ -218,7 +222,13 @@ export async function editInDrawio({ images = [], title = 'Grafik', page = {} } 
       try { msg = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (_) { return; }
       if (!msg || typeof msg !== 'object') return;
       if (msg.event === 'init') post({ action: 'load', xml, autosave: 0, title, saveAndExit: '1', noSaveBtn: '1' });
-      else if (msg.event === 'save') post({ action: 'export', format: 'xmlsvg', xml: msg.xml, spinKey: 'export', border: 4, background: '#ffffff', embedImages: true });
+      else if (msg.event === 'save') {
+        // Zeichenrahmen: Textebene heraus (bleibt Dokumenttext), ohne Rand – die Lage zählt.
+        const ready = prepare ? await prepare(msg.xml).catch(() => null) : null;
+        if (prepare && !ready) { finish(null); return; }
+        kept = ready?.keep ?? null;
+        post({ action: 'export', format: 'xmlsvg', xml: ready ? ready.xml : msg.xml, spinKey: 'export', border: ready ? 0 : 4, ...(ready ? {} : { background: '#ffffff' }), embedImages: true });
+      }
       else if (msg.event === 'export') {
         const data = String(msg.data || '');
         if (!/^data:image\/svg\+xml/i.test(data)) { finish(null); return; }
@@ -226,8 +236,9 @@ export async function editInDrawio({ images = [], title = 'Grafik', page = {} } 
         const svg = svgTextOf(data) || '';
         const top = /<svg\b[^>]*>/i.exec(svg)?.[0] || '';
         const w = Number(/\swidth="([\d.]+)(px)?"/i.exec(top)?.[1]) || Number(/viewBox="[-\d.]+ [-\d.]+ ([\d.]+)/i.exec(top)?.[1]) || null;
+        const h = Number(/\sheight="([\d.]+)(px)?"/i.exec(top)?.[1]) || Number(/viewBox="[-\d.]+ [-\d.]+ [\d.]+ ([\d.]+)/i.exec(top)?.[1]) || null;
         const b64 = /;base64,/.test(data) ? data : `data:image/svg+xml;base64,${textToB64(svg)}`;
-        finish({ src: b64, widthPx: w, widthCm: w ? Math.round((w / U_CM) * 10) / 10 : null });
+        finish({ src: b64, widthPx: w, heightPx: h, widthCm: w ? Math.round((w / U_CM) * 10) / 10 : null, keep: kept });
       } else if (msg.event === 'exit') finish(null);
     };
     window.addEventListener('message', onMsg);
@@ -263,4 +274,185 @@ export async function drawioToBlock(blocks, { store = (f) => window.appImageStor
   } catch (_) { /* dann als data:-URL im Dokument */ }
   const cm = r.widthCm ? Math.min(16.5, Math.max(1, r.widthCm)) : null;
   return { src, ...(cm ? { width: `${cm}cm` } : {}) };
+}
+
+// ==================== ZEICHENRAHMEN (Baustein group) IN DRAW.IO ====================
+//
+// Ein Zeichenrahmen aus dem Import (Probe „Zeichenebenen“): Bilder übereinander, Textfenster als Text
+// darüber. In draw.io werden die Bilder Elemente, die Textfenster stehen auf einer gesperrten Ebene
+// „Text (Dokument)“ – zum Sehen beim Verschieben; entsperrt lassen sie sich mitverschieben. Beim Speichern
+// werden die Bildebenen ein SVG, die Texte bleiben Text im Rahmen (mit ihrer neuen Lage).
+
+const TEXT_LAYER = 'lmtext';
+const ANCHOR = 'lmanchor';
+const PT_U = 100 / 72; // 1 pt in draw.io-Einheiten
+
+/** Ein mxfile als XML-Dokument mit lesbaren Diagrammen (draw.io speichert sie oft gepackt). */
+async function plainModel(mxfile) {
+  const doc = new DOMParser().parseFromString(mxfile, 'text/xml');
+  for (const d of [...doc.getElementsByTagName('diagram')]) {
+    if (d.getElementsByTagName('mxGraphModel').length) continue;
+    const raw = d.textContent.trim();
+    if (!raw) continue;
+    const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
+    const text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    const model = new DOMParser().parseFromString(decodeURIComponent(text), 'text/xml').documentElement;
+    d.textContent = '';
+    d.appendChild(doc.importNode(model, true));
+  }
+  return doc;
+}
+
+const cellsOf = (doc) => [...doc.getElementsByTagName('mxCell')];
+const geoOf = (cell) => [...cell.children].find((c) => c.localName === 'mxGeometry') || null;
+const num = (el, name) => Number(el?.getAttribute(name)) || 0;
+
+/** Zellen einer Ebene samt allem darin entfernen. */
+function dropLayer(doc, layerId) {
+  const cells = cellsOf(doc);
+  const byId = new Map(cells.map((c) => [c.getAttribute('id'), c]));
+  const inLayer = (c) => {
+    for (let p = c, n = 0; p && n < 50; p = byId.get(p.getAttribute('parent')), n++) if (p.getAttribute('id') === layerId) return true;
+    return false;
+  };
+  for (const c of cells) if (inLayer(c)) c.remove();
+}
+
+/** Rahmen (draw.io-Einheiten) aller Elemente außerhalb der Textebene – oder null, wenn keine da sind. */
+function boundsOf(doc) {
+  const cells = cellsOf(doc);
+  const byId = new Map(cells.map((c) => [c.getAttribute('id'), c]));
+  let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+  const add = (x, y, w = 0, h = 0) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h); };
+  for (const c of cells) {
+    const vertex = c.getAttribute('vertex') === '1';
+    if (!vertex && c.getAttribute('edge') !== '1') continue;
+    // Lage der Eltern (Gruppen) dazu; Ebenen (Eltern von „0“) haben keine Lage.
+    let ox = 0; let oy = 0; let layer = null;
+    for (let p = byId.get(c.getAttribute('parent')), n = 0; p && n < 50; p = byId.get(p.getAttribute('parent')), n++) {
+      if (p.getAttribute('parent') === '0' || !p.getAttribute('parent')) { layer = p.getAttribute('id'); break; }
+      const g = geoOf(p);
+      ox += num(g, 'x'); oy += num(g, 'y');
+    }
+    if (layer === TEXT_LAYER || c.getAttribute('id') === ANCHOR) continue;
+    const g = geoOf(c);
+    if (!g) continue;
+    if (vertex) add(ox + num(g, 'x'), oy + num(g, 'y'), num(g, 'width'), num(g, 'height'));
+    else for (const pt of g.getElementsByTagName('mxPoint')) add(ox + num(pt, 'x'), oy + num(pt, 'y'));
+  }
+  return Number.isFinite(x0) ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
+
+/** draw.io-Stil eines Textfensters (Schrift, Ausrichtung, Rand, Füllung wie im Rahmen). */
+function textStyle(it) {
+  return ['text', 'html=0', 'whiteSpace=wrap', 'overflow=hidden', 'fontFamily=Liberation Sans',
+    `fontSize=${Math.round((it.size ?? 11) * PT_U * 100) / 100}`, `align=${it.align || 'left'}`, 'verticalAlign=top',
+    `spacingTop=${Math.round(2 * PT_U)}`, `spacingLeft=${Math.round(4 * PT_U)}`, `spacingRight=${Math.round(4 * PT_U)}`, 'spacing=0',
+    `fillColor=${it.fill ? FRAME_FILLS[it.fill] : 'none'}`, `strokeColor=${it.border ? '#000000' : 'none'}`,
+    `fontColor=${it.color ? FRAME_TEXT_COLORS[it.color] : '#000000'}`].join(';') + ';';
+}
+
+/**
+ * mxfile für einen Zeichenrahmen: Bilder als Elemente (bzw. die mitgebrachte Zeichnung, wenn der
+ * Rahmen schon einmal in draw.io war), Textfenster auf der gesperrten Ebene „Text (Dokument)“.
+ */
+export async function groupModel(block, page = pageOf()) {
+  const { items } = toCm(block);
+  const images = items.filter((it) => !isTextItem(it));
+  const texts = items.filter(isTextItem);
+  let doc = null;
+  let origin = { x: 40, y: 40 }; // wo die linke obere Ecke des Rahmens in draw.io liegt
+  if (images.length === 1) {
+    const own = drawioModelOf(svgTextOf(await dataUrlOf(images[0].src)));
+    if (own) {
+      doc = await plainModel(own);
+      dropLayer(doc, TEXT_LAYER);
+      cellsOf(doc).find((c) => c.getAttribute('id') === ANCHOR)?.remove();
+      const b = boundsOf(doc);
+      if (b) origin = { x: b.x - images[0].x * U_CM, y: b.y - images[0].y * U_CM };
+    }
+  }
+  if (!doc) {
+    const datas = await Promise.all(images.map((it) => dataUrlOf(it.src)));
+    doc = new DOMParser().parseFromString(modelOf(images.map((it, i) => ({
+      src: datas[i], x: origin.x + it.x * U_CM, y: origin.y + it.y * U_CM, w: it.w * U_CM, h: it.h * U_CM,
+    })), page), 'text/xml');
+  }
+  const root = doc.getElementsByTagName('root')[0];
+  if (!root) throw new Error('Die Zeichnung ließ sich nicht lesen.');
+  if (texts.length) {
+    const cell = (attrs, geo) => {
+      const c = doc.createElement('mxCell');
+      for (const [k, v] of Object.entries(attrs)) c.setAttribute(k, v);
+      if (geo) {
+        const g = doc.createElement('mxGeometry');
+        for (const [k, v] of Object.entries(geo)) g.setAttribute(k, String(Math.round(v * 100) / 100));
+        g.setAttribute('as', 'geometry');
+        c.appendChild(g);
+      }
+      root.appendChild(c);
+    };
+    cell({ id: TEXT_LAYER, value: 'Text (Dokument)', style: 'locked=1;', parent: '0' });
+    texts.forEach((it, k) => cell({ id: `lmt${k}`, value: it.text, style: textStyle(it), vertex: '1', parent: TEXT_LAYER },
+      { x: origin.x + it.x * U_CM, y: origin.y + it.y * U_CM, width: it.w * U_CM, height: it.h * U_CM }));
+  }
+  return new XMLSerializer().serializeToString(doc);
+}
+
+/**
+ * Beim Speichern: Textebene herausnehmen (Lage und Text merken), unsichtbaren Anker an die linke obere
+ * Ecke der Bildelemente – so beginnt das SVG genau dort, und die Texte sitzen wieder richtig.
+ */
+async function splitGroupModel(xml, texts) {
+  const doc = await plainModel(xml);
+  const cells = cellsOf(doc);
+  const kept = [];
+  for (const c of cells) {
+    const m = /^lmt(\d+)$/.exec(c.getAttribute('id') || '');
+    const g = geoOf(c);
+    if (!m || !g || !texts[Number(m[1])]) continue;
+    kept.push({ ...texts[Number(m[1])], text: c.getAttribute('value') ?? texts[Number(m[1])].text,
+      x: num(g, 'x'), y: num(g, 'y'), w: num(g, 'width'), h: num(g, 'height') });
+  }
+  dropLayer(doc, TEXT_LAYER);
+  cells.find((c) => c.getAttribute('id') === ANCHOR)?.remove();
+  const b = boundsOf(doc);
+  if (b) {
+    const layer = cellsOf(doc).find((c) => c.getAttribute('parent') === '0');
+    const a = doc.createElement('mxCell');
+    a.setAttribute('id', ANCHOR);
+    a.setAttribute('value', '');
+    a.setAttribute('style', 'fillColor=none;strokeColor=none;');
+    a.setAttribute('vertex', '1');
+    a.setAttribute('parent', layer?.getAttribute('id') || '1');
+    const g = doc.createElement('mxGeometry');
+    for (const [k, v] of [['x', b.x], ['y', b.y], ['width', 1], ['height', 1]]) g.setAttribute(k, String(v));
+    g.setAttribute('as', 'geometry');
+    a.appendChild(g);
+    doc.getElementsByTagName('root')[0].appendChild(a);
+  }
+  return { xml: new XMLSerializer().serializeToString(doc), keep: { texts: kept, bounds: b } };
+}
+
+/**
+ * Zeichenrahmen in draw.io bearbeiten. Liefert den neuen Rahmen (Bilder als ein SVG, Texte mit neuer Lage)
+ * – oder null (abgebrochen). `store(file)` legt das SVG ab wie andere Bilder (ohne: data:-URL).
+ */
+export async function drawioGroupToBlock(block, { store = (f) => window.appImageStore?.(f), title = 'Zeichenrahmen', page = {} } = {}) {
+  const texts = toCm(block).items.filter(isTextItem);
+  const model = await groupModel(block, pageOf(page));
+  const r = await editInDrawio({ model, title, page, prepare: (xml) => splitGroupModel(xml, texts) });
+  if (!r) return null;
+  const { texts: moved = [], bounds } = r.keep || {};
+  const items = moved.map(({ x, y, w, h, ...it }) => ({ ...it, x: x / U_CM, y: y / U_CM, w: w / U_CM, h: h / U_CM }));
+  if (bounds && r.widthPx && r.heightPx) {
+    let src = r.src;
+    try {
+      const stored = await store?.(svgFile(r.src, 'grafik.svg'));
+      if (stored?.src) src = stored.src;
+    } catch (_) { /* dann als data:-URL im Dokument */ }
+    items.unshift({ src, alt: 'Grafik', x: bounds.x / U_CM, y: bounds.y / U_CM, w: r.widthPx / U_CM, h: r.heightPx / U_CM });
+  }
+  if (!items.length) return null;
+  return fromCm(items, block);
 }

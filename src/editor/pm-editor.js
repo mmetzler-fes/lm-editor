@@ -365,6 +365,7 @@ function atomView(host) {
   return ({ node, getPos, editor }) => {
     let current = node;
     let bar = null;
+    let liveQuiz = null; // { id, box }: das laufende Quiz bleibt beim Neuzeichnen stehen
     const dom = document.createElement('div');
     const paint = () => {
       const t = document.createElement('div');
@@ -385,6 +386,13 @@ function atomView(host) {
         const toc = dom.querySelector('.ds-toc');
         if (toc) toc.outerHTML = tocHtml(blockOfNode(current), pmToSpec(editor.getJSON()));
       }
+      // Quiz: läuft im Baustein (Gastgeber, z. B. LearningModules), mit ✏️ in den Quiz-Editor.
+      if (current.type.name === 'quiz' && host.quizView) {
+        const box = dom.querySelector('.ds-quiz');
+        const block = blockOfNode(current);
+        if (box && liveQuiz?.id === block.module) box.replaceWith(liveQuiz.box);
+        else if (box && block.module) { liveQuiz = { id: block.module, box }; host.quizView(box, block); }
+      }
     };
     paint();
     // Überschriften geändert: das Verzeichnis nachziehen (gebündelt, nicht bei jedem Tastendruck).
@@ -400,7 +408,11 @@ function atomView(host) {
       else if (what === 'copy') void host.copyImage(blockOfNode(current));
       else moveBlock(editor, what === 'up' ? -1 : 1);
     };
-    dom.addEventListener('dblclick', (e) => { e.preventDefault(); act('edit'); });
+    dom.addEventListener('dblclick', (e) => {
+      if (e.target.closest?.('.ds-quiz-slot, .ds-quiz-tools')) return; // im laufenden Quiz: kein Baustein-Dialog
+      e.preventDefault();
+      act('edit');
+    });
     return {
       dom,
       update(next) {
@@ -434,7 +446,8 @@ function atomView(host) {
         bar = null;
         dom.querySelectorAll('.ds-karo-grip').forEach((g) => g.remove());
       },
-      stopEvent: (e) => !!e.target.closest?.('.ds-wbar, .ds-karo-grip'),
+      // Im laufenden Quiz bedient man das Quiz – ProseMirror wählt und zieht dort nicht.
+      stopEvent: (e) => !!e.target.closest?.('.ds-wbar, .ds-karo-grip, .ds-quiz-slot, .ds-quiz-tools, .ds-quiz-size'),
       ignoreMutation: () => true,
       destroy: () => { clearTimeout(tocTimer); editor.off('update', onDocUpdate); },
     };

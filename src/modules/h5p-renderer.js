@@ -418,6 +418,38 @@ export class H5pRenderer {
     nb.title = locked ? hint : '';
   }
 
+  /**
+   * Quiz-Platzhalter (.ds-quiz[data-module]) mit dem laufenden Quiz füllen: das Modul kommt von
+   * options.embedModule(id), sonst fragt der Gastgeber nach (loadEmbedded, Quiz aus einem anderen
+   * Lernthema). Auch der Modul-Editor nutzt das für seine Quiz-Bausteine.
+   */
+  fillQuizBox(box, options = {}, spec = null) {
+    const hint = box.querySelector('.ds-quiz-hint');
+    const mount = (emb) => {
+      if (box.querySelector(':scope > .ds-quiz-slot')) return;
+      hint?.remove();
+      let embContent = emb.content || {};
+      if (typeof embContent === 'string') { try { embContent = JSON.parse(embContent); } catch (_) { embContent = {}; } }
+      const slot = document.createElement('form');
+      slot.className = 'ds-quiz-slot';
+      slot.dataset.module = emb.id;
+      slot.addEventListener('submit', (e) => e.preventDefault());
+      slot.appendChild(this.createTypePreview(emb.type, embContent, { ...options, embedModule: undefined, moduleId: emb.id, title: emb.title }));
+      box.classList.add('ds-quiz-live');
+      box.appendChild(slot);
+      quizSizeControl(box, slot, emb.id, quizPreset(box, spec, emb.type));
+      options.onQuizMounted?.(box, emb);
+    };
+    const id = box.dataset.module;
+    const emb = typeof options.embedModule === 'function' ? options.embedModule(id) : null;
+    if (emb) { mount(emb); return; }
+    const missing = () => { if (hint) hint.textContent = options.embedMissingText || 'Dieses Quiz ist gerade nicht freigegeben.'; };
+    // Quiz aus einem anderen Lernthema (Verweis): Der Gastgeber holt es nach, wenn er darf (Lehrkraft).
+    if (!this.host.loadEmbedded || !id) { missing(); return; }
+    if (hint) hint.textContent = 'Quiz wird geladen …';
+    Promise.resolve(this.host.loadEmbedded(id, options)).then((found) => { if (found) mount(found); else missing(); }, missing);
+  }
+
   createTypePreview(type, content, options = {}) {
     const suppressFeedback = !!(options.quizMode && options.examMode);
     // Klassenarbeit (quiz.js, examRun): Wahr/Falsch auf einer Seite, und nichts
@@ -1880,32 +1912,7 @@ export class H5pRenderer {
         // (views/quiz.js). Jedes läuft in einem eigenen <form> – so stören sich
         // gleichnamige Optionsfelder zweier Quizze nicht.
         if (typeof options.embedModule === 'function') {
-          const mount = (box, emb) => {
-            const hint = box.querySelector('.ds-quiz-hint');
-            hint?.remove();
-            let embContent = emb.content || {};
-            if (typeof embContent === 'string') { try { embContent = JSON.parse(embContent); } catch (_) { embContent = {}; } }
-            const slot = document.createElement('form');
-            slot.className = 'ds-quiz-slot';
-            slot.dataset.module = emb.id;
-            slot.addEventListener('submit', (e) => e.preventDefault());
-            slot.appendChild(this.createTypePreview(emb.type, embContent, { ...options, embedModule: undefined, moduleId: emb.id, title: emb.title }));
-            box.classList.add('ds-quiz-live');
-            box.appendChild(slot);
-            quizSizeControl(box, slot, emb.id, quizPreset(box, spec, emb.type));
-          };
-          div.querySelectorAll('.ds-quiz[data-module]').forEach((box) => {
-            const emb = options.embedModule(box.dataset.module);
-            if (emb) { mount(box, emb); return; }
-            const hint = box.querySelector('.ds-quiz-hint');
-            const missing = () => { if (hint) hint.textContent = options.embedMissingText || 'Dieses Quiz ist gerade nicht freigegeben.'; };
-            // Quiz aus einem anderen Lernthema (Verweis): Der Gastgeber holt es nach, wenn er darf (Lehrkraft).
-            if (!this.host.loadEmbedded) { missing(); return; }
-            if (hint) hint.textContent = 'Quiz wird geladen …';
-            Promise.resolve(this.host.loadEmbedded(box.dataset.module, options)).then((found) => {
-              if (found && box.isConnected && !box.querySelector('.ds-quiz-slot')) mount(box, found); else if (!found) missing();
-            }, missing);
-          });
+          div.querySelectorAll('.ds-quiz[data-module]').forEach((box) => this.fillQuizBox(box, options, spec));
         }
         // Ausführbares Python (Code-Block mit run): Eingabe, ▶ und Ausgabe liefert der Gastgeber.
         if (div.querySelector('pre.ds-code-run') && this.host.pythonBlocks) this.host.pythonBlocks({ el: div, moduleId: options.moduleId, title: options.title });

@@ -289,6 +289,7 @@ export function mountTiptapSurface(box, host) {
     copyImage: window.appImageClipboard ? copyImage : null,
     editInlineImage: (attrs, ops) => openInlineImageDialog(attrs, ops, host.storeImage),
     penSelects: host.penSelects,
+    quizView: host.quizView,
   });
   pm.el = el;
   const insertMenu = () => [

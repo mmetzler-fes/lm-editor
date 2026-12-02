@@ -18,6 +18,7 @@ import { pmToSpec, specToPm, textToInline } from '../doc/pm-convert.js';
 import { pmToMarkdown } from '../doc/pm-markdown.js';
 import { missingIds } from './pm-ids.js';
 import { deleteInLine } from './pm-delete.js';
+import { splitTableCell } from './table-split.js';
 import { linkPlan } from './pm-link.js';
 import { penSelects } from '../util/dom.js';
 
@@ -1601,6 +1602,30 @@ export function createPmEditor(element, spec, host = {}) {
       deleteTable: () => run(deleteTable),
       mergeCells: () => run(mergeCells),
       splitCell: () => run(splitCell),
+      /** Zelle an der Schreibmarke in `n` Zellen teilen, nebeneinander ('cols') oder untereinander ('rows'). */
+      splitInto(n, dir) {
+        const { state } = editor;
+        const sel = state.selection;
+        const $cell = sel instanceof CellSelection ? sel.$anchorCell : null;
+        let cellPos = $cell ? $cell.pos : null;
+        if (cellPos === null) {
+          const { $from } = sel;
+          for (let d = $from.depth; d > 0; d--) {
+            if (['tableCell', 'tableHeader'].includes($from.node(d).type.name)) { cellPos = $from.before(d); break; }
+          }
+        }
+        if (cellPos === null) return false;
+        const $c = state.doc.resolve(cellPos);
+        const tablePos = $c.before($c.depth - 1);
+        const table = state.doc.nodeAt(tablePos);
+        const res = table && splitTableCell(table, cellPos - tablePos - 1, n, dir);
+        if (!res) return false;
+        const tr = state.tr.replaceWith(tablePos, tablePos + table.nodeSize, res.table);
+        tr.setSelection(TextSelection.near(tr.doc.resolve(tablePos + 1 + res.cellOffset + 1)));
+        editor.view.dispatch(tr.scrollIntoView());
+        editor.view.focus();
+        return true;
+      },
     },
     undo: () => run(undo),
     redo: () => run(redo),

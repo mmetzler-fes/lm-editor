@@ -364,34 +364,77 @@ export function mountTiptapSurface(box, host) {
       });
     });
   };
+  /** Zellen teilen (wie LibreOffice): Anzahl und Richtung. */
+  const askSplit = () => {
+    const overlay = document.createElement('div');
+    overlay.className = 'confirm-overlay';
+    overlay.innerHTML = `<form class="import-modules-card ds-tprops" role="dialog" aria-modal="true">
+        <h3>⊟ Zellen teilen</h3>
+        <label>Teilen in<span class="ds-para-in"><input name="n" type="number" inputmode="numeric" min="2" max="20" value="2"> Zellen</span></label>
+        <fieldset class="ds-split-dir"><legend>Richtung</legend>
+          <label><input type="radio" name="dir" value="cols" checked> ⇔ nebeneinander (Spalten)</label>
+          <label><input type="radio" name="dir" value="rows"> ⇕ untereinander (Zeilen)</label>
+        </fieldset>
+        <p class="hint">Reicht die Zelle nicht, kommen Spalten bzw. Zeilen dazu – die übrigen Zellen dort werden entsprechend breiter bzw. höher.</p>
+        <div class="confirm-actions"><button type="button" class="btn btn-secondary" data-x>Abbrechen</button><button type="submit" class="btn btn-primary">OK</button></div>
+      </form>`;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+    overlay.querySelector('[data-x]').addEventListener('click', close);
+    const f = overlay.querySelector('form');
+    f.elements.n.select();
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const n = Math.round(Number(f.elements.n.value));
+      if (!(n >= 2 && n <= 20)) { f.elements.n.focus(); return; }
+      close();
+      if (!pm.table.splitInto(n, f.elements.dir.value)) host.status?.('⊟ Die Zelle ließ sich nicht teilen.');
+    });
+  };
+  /** Tabellenmenü, gegliedert wie in LibreOffice (Tabelle › Einfügen / Löschen / Auswählen / Größe …). */
   const tableMenu = () => {
     const at = pm.tableAt();
     const check = (on, label) => `${on ? '✓ ' : ''}${label}`;
     return [
-      ...(host.tableProps ? [{ label: '⚙ Tabelleneigenschaften …', onClick: tableDialog }, '-'] : []),
-      { label: '⬆ Zeile darüber', onClick: () => pm.table.addRowBefore() },
-      { label: '⬇ Zeile darunter', onClick: () => pm.table.addRowAfter() },
-      { label: '⬅ Spalte links', onClick: () => pm.table.addColumnBefore() },
-      { label: '➡ Spalte rechts', onClick: () => pm.table.addColumnAfter() }, '-',
+      { label: '➕ Einfügen', submenu: [
+        { label: '⬆ Zeile darüber', onClick: () => pm.table.addRowBefore() },
+        { label: '⬇ Zeile darunter', onClick: () => pm.table.addRowAfter() }, '-',
+        { label: '⬅ Spalte links', onClick: () => pm.table.addColumnBefore() },
+        { label: '➡ Spalte rechts', onClick: () => pm.table.addColumnAfter() },
+      ] },
+      { label: '✕ Löschen', submenu: [
+        { label: 'Zeile', onClick: () => pm.table.deleteRow() },
+        { label: 'Spalte', onClick: () => pm.table.deleteColumn() }, '-',
+        { label: '🗑 Ganze Tabelle', danger: true, onClick: () => pm.table.deleteTable() },
+      ] },
+      { label: '⬚ Auswählen', submenu: [
+        { label: 'Ganze Tabelle', onClick: () => pm.selectAt(at.pos) },
+      ] },
+      { label: '⇔ Größe', submenu: [
+        pm.selectedColumns(at.pos)
+          ? { label: 'Markierte Spalten gleich breit', title: 'Die markierten Spalten teilen sich ihre gemeinsame Breite gleichmäßig', onClick: () => pm.distribute(at.pos, 'cols') }
+          : { label: 'Spalten gleichmäßig verteilen', title: 'Alle Spalten gleich breit über die Breite der Tabelle (sonst die Seitenbreite). Mehrere Zellen markiert: nur diese Spalten', onClick: () => pm.distribute(at.pos, 'cols') },
+        { label: 'Spaltenbreiten automatisch', title: 'Keine festen Breiten: Die Tabelle füllt die Zeile, die Spalten richten sich nach dem Inhalt', onClick: () => pm.distribute(at.pos, 'auto') },
+        { label: 'Zeilen ohne feste Höhe', onClick: () => pm.distribute(at.pos, 'rows') }, '-',
+        { label: 'Breite der Tabelle …', title: 'Breite in cm – feste Spalten ändern sich im gleichen Verhältnis. Ziehen geht auch: am rechten Außenrand der Tabelle', onClick: () => askTableWidth(at.pos) },
+      ] },
+      '-',
       { label: '⊞ Zellen verbinden', onClick: () => pm.table.mergeCells() },
-      { label: '⊟ Zelle teilen', onClick: () => pm.table.splitCell() }, '-',
-      { label: check(at.node.attrs.headerColumn === true, 'Kopfspalte'), title: 'Erste Spalte als Kopf – fett und hinterlegt, wie die Kopfzeile', onClick: () => pm.toggleHeaderColumn(at.pos) }, '-',
-      pm.selectedColumns(at.pos)
-        ? { label: '⇔ Markierte Spalten gleich breit', title: 'Die markierten Spalten teilen sich ihre gemeinsame Breite gleichmäßig', onClick: () => pm.distribute(at.pos, 'cols') }
-        : { label: '⇔ Spalten gleichmäßig verteilen', title: 'Alle Spalten gleich breit über die Breite der Tabelle (sonst die Seitenbreite, 16,5 cm). Mehrere Zellen markiert: nur diese Spalten', onClick: () => pm.distribute(at.pos, 'cols') },
-      { label: '⇔ Spaltenbreiten automatisch', title: 'Keine festen Breiten: Die Tabelle füllt die Zeile, die Spalten richten sich nach dem Inhalt', onClick: () => pm.distribute(at.pos, 'auto') },
-      { label: '⇕ Zeilen ohne feste Höhe', onClick: () => pm.distribute(at.pos, 'rows') }, '-',
-      { label: '↔ Breite der Tabelle …', title: 'Breite in cm – feste Spalten ändern sich im gleichen Verhältnis. Ziehen geht auch: am rechten Außenrand der Tabelle', onClick: () => askTableWidth(at.pos) },
-      { label: check(!at.node.attrs.position, '⇤ Tabelle links'), onClick: () => pm.tablePosition(at.pos, '') },
-      { label: check(at.node.attrs.position === 'center', '⇔ Tabelle in der Mitte'), onClick: () => pm.tablePosition(at.pos, 'center') },
-      { label: check(at.node.attrs.position === 'right', '⇥ Tabelle rechts'), title: 'In Spalten: innerhalb der Spalte', onClick: () => pm.tablePosition(at.pos, 'right') }, '-',
-      { label: '⬚ Ganze Tabelle auswählen', onClick: () => pm.selectAt(at.pos) },
-      { label: '↑ Tabelle nach oben', onClick: () => pm.move(-1) },
-      { label: '↓ Tabelle nach unten', onClick: () => pm.move(1) },
-      { label: '⧉ Tabelle verdoppeln', onClick: () => pm.duplicate() }, '-',
-      { label: '✕ Zeile löschen', onClick: () => pm.table.deleteRow() },
-      { label: '✕ Spalte löschen', onClick: () => pm.table.deleteColumn() },
-      { label: '🗑 Tabelle löschen', onClick: () => pm.table.deleteTable() },
+      { label: '⊟ Zellen teilen …', onClick: askSplit },
+      '-',
+      { label: '⇤ Ausrichtung', submenu: [
+        { label: check(!at.node.attrs.position, 'Links'), onClick: () => pm.tablePosition(at.pos, '') },
+        { label: check(at.node.attrs.position === 'center', 'Mitte'), onClick: () => pm.tablePosition(at.pos, 'center') },
+        { label: check(at.node.attrs.position === 'right', 'Rechts'), title: 'In Spalten: innerhalb der Spalte', onClick: () => pm.tablePosition(at.pos, 'right') },
+      ] },
+      { label: check(at.node.attrs.headerColumn === true, 'Kopfspalte'), title: 'Erste Spalte als Kopf – fett und hinterlegt, wie die Kopfzeile', onClick: () => pm.toggleHeaderColumn(at.pos) },
+      { label: '▦ Tabelle', submenu: [
+        { label: '↑ Nach oben', onClick: () => pm.move(-1) },
+        { label: '↓ Nach unten', onClick: () => pm.move(1) },
+        { label: '⧉ Verdoppeln', onClick: () => pm.duplicate() },
+      ] },
+      ...(host.tableProps ? ['-', { label: '⚙ Eigenschaften …', onClick: tableDialog }] : []),
     ];
   };
   const menus = {

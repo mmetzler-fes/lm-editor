@@ -165,7 +165,9 @@ async function startModel(images, page) {
     if (own) return own;
   }
   const cells = [];
-  let y = 0;
+  // Abstand zum Seitenrand: sonst liegt der Dreh-Griff (↻ über der rechten oberen Ecke) außerhalb der Ansicht.
+  const MARGIN = 40;
+  let y = MARGIN;
   for (const [i, data] of datas.entries()) {
     const nat = await sizeOf(data);
     const w = images[i].widthPx || nat.w;
@@ -173,8 +175,8 @@ async function startModel(images, page) {
     const svg = svgTextOf(data);
     const own = svg && drawioModelOf(svg);
     const parts = svg && !own ? await svgParts(svg, { w, h }) : null;
-    if (parts) parts.forEach((p) => cells.push({ ...p, y: p.y + y }));
-    else cells.push({ src: data, x: 0, y, w, h });
+    if (parts) parts.forEach((p) => cells.push({ ...p, x: p.x + MARGIN, y: p.y + y }));
+    else cells.push({ src: data, x: MARGIN, y, w, h });
     y += h + 10;
   }
   return modelOf(cells, page);

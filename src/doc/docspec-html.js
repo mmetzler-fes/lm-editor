@@ -483,8 +483,8 @@ function blocksOf(parent, warnings, used = new Set()) {
   const close = () => { const prev = out[out.length - 1]; if (prev) prev._closed = true; };
   const spacer = () => {
     const prev = out[out.length - 1];
-    if (prev && prev.type === 'spacer') prev.lines += 1;
-    else out.push({ type: 'spacer', lines: 1 });
+    if (prev && prev.type === 'spacer' && prev._empty) prev.lines += 1;
+    else out.push({ type: 'spacer', lines: 1, _empty: true });
   };
 
   for (const el of parent.children) {
@@ -595,6 +595,13 @@ function blocksOf(parent, warnings, used = new Set()) {
     else if (el.children.length) out.push(...blocksOf(el, warnings, used));
     else pushText(cleanText(inline(el, [], warnings)));
     if (out.length && out[out.length - 1].type !== 'text') close();
+  }
+  // Ein einzelner leerer Absatz ist in Writer meist nur Abstand, kein Schreibraum: erst ab zwei
+  // leeren Absätzen hintereinander entsteht ein Platz-Baustein (eine Linie aus <hr> bleibt).
+  for (let i = out.length - 1; i >= 0; i--) {
+    if (out[i].type !== 'spacer' || !out[i]._empty) continue;
+    if (out[i].lines < 2) out.splice(i, 1);
+    else delete out[i]._empty;
   }
   // Leerraum am Anfang und Ende ist im Dokument bedeutungslos.
   while (out[0]?.type === 'spacer') out.shift();

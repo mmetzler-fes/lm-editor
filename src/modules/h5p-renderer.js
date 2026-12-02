@@ -1880,13 +1880,8 @@ export class H5pRenderer {
         // (views/quiz.js). Jedes läuft in einem eigenen <form> – so stören sich
         // gleichnamige Optionsfelder zweier Quizze nicht.
         if (typeof options.embedModule === 'function') {
-          div.querySelectorAll('.ds-quiz[data-module]').forEach((box) => {
-            const emb = options.embedModule(box.dataset.module);
+          const mount = (box, emb) => {
             const hint = box.querySelector('.ds-quiz-hint');
-            if (!emb) {
-              if (hint) hint.textContent = options.embedMissingText || 'Dieses Quiz ist gerade nicht freigegeben.';
-              return;
-            }
             hint?.remove();
             let embContent = emb.content || {};
             if (typeof embContent === 'string') { try { embContent = JSON.parse(embContent); } catch (_) { embContent = {}; } }
@@ -1898,6 +1893,18 @@ export class H5pRenderer {
             box.classList.add('ds-quiz-live');
             box.appendChild(slot);
             quizSizeControl(box, slot, emb.id, quizPreset(box, spec, emb.type));
+          };
+          div.querySelectorAll('.ds-quiz[data-module]').forEach((box) => {
+            const emb = options.embedModule(box.dataset.module);
+            if (emb) { mount(box, emb); return; }
+            const hint = box.querySelector('.ds-quiz-hint');
+            const missing = () => { if (hint) hint.textContent = options.embedMissingText || 'Dieses Quiz ist gerade nicht freigegeben.'; };
+            // Quiz aus einem anderen Lernthema (Verweis): Der Gastgeber holt es nach, wenn er darf (Lehrkraft).
+            if (!this.host.loadEmbedded) { missing(); return; }
+            if (hint) hint.textContent = 'Quiz wird geladen …';
+            Promise.resolve(this.host.loadEmbedded(box.dataset.module, options)).then((found) => {
+              if (found && box.isConnected && !box.querySelector('.ds-quiz-slot')) mount(box, found); else if (!found) missing();
+            }, missing);
           });
         }
         // Ausführbares Python (Code-Block mit run): Eingabe, ▶ und Ausgabe liefert der Gastgeber.

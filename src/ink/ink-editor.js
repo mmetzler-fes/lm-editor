@@ -1330,6 +1330,12 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       entries.push({ icon: icon('inked'), label: `${name} mit Beschriftung`, onClick: () => printPaper({ solutions: sol, ink: true }) });
       entries.push({ icon: icon('print'), label: name, onClick: () => printPaper({ solutions: sol, ink: false }) });
     }
+    // Weitere Dateien vom Gastgeber (`paper.files`: [{ label, title?, onClick }]), z. B. .zlm für den lm-editor.
+    const files = Array.isArray(paper?.files) ? paper.files : [];
+    if (files.length) {
+      entries.push('-', { heading: 'Als Datei' });
+      for (const f of files) entries.push({ icon: icon('save'), label: f.label, hint: f.title, onClick: () => f.onClick() });
+    }
     showContextMenu(r.left, r.bottom + 4, entries);
   });
   $('.ink-ruler-toggle').addEventListener('click', () => {

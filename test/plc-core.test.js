@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hmiSvg, hmiFromDb, plcDefault, plcCompile, plcInit, plcCycle, plcErrorText, plcCallTree, fupToScl, fupSvg, plcParse, plcTime, plcOverviewSvg, plcNewBlock } from '../src/labs/plc-core.js';
+import { plcResume, hmiSvg, hmiFromDb, plcDefault, plcCompile, plcInit, plcCycle, plcErrorText, plcCallTree, fupToScl, fupSvg, plcParse, plcTime, plcOverviewSvg, plcNewBlock } from '../src/labs/plc-core.js';
 import { labDefault, labSvg, labValidate, LAB_NAMES } from '../src/labs/lab-core.js';
 import { plantInit, plantStep, plantInputs, plantExample } from '../src/labs/plant-core.js';
 
@@ -226,13 +226,31 @@ test('Beobachten: Werte je SCL-Zeile, Haltepunkt, FUP-Werte über Hilfsvariablen
   assert.deepEqual(tr[1]['#a'], [1, 'INT']);
   assert.ok(!tr[3] && tr[5]); // ELSE-Zweig lief
   assert.deepEqual(tr[5]['#q'], [false, 'BOOL']);
+  // Haltepunkt in Zeile 3: echtes Anhalten mitten im Zyklus
   rt.breaks = new Set(['fb1|f1|3']);
+  plcCycle(st, rt, prog, {}, 50); // a = 2 → ELSE, kein Halt
+  assert.ok(!rt.paused);
+  plcCycle(st, rt, prog, {}, 50); // a = 3 → hält vor Zeile 3
+  assert.equal(rt.paused.line, 3);
+  assert.equal(rt.dbs.DB1.q, false); // Zeile 3 noch nicht ausgeführt
+  assert.deepEqual(rt.traces.fb1.f1[1]['#a'], [3, 'INT']);
+  plcCycle(st, rt, prog, {}, 50); // läuft nicht weiter, solange angehalten
+  assert.equal(rt.cycle, 3);
+  assert.equal(plcResume(st, rt, 'step'), true); // Einzelschritt: Zeile 3 ist die letzte Anweisung → Zyklus fertig
+  assert.equal(rt.dbs.DB1.q, true);
+  rt.breaks = new Set();
+  while (rt.gen) plcResume(st, rt, 'cont');
+  assert.ok(!rt.paused);
+  // Einzelschritt von Anfang an: hält vor jeder Anweisung (Main, dann FB1)
+  rt.stepMode = 'into';
   plcCycle(st, rt, prog, {}, 50);
-  assert.ok(!rt.hit);
-  plcCycle(st, rt, prog, {}, 50);
-  assert.equal(rt.hit.line, 3);
-  assert.ok(rt.hitTrace.f1[1] && !rt.hitTrace.f1[3]?.['#q']); // Werte bis zur Zeile
-  assert.equal(rt.dbs.DB1.q, true); // der Zyklus lief zu Ende
+  assert.equal(rt.paused.key, 'main');
+  plcResume(st, rt, 'step');
+  assert.deepEqual([rt.paused.key, rt.paused.line], ['fb1', 1]);
+  plcResume(st, rt, 'step');
+  assert.deepEqual([rt.paused.key, rt.paused.line], ['fb1', 2]);
+  plcResume(st, rt, 'cont');
+  assert.ok(!rt.gen && rt.dbs.DB1.a === 4);
   // FUP: Pfad → Hilfsvariable, Wert im Speicher des letzten Aufrufs
   const fb = st.blocks[1];
   fb.nets = [{ id: 'g', lang: 'FUP', rungs: [{ id: 'r', src: { box: { op: 'AND', ins: [{ var: '#x' }, { var: '#y', neg: true }] } }, coils: [{ op: '=', var: '#q' }] }] }];
@@ -263,4 +281,29 @@ test('HMI-Bild: Zeichnen, Übernahme der ersten Fassung', () => {
   assert.match(svg, />2<\/text>/);
   const old = { vars: { static: [{ name: 'xS', type: 'BOOL', hmi: 'button', comment: 'Start' }, { name: 'iN', type: 'INT', hmi: 'display' }] } };
   assert.deepEqual(hmiFromDb(old).items.map((i) => [i.type, i.var]), [['button', 'xS'], ['display', 'iN']]);
+});
+
+test('ARRAY und PLC-Datentyp (STRUCT): deklarieren, Index, Schleife, Grenzen, Kopie', () => {
+  const st = prog1([
+    'FOR #i := 1 TO 5 DO', '  #werte[#i] := #i * #i;', 'END_FOR;',
+    '#summe := 0;', 'FOR #i := 1 TO 5 DO #summe := #summe + #werte[#i]; END_FOR;',
+    '#motor.xEin := #summe > 50;', '#motor.rSoll := INT_TO_REAL(#summe) / 2.0;',
+    '#liste[2].iNr := 7;', '#kopie := #motor;', '#kopie.iNr := 1;',
+  ].join('\n'), { stat: [V('werte', 'ARRAY[1..5] OF INT'), V('i', 'INT'), V('summe', 'INT'), V('motor', 'UDT_Motor'), V('kopie', 'UDT_Motor'), V('liste', 'ARRAY[0..3] OF UDT_Motor')],
+  fcs: [{ id: 'u1', type: 'UDT', name: 'UDT_Motor', no: 1, vars: { fields: [V('xEin', 'BOOL'), V('rSoll', 'REAL'), V('iNr', 'INT', '0')] } }] });
+  const db = run(st).dbs.DB1;
+  assert.deepEqual(db.werte, [1, 4, 9, 16, 25]);
+  assert.equal(db.summe, 55);
+  assert.deepEqual(db.motor, { xEin: true, rSoll: 27.5, iNr: 0 });
+  assert.equal(db.kopie.iNr, 1);
+  assert.equal(db.liste[2].iNr, 7);
+  assert.match(errs(prog1('#werte[6] := 1;', { stat: [V('werte', 'ARRAY[1..5] OF INT')] }))[0], /außerhalb \[1\.\.5\]/);
+  assert.match(errs(prog1('#x := #werte;', { stat: [V('werte', 'ARRAY[1..5] OF INT'), V('x', 'INT')] }))[0], /passt nicht/);
+  // Laufzeit: Index außerhalb
+  const st2 = prog1('#i := #i + 3;\n#werte[#i] := 1;', { stat: [V('werte', 'ARRAY[1..5] OF INT'), V('i', 'INT')] });
+  const p2 = plcCompile(st2);
+  const rt2 = plcInit(st2);
+  plcCycle(st2, rt2, p2, {}, 50);
+  plcCycle(st2, rt2, p2, {}, 50);
+  assert.match(rt2.error, /Index 6 liegt außerhalb/);
 });

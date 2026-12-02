@@ -41,8 +41,9 @@ export const PLC_SECTIONS = {
   FB: ['input', 'output', 'inout', 'static', 'temp', 'const'],
   FC: ['input', 'output', 'inout', 'temp', 'const'],
   DB: ['static'],
+  UDT: ['fields'],
 };
-export const PLC_SECTION_LABEL = { input: 'Input', output: 'Output', inout: 'InOut', static: 'Static', temp: 'Temp', const: 'Constant' };
+export const PLC_SECTION_LABEL = { input: 'Input', output: 'Output', inout: 'InOut', static: 'Static', temp: 'Temp', const: 'Constant', fields: 'Struktur' };
 export const PLC_HMI_KINDS = [['button', 'Taster'], ['switch', 'Schalter'], ['lamp', 'Lampe'], ['input', 'Eingabe'], ['display', 'Anzeige']];
 const MAX_LOOP = 100000;
 const MAX_DEPTH = 16;
@@ -108,6 +109,12 @@ export function plcTimeText(ms) {
 /** Anzeige eines Werts (Beobachten). */
 export function plcShow(t, v) {
   if (v === undefined || v === null) return '–';
+  if (Array.isArray(v)) {
+    const a = parseArr(t);
+    const items = v.slice(0, 8).map((x) => plcShow(a?.of, x));
+    return `[${items.join(', ')}${v.length > 8 ? ', …' : ''}]`;
+  }
+  if (typeof v === 'object') return `{${Object.entries(v).filter(([k]) => !k.startsWith('__')).slice(0, 6).map(([k, x]) => `${k}=${plcShow(typeof x === 'boolean' ? 'BOOL' : '', x)}`).join(', ')}}`;
   if (t === 'BOOL') return v ? 'TRUE' : 'FALSE';
   if (t === 'TIME') return plcTimeText(v);
   if (t === 'REAL') return Number.isInteger(v) ? `${v}.0` : String(Math.round(v * 1e6) / 1e6);
@@ -166,13 +173,25 @@ function fbIface(st, type) {
   for (const sec of ['input', 'output', 'inout', 'static']) for (const v of plcVars(fb, sec)) if (v.name) m.set(lc(v.name), { name: String(v.name).trim(), sec, type: normType(st, v.type) });
   return m;
 }
-/** Typname vereinheitlichen: Grundtypen und Bibliotheksbausteine groß, eigene FB mit ihrem Namen. */
+const ARR_RE = /^ARRAY\s*\[\s*(-?\d+)\s*\.\.\s*(-?\d+)\s*\]\s*OF\s+(.+)$/i;
+/** ARRAY[lo..hi] OF T → { lo, hi, of } (sonst null). */
+export function parseArr(t) {
+  const m = ARR_RE.exec(String(t ?? '').trim());
+  return m ? { lo: Number(m[1]), hi: Number(m[2]), of: m[3].trim() } : null;
+}
+/** PLC-Datentyp (UDT, Struktur) zu einem Typnamen. */
+export const plcUdt = (st, t) => { const b = plcBlockByName(st, String(t ?? '').trim().replace(/^"|"$/g, '')); return b?.type === 'UDT' ? b : null; };
+/** Feld oder Struktur (keine Instanz, kein Grundtyp). */
+const isComposite = (st, t) => !!parseArr(t) || !!plcUdt(st, t);
+/** Typname vereinheitlichen: Grundtypen und Bibliotheksbausteine groß, eigene FB/UDT mit ihrem Namen, ARRAY[lo..hi] OF T. */
 function normType(st, t) {
   const s = String(t ?? '').trim();
   const up = s.toUpperCase();
   if (PLC_ELEM.includes(up) || PLC_STD_FB[up]) return up;
-  const fb = plcBlockByName(st, s.replace(/^"|"$/g, ''));
-  return fb?.type === 'FB' ? fb.name : s;
+  const a = parseArr(s);
+  if (a) return `ARRAY[${a.lo}..${a.hi}] OF ${normType(st, a.of)}`;
+  const b = plcBlockByName(st, s.replace(/^"|"$/g, ''));
+  return b?.type === 'FB' || b?.type === 'UDT' ? b.name : s;
 }
 
 /** Neue Instanz eines FB (Werte aller Ein-/Ausgänge und Statics, Multiinstanzen verschachtelt). */
@@ -196,6 +215,21 @@ function makeInstance(st, type, depth = 0) {
 }
 function makeValue(st, t, init, depth = 0) {
   if (PLC_ELEM.includes(t)) return plcInitValue(t, init);
+  const a = parseArr(t);
+  if (a) {
+    const n = Math.max(0, Math.min(10000, a.hi - a.lo + 1));
+    // Startwert: eine Zahl für alle oder Liste „1, 2, 3“
+    const list = String(init ?? '').replace(/^\[|\]$/g, '').split(',').map((x) => x.trim()).filter(Boolean);
+    const of = normType(st, a.of);
+    return Array.from({ length: n }, (_, i) => makeValue(st, of, list.length > 1 ? list[i] : list[0], depth + 1));
+  }
+  const u = plcUdt(st, t);
+  if (u) {
+    const o = {};
+    if (depth > MAX_DEPTH) return o;
+    for (const v of plcVars(u, 'fields')) if (v.name) o[String(v.name).trim()] = makeValue(st, normType(st, v.type), v.init, depth + 1);
+    return o;
+  }
   return makeInstance(st, t, depth);
 }
 
@@ -295,12 +329,19 @@ export function plcParse(src) {
     const x = next();
     if (!['id', 'lid', 'gid'].includes(x.k)) { p--; fail('Variable'); }
     let node = { k: 'name', name: x.v, local: x.k === 'lid', quoted: x.k === 'gid', line: x.line };
-    while (is('op', '.') && ['id', 'gid', 'lid'].includes(peek(1).k)) {
-      next();
-      const f = next();
-      node = { k: 'field', obj: node, field: f.v, line: f.line };
+    for (;;) {
+      if (is('op', '.') && ['id', 'gid', 'lid'].includes(peek(1).k)) {
+        next();
+        const f = next();
+        node = { k: 'field', obj: node, field: f.v, line: f.line };
+      } else if (is('op', '[')) {
+        const l = next().line;
+        const idx = expr();
+        if (is('op', ',')) throw new PlcError('Mehrdimensionale Felder gibt es hier nicht – ARRAY OF ARRAY verwenden: #a[i][j]', peek().line);
+        expect('op', ']', '„]“');
+        node = { k: 'index', obj: node, idx, line: l };
+      } else break;
     }
-    if (is('op', '[')) throw new PlcError('Felder (ARRAY) gibt es hier noch nicht', peek().line);
     return node;
   }
   function args() {
@@ -563,7 +604,7 @@ function checkRef(node, ctx, write) {
   const { st, scope } = ctx;
   const chain = [];
   let n = node;
-  while (n.k === 'field') { chain.unshift(n.field); n = n.obj; }
+  while (n.k === 'field' || n.k === 'index') { chain.unshift(n.k === 'field' ? n.field : { idx: n.idx }); n = n.obj; }
   if (n.k !== 'name') throw new PlcError('Variable erwartet', node.line);
   let ref;
   const loc = !n.quoted ? scope.get(lc(n.name)) : null;
@@ -593,6 +634,7 @@ function checkRef(node, ctx, write) {
       ref = { root: 'db', db: db.name, path: [], type: db.of ? normType(st, db.of) : null, show: `"${db.name}"` };
       if (!db.of) {
         const f = chain.shift();
+        if (typeof f !== 'string') throw new PlcError(`"${db.name}" ist kein Feld – Variable angeben: "${db.name}".Name`, node.line);
         const v = plcVars(db, 'static').find((x) => lc(x.name) === lc(f));
         if (!v) throw new PlcError(`"${db.name}".${f} gibt es nicht`, node.line);
         ref.path = [String(v.name).trim()];
@@ -605,8 +647,24 @@ function checkRef(node, ctx, write) {
       throw new PlcError(n.quoted ? `"${n.name}" gibt es nicht (weder PLC-Variable noch Datenbaustein)` : `${n.name} ist unbekannt – #${n.name} (lokal) oder "${n.name}" (PLC-Variable) deklarieren`, node.line);
     }
   }
-  // Felder einer Instanz (Multiinstanz, Instanz-DB, Bibliotheksbaustein)
+  // Felder einer Instanz (Multiinstanz, Instanz-DB, Bibliotheksbaustein), Strukturen (UDT), Feldelemente
   for (const f of chain) {
+    if (typeof f !== 'string') {
+      const a = parseArr(ref.type);
+      if (!a) throw new PlcError(`${ref.show} ist kein Feld (ARRAY) – [ ] geht hier nicht`, node.line);
+      const it = checkExpr(f.idx, ctx);
+      if (!isInt(it)) throw new PlcError(`${ref.show}[…]: Index muss eine Ganzzahl sein, nicht ${it}`, node.line);
+      if (f.idx.k === 'lit' && (f.idx.v < a.lo || f.idx.v > a.hi)) throw new PlcError(`${ref.show}[${f.idx.v}]: Index außerhalb [${a.lo}..${a.hi}]`, node.line);
+      ref = { ...ref, path: [...ref.path, { e: f.idx, lo: a.lo, hi: a.hi }], dyn: true, type: normType(st, a.of), show: `${ref.show}[${f.idx.k === 'lit' ? f.idx.v : '…'}]`, fb: false, std: false };
+      continue;
+    }
+    const u = plcUdt(st, ref.type);
+    if (u) {
+      const v = plcVars(u, 'fields').find((x) => lc(x.name) === lc(f));
+      if (!v) throw new PlcError(`${ref.show}.${f} gibt es nicht – ${u.name} hat ${plcVars(u, 'fields').map((x) => x.name).join(', ')}`, node.line);
+      ref = { ...ref, path: [...ref.path, String(v.name).trim()], type: normType(st, v.type), show: `${ref.show}.${v.name}`, fb: false, std: false };
+      continue;
+    }
     const iface = fbIface(st, ref.type);
     if (!iface) throw new PlcError(`${ref.show} hat keine Felder (.${f})`, node.line);
     const v = iface.get(lc(f));
@@ -617,7 +675,7 @@ function checkRef(node, ctx, write) {
   if (!chain.length && ref.root !== 'tag') {
     const up = String(ref.type).toUpperCase();
     if (PLC_STD_FB[up]) ref.std = true;
-    else if (!PLC_ELEM.includes(up) && up !== 'ANYINT') ref.fb = true;
+    else if (!PLC_ELEM.includes(up) && up !== 'ANYINT' && !isComposite(st, ref.type)) ref.fb = true;
   }
   if (write && ref.sec === 'const') throw new PlcError(`${ref.show} ist eine Konstante`, node.line);
   return ref;
@@ -630,7 +688,7 @@ export function tagType(tag) {
 function checkExpr(e, ctx) {
   switch (e.k) {
     case 'lit': e.t = e.lt; return e.t;
-    case 'name': case 'field': {
+    case 'name': case 'field': case 'index': {
       const r = checkRef(e, ctx, false);
       if (r.fb || r.std) throw new PlcError(`${r.show} ist eine Instanz – einen Ausgang lesen, z. B. ${r.show}.Q`, e.line);
       e.ref = r;
@@ -659,6 +717,7 @@ function checkExpr(e, ctx) {
         return e.t;
       }
       if (['=', '<>', '<', '>', '<=', '>='].includes(op)) {
+        if (isComposite(ctx.st, a) || isComposite(ctx.st, b)) throw new PlcError('Felder und Strukturen lassen sich nicht als Ganzes vergleichen – einzelne Elemente vergleichen', e.line);
         const ok = (isNum(a) && isNum(b)) || (a === b && a !== null) || (a === 'TIME' && b === 'TIME');
         if (!ok) throw new PlcError(`Vergleich ${a} ${op} ${b} geht nicht – beide Seiten brauchen denselben Typ`, e.line);
         if (a === 'BOOL' && !['=', '<>'].includes(op)) throw new PlcError(`BOOL lässt sich nur mit = oder <> vergleichen`, e.line);
@@ -1011,7 +1070,16 @@ function blockScope(st, b, errors) {
       if (!ID_RE.test(name) || ID_RE.exec(name)[0] !== name) { errors.push({ decl: true, msg: `${b.name}: Name „${name}“ – nur Buchstaben, Ziffern, _` }); continue; }
       if (scope.has(lc(name))) { errors.push({ decl: true, msg: `${b.name}: #${name} doppelt deklariert` }); continue; }
       const type = normType(st, v.type);
-      if (!PLC_ELEM.includes(type)) {
+      const arr = parseArr(type);
+      if (arr) {
+        const base = parseArr(type) && (() => { let t = type; while (parseArr(t)) t = normType(st, parseArr(t).of); return t; })();
+        if (arr.hi < arr.lo) errors.push({ decl: true, msg: `${b.name}: #${name} – ARRAY[${arr.lo}..${arr.hi}]: Obergrenze kleiner als Untergrenze` });
+        else if (arr.hi - arr.lo >= 10000) errors.push({ decl: true, msg: `${b.name}: #${name} – höchstens 10000 Elemente` });
+        if (!PLC_ELEM.includes(base) && !plcUdt(st, base)) errors.push({ decl: true, msg: `${b.name}: #${name} – ARRAY OF ${base}: nur Grundtypen und PLC-Datentypen (UDT)` });
+      } else if (plcUdt(st, type)) {
+        if (lc(type) === lc(b.name)) errors.push({ decl: true, msg: `${b.name}: #${name} – ein PLC-Datentyp kann sich nicht selbst enthalten` });
+      } else if (!PLC_ELEM.includes(type)) {
+        if (b.type === 'UDT') { errors.push({ decl: true, msg: `${b.name}: ${name} – im PLC-Datentyp nur Grundtypen, ARRAY und PLC-Datentypen` }); scope.set(lc(name), { name, sec, type, init: v.init }); continue; }
         const multi = PLC_STD_FB[type] || plcBlockByName(st, type)?.type === 'FB';
         if (!multi) errors.push({ decl: true, msg: `${b.name}: Datentyp „${v.type || '–'}“ von #${name} gibt es nicht` });
         else if (b.type !== 'FB' || sec !== 'static') errors.push({ decl: true, msg: `${b.name}: #${name} (${type}) – Zeitglieder, Zähler und FB-Instanzen nur im FB unter Static (Multiinstanz)` });
@@ -1047,6 +1115,13 @@ export function plcCompile(st) {
   }
   if (!plcMain(st)) errors.push({ block: null, msg: 'Main [OB1] fehlt' });
   for (const b of plcBlocks(st)) {
+    if (b.type === 'UDT') {
+      const declErrors = [];
+      blockScope(st, b, declErrors);
+      for (const e of declErrors) errors.push({ block: b.id, msg: e.msg });
+      if (!plcVars(b, 'fields').length) errors.push({ block: b.id, msg: `${b.name}: PLC-Datentyp ohne Elemente` });
+      continue;
+    }
     if (b.type === 'DB') {
       if (b.of) {
         const fb = plcBlockByName(st, b.of);
@@ -1082,7 +1157,7 @@ export function plcCompile(st) {
         ctx.errors.push({ net: net.id, line: e.line, rung: ctx.rungOf?.(e.line), msg: e.message });
       }
       for (const e of ctx.errors) errors.push({ block: b.id, ...e, msg: String(e.msg).replace(/\bANYINT\b/g, 'Ganzzahl') });
-      return { id: net.id, stmts };
+      return { id: net.id, lang: net.lang === 'FUP' ? 'FUP' : 'SCL', stmts };
     });
     blocks.set(lc(b.name), { block: b, nets, calls, scope, maps });
   }
@@ -1124,9 +1199,14 @@ export function plcInit(st) {
 
 class Jump { constructor(kind) { this.kind = kind; } }
 
-/** Ein Zyklus: Eingänge übernehmen, Main [OB1] bearbeiten. `inputs`: Name → Wert der Eingänge (Anlage, Taster). */
+/**
+ * Ein Zyklus: Eingänge übernehmen, Main [OB1] bearbeiten. `inputs`: Name → Wert der Eingänge (Anlage, Taster).
+ * Debug: Hält der Zyklus an einem Haltepunkt (rt.breaks) oder im Einzelschritt (rt.stepMode = 'into'), steht
+ * er mitten im Zyklus: rt.paused = { key, block, net, line, fup } – weiter mit plcResume. Die Ausgänge sind dann
+ * so, wie das Programm sie bis zu dieser Anweisung geschrieben hat; die Anlage soll bis zum Ende warten.
+ */
 export function plcCycle(st, rt, prog, inputs, dt) {
-  if (rt.error) return rt;
+  if (rt.error || rt.gen) return rt;
   if (!prog?.ok) { rt.error = prog?.errors?.length ? plcErrorText(st, prog.errors[0]) : 'Programm fehlerhaft'; return rt; }
   rt.t += dt;
   rt.cycle++;
@@ -1135,17 +1215,41 @@ export function plcCycle(st, rt, prog, inputs, dt) {
     const n = String(x.name).trim();
     if (n in inputs) rt.tags[n] = plcCoerce(tagType(x), inputs[n]);
   }
-  const main = plcMain(st);
-  const cb = prog.blocks.get(lc(main.name));
+  rt.traces = {};
+  rt.dbg = !!(rt.breaks?.size || rt.stepMode);
+  rt.gen = cycleGen(st, rt, prog);
+  drive(rt);
+  return rt;
+}
+
+/** Angehaltenen Zyklus fortsetzen: mode 'step' = bis zur nächsten Anweisung, sonst bis zum nächsten Haltepunkt bzw. Ende. Liefert true, wenn der Zyklus fertig ist. */
+export function plcResume(st, rt, mode = 'cont') {
+  if (!rt?.gen) return true;
+  rt.stepMode = mode === 'step' ? 'into' : null;
+  rt.dbg = !!(rt.breaks?.size || rt.stepMode);
+  return drive(rt);
+}
+
+function drive(rt) {
   try {
-    const frame = { mem: {}, io: {}, block: main, depth: 0 };
-    initTemps(st, main, frame.mem);
-    runBlock(st, rt, prog, cb, frame);
+    const r = rt.gen.next();
+    if (!r.done) { rt.paused = r.value; return false; }
   } catch (e) {
     if (e instanceof PlcError) rt.error = e.message;
-    else if (e instanceof Jump) { /* RETURN */ } else throw e;
+    else if (!(e instanceof Jump)) { rt.gen = null; rt.paused = null; throw e; }
   }
-  return rt;
+  rt.gen = null;
+  rt.paused = null;
+  rt.stepMode = null;
+  return true;
+}
+
+function* cycleGen(st, rt, prog) {
+  const main = plcMain(st);
+  const cb = prog.blocks.get(lc(main.name));
+  const frame = { mem: {}, io: {}, block: main, depth: 0 };
+  initTemps(st, main, frame.mem);
+  yield* runBlock(st, rt, prog, cb, frame);
 }
 
 function initTemps(st, b, mem) {
@@ -1153,21 +1257,26 @@ function initTemps(st, b, mem) {
 }
 
 /**
- * Beobachten (Debug): rt.snap[Baustein] = Speicher seines letzten Aufrufs (FUP-Farben); für den Baustein
- * rt.watch (klein geschrieben) schreibt der Zyklus je Netzwerk und Zeile die gelesenen und geschriebenen Werte
- * mit: rt.trace[Netz][Zeile] = { Name: [Wert, Typ] } (Zeile ohne Werte = ausgeführt). Haltepunkte:
- * rt.breaks (Set „baustein|netz|zeile“) – beim ersten Treffer rt.hit und rt.hitTrace (Werte bis dahin).
+ * Beobachten (Debug): rt.snap[Baustein] = Speicher seines letzten Aufrufs (FUP-Farben); der Baustein rt.watch
+ * (klein geschrieben) – im Debug alle – schreibt je Netzwerk und Zeile die gelesenen und geschriebenen Werte mit:
+ * rt.traces[Baustein][Netz][Zeile] = { Name: [Wert, Typ] } (Zeile ohne Werte = ausgeführt).
  */
-function runBlock(st, rt, prog, cb, frame) {
+function* runBlock(st, rt, prog, cb, frame) {
   const key = lc(cb.block.name);
   (rt.snap ||= {})[key] = frame.mem;
-  frame.tr = rt.watch && rt.watch === key ? {} : null;
-  if (frame.tr) rt.trace = frame.tr;
+  frame.key = key;
+  frame.tr = rt.watch === key || rt.dbg ? {} : null;
+  if (frame.tr) {
+    (rt.traces ||= {})[key] = frame.tr;
+    if (rt.watch === key) rt.trace = frame.tr;
+  }
   for (const net of cb.nets) {
     frame.net = net.id;
+    frame.fup = net.lang === 'FUP';
+    frame.netStop = false;
     frame.bp = `${key}|${net.id}|`;
     try {
-      execList(st, rt, prog, net.stmts, frame);
+      yield* execList(st, rt, prog, net.stmts, frame);
     } catch (e) {
       if (e instanceof Jump && e.kind === 'ret') return;
       throw e;
@@ -1175,15 +1284,27 @@ function runBlock(st, rt, prog, cb, frame) {
   }
 }
 
+/** Pfad eines Verweises mit ausgerechneten Feldindizes (ARRAY). */
+function* pathOf(st, rt, prog, ref, frame) {
+  if (!ref.dyn) return ref.path;
+  const out = [];
+  for (const p of ref.path) {
+    if (typeof p === 'string') { out.push(p); continue; }
+    const i = yield* evalE(st, rt, prog, p.e, frame);
+    if (i < p.lo || i > p.hi) throw new PlcError(`${ref.show}: Index ${i} liegt außerhalb [${p.lo}..${p.hi}]`, p.e.line);
+    out.push(i - p.lo);
+  }
+  return out;
+}
 /** Verweis zur Laufzeit → [Objekt, Schlüssel]. */
-function locate(rt, ref, frame) {
+function locate(rt, ref, frame, path0 = ref.path) {
   let o;
-  let path = ref.path;
-  if (ref.root === 'tag') return [rt.tags, ref.path[0]];
+  let path = path0;
+  if (ref.root === 'tag') return [rt.tags, path[0]];
   if (ref.root === 'db') o = rt.dbs[ref.db];
   else if (ref.root === 'io') {
-    const base = frame.io[ref.path[0]];
-    if (!base) throw new PlcError(`InOut ${ref.path[0]} ist nicht beschaltet`);
+    const base = frame.io[path[0]];
+    if (!base) throw new PlcError(`InOut ${path[0]} ist nicht beschaltet`);
     if (path.length === 1) return base;
     o = base[0][base[1]];
     path = path.slice(1);
@@ -1195,81 +1316,92 @@ function locate(rt, ref, frame) {
   }
   return [o, path[path.length - 1]];
 }
-const getRef = (rt, ref, frame) => { const [o, k] = locate(rt, ref, frame); return o[k]; };
-const setRef = (rt, ref, frame, v) => { const [o, k] = locate(rt, ref, frame); o[k] = plcCoerce(ref.type, v); };
+/** Wert ablegen: Felder und Strukturen als Kopie. */
+const store = (t, v) => (v && typeof v === 'object' ? clone(v) : plcCoerce(t, v));
+function* getR(st, rt, prog, ref, frame) { const [o, k] = locate(rt, ref, frame, yield* pathOf(st, rt, prog, ref, frame)); return o[k]; }
+function* setR(st, rt, prog, ref, frame, v) { const [o, k] = locate(rt, ref, frame, yield* pathOf(st, rt, prog, ref, frame)); o[k] = store(ref.type, v); }
 
-function execList(st, rt, prog, list, frame) {
-  for (const s of list) execStmt(st, rt, prog, s, frame);
+function* execList(st, rt, prog, list, frame) {
+  for (const s of list) yield* execStmt(st, rt, prog, s, frame);
 }
 function trace(frame, line, show, v, t) {
   const n = (frame.tr[frame.net] ||= {});
   const l = (n[line] ||= {});
-  if (show !== undefined) l[show] = [v, t];
+  if (show !== undefined) l[show] = [v && typeof v === 'object' ? clone(v) : v, t];
 }
-function execStmt(st, rt, prog, s, frame) {
-  if (frame.tr) trace(frame, s.line);
-  if (rt.breaks?.size && !rt.hit && frame.bp && rt.breaks.has(frame.bp + s.line)) {
-    rt.hit = { key: frame.bp + s.line, net: frame.net, line: s.line, cycle: rt.cycle };
-    rt.hitTrace = frame.tr ? JSON.parse(JSON.stringify(frame.tr)) : null;
+function* execStmt(st, rt, prog, s, frame) {
+  if (rt.dbg) {
+    const bp = !frame.fup && frame.bp && rt.breaks?.has(frame.bp + s.line);
+    const step = rt.stepMode && !(frame.fup && frame.netStop);
+    if (bp || step) {
+      if (frame.fup) frame.netStop = true;
+      rt.stepMode = null;
+      yield { key: frame.key, block: frame.block?.name, net: frame.net, line: s.line, fup: !!frame.fup, bp: !!bp };
+    }
   }
+  if (frame.tr) trace(frame, s.line);
   switch (s.k) {
-    case 'set':
-      setRef(rt, s.ref, frame, convertTo(s.ref.type, evalE(st, rt, prog, s.e, frame), s.e.t));
-      if (frame.tr) trace(frame, s.line, s.ref.show, getRef(rt, s.ref, frame), s.ref.type);
+    case 'set': {
+      const v = yield* evalE(st, rt, prog, s.e, frame);
+      yield* setR(st, rt, prog, s.ref, frame, convertTo(s.ref.type, v, s.e.t));
+      if (frame.tr) trace(frame, s.line, s.ref.show, yield* getR(st, rt, prog, s.ref, frame), s.ref.type);
       return;
+    }
     case 'if':
-      for (const a of s.arms) if (evalE(st, rt, prog, a.c, frame)) { execList(st, rt, prog, a.body, frame); return; }
-      if (s.els) execList(st, rt, prog, s.els, frame);
+      for (const a of s.arms) if (yield* evalE(st, rt, prog, a.c, frame)) { yield* execList(st, rt, prog, a.body, frame); return; }
+      if (s.els) yield* execList(st, rt, prog, s.els, frame);
       return;
     case 'case': {
-      const v = evalE(st, rt, prog, s.e, frame);
-      for (const a of s.arms) if (a.ranges.some(([lo, hi]) => v >= lo && v <= hi)) { execList(st, rt, prog, a.body, frame); return; }
-      if (s.els) execList(st, rt, prog, s.els, frame);
+      const v = yield* evalE(st, rt, prog, s.e, frame);
+      for (const a of s.arms) if (a.ranges.some(([lo, hi]) => v >= lo && v <= hi)) { yield* execList(st, rt, prog, a.body, frame); return; }
+      if (s.els) yield* execList(st, rt, prog, s.els, frame);
       return;
     }
     case 'for': {
-      const from = evalE(st, rt, prog, s.from, frame);
-      const to = evalE(st, rt, prog, s.to, frame);
-      const by = s.by ? evalE(st, rt, prog, s.by, frame) : 1;
+      const from = yield* evalE(st, rt, prog, s.from, frame);
+      const to = yield* evalE(st, rt, prog, s.to, frame);
+      const by = s.by ? yield* evalE(st, rt, prog, s.by, frame) : 1;
       if (!by) throw new PlcError('FOR mit BY 0 läuft endlos');
-      setRef(rt, s.ref, frame, from);
+      yield* setR(st, rt, prog, s.ref, frame, from);
       let n = 0;
-      while (by > 0 ? getRef(rt, s.ref, frame) <= to : getRef(rt, s.ref, frame) >= to) {
+      for (;;) {
+        const cur = yield* getR(st, rt, prog, s.ref, frame);
+        if (by > 0 ? cur > to : cur < to) break;
         if (++n > MAX_LOOP) throw new PlcError('Schleife läuft zu lange (Zykluszeit überschritten)');
-        try { execList(st, rt, prog, s.body, frame); } catch (e) {
+        try { yield* execList(st, rt, prog, s.body, frame); } catch (e) {
           if (e instanceof Jump && e.kind === 'exit') break;
           if (!(e instanceof Jump && e.kind === 'cont')) throw e;
         }
-        const nv = getRef(rt, s.ref, frame) + by;
+        const nv = (yield* getR(st, rt, prog, s.ref, frame)) + by;
         if (nv !== plcCoerce(s.ref.type, nv)) break; // Überlauf am Ende des Bereichs
-        setRef(rt, s.ref, frame, nv);
+        yield* setR(st, rt, prog, s.ref, frame, nv);
       }
       return;
     }
     case 'while': case 'repeat': {
       let n = 0;
       for (;;) {
-        if (s.k === 'while' && !evalE(st, rt, prog, s.c, frame)) break;
+        if (s.k === 'while' && !(yield* evalE(st, rt, prog, s.c, frame))) break;
         if (++n > MAX_LOOP) throw new PlcError('Schleife läuft zu lange (Zykluszeit überschritten)');
-        try { execList(st, rt, prog, s.body, frame); } catch (e) {
+        try { yield* execList(st, rt, prog, s.body, frame); } catch (e) {
           if (e instanceof Jump && e.kind === 'exit') break;
           if (!(e instanceof Jump && e.kind === 'cont')) throw e;
         }
-        if (s.k === 'repeat' && evalE(st, rt, prog, s.c, frame)) break;
+        if (s.k === 'repeat' && (yield* evalE(st, rt, prog, s.c, frame))) break;
       }
       return;
     }
     case 'exit': throw new Jump('exit');
     case 'cont': throw new Jump('cont');
     case 'ret': throw new Jump('ret');
-    case 'callst': doCall(st, rt, prog, s, frame); return;
+    case 'callst': yield* doCall(st, rt, prog, s, frame); return;
     default: throw new PlcError('Unbekannte Anweisung');
   }
 }
 
 /** Wert eines Ausdrucks vom Typ `from` für eine Variable vom Typ `to` (Erweiterung INT → DINT → REAL). */
 function convertTo(to, v, from) {
-  if (to === from) return v;
+  if (to === from || (v && typeof v === 'object')) return v;
   return plcCoerce(to, v);
 }
 function arith(t, v, line) {
@@ -1280,29 +1412,29 @@ function arith(t, v, line) {
   return v;
 }
 
-function evalE(st, rt, prog, e, frame) {
+function* evalE(st, rt, prog, e, frame) {
   switch (e.k) {
     case 'lit': return e.v;
-    case 'name': case 'field': {
-      const v = getRef(rt, e.ref, frame);
+    case 'name': case 'field': case 'index': {
+      const v = yield* getR(st, rt, prog, e.ref, frame);
       if (frame.tr && !/^#__/.test(e.ref.show)) trace(frame, e.line, e.ref.show, v, e.ref.type);
       return v;
     }
     case 'un': {
-      const a = evalE(st, rt, prog, e.a, frame);
+      const a = yield* evalE(st, rt, prog, e.a, frame);
       if (e.op === 'NOT') return e.t === 'BOOL' ? !a : arith(e.t, ~a);
       return arith(e.t, -a, e.line);
     }
     case 'bin': {
       const op = e.op;
       if (e.t === 'BOOL' && (op === 'AND' || op === 'OR')) {
-        const a = evalE(st, rt, prog, e.a, frame);
+        const a = yield* evalE(st, rt, prog, e.a, frame);
         if (op === 'AND' && !a) return false;
         if (op === 'OR' && a) return true;
-        return !!evalE(st, rt, prog, e.b, frame);
+        return !!(yield* evalE(st, rt, prog, e.b, frame));
       }
-      const a = evalE(st, rt, prog, e.a, frame);
-      const b = evalE(st, rt, prog, e.b, frame);
+      const a = yield* evalE(st, rt, prog, e.a, frame);
+      const b = yield* evalE(st, rt, prog, e.b, frame);
       switch (op) {
         case 'AND': return e.t === 'BOOL' ? !!(a && b) : arith(e.t, a & b);
         case 'OR': return e.t === 'BOOL' ? !!(a || b) : arith(e.t, a | b);
@@ -1327,8 +1459,12 @@ function evalE(st, rt, prog, e, frame) {
       }
     }
     case 'call': {
-      if (e.fn) return callFn(e, e.list.map((x) => evalE(st, rt, prog, x, frame)), e.list.map((x) => x.t));
-      return doCall(st, rt, prog, e, frame);
+      if (e.fn) {
+        const vals = [];
+        for (const x of e.list) vals.push(yield* evalE(st, rt, prog, x, frame));
+        return callFn(e, vals, e.list.map((x) => x.t));
+      }
+      return yield* doCall(st, rt, prog, e, frame);
     }
     default: throw new PlcError('Ausdruck');
   }
@@ -1372,11 +1508,12 @@ function callFn(e, v, ts) {
 }
 
 /** Aufruf von FB-Instanz, Bibliotheksbaustein oder FC. Liefert den Rückgabewert (FC) oder undefined. */
-function doCall(st, rt, prog, e, frame) {
+function* doCall(st, rt, prog, e, frame) {
   if ((frame.depth || 0) > MAX_DEPTH) throw new PlcError('Zu tiefe Aufrufe (ruft sich ein Baustein selbst auf?)', e.line);
-  const ins = e.bind.filter((b) => b.e).map((b) => [b, evalE(st, rt, prog, b.e, frame)]);
+  const ins = [];
+  for (const b of e.bind) if (b.e) ins.push([b, yield* evalE(st, rt, prog, b.e, frame)]);
   const io = {};
-  for (const b of e.bind) if (b.ref) io[b.p] = locate(rt, b.ref, frame);
+  for (const b of e.bind) if (b.ref) io[b.p] = locate(rt, b.ref, frame, yield* pathOf(st, rt, prog, b.ref, frame));
   let result;
   let src;
   if (e.fc) {
@@ -1386,15 +1523,15 @@ function doCall(st, rt, prog, e, frame) {
     for (const sec of ['input', 'output']) for (const v of plcVars(fc, sec)) if (v.name) mem[String(v.name).trim()] = makeValue(st, normType(st, v.type), v.init);
     initTemps(st, fc, mem);
     if (fc.ret && fc.ret !== 'VOID') mem.__ret = plcInitValue(fc.ret, 0);
-    for (const [b, v] of ins) mem[b.p] = convertTo(b.type, v, b.e.t);
-    runBlock(st, rt, prog, cb, { mem, io, block: fc, depth: (frame.depth || 0) + 1 });
+    for (const [b, v] of ins) mem[b.p] = store(b.type, convertTo(b.type, v, b.e.t));
+    yield* runBlock(st, rt, prog, cb, { mem, io, block: fc, depth: (frame.depth || 0) + 1 });
     src = mem;
     result = mem.__ret;
   } else {
-    const [o, k] = locate(rt, e.inst, frame);
+    const [o, k] = locate(rt, e.inst, frame, yield* pathOf(st, rt, prog, e.inst, frame));
     const inst = o[k];
     if (!inst || typeof inst !== 'object') throw new PlcError(`${e.inst.show}: Instanz fehlt`, e.line);
-    for (const [b, v] of ins) inst[b.p] = convertTo(b.type, v, b.e.t);
+    for (const [b, v] of ins) inst[b.p] = store(b.type, convertTo(b.type, v, b.e.t));
     const std = PLC_STD_FB[String(e.fbType).toUpperCase()];
     if (std) stdStep(String(e.fbType).toUpperCase(), inst, rt);
     else {
@@ -1402,11 +1539,11 @@ function doCall(st, rt, prog, e, frame) {
       if (!cb) throw new PlcError(`FB ${e.fbType} fehlt`, e.line);
       initTemps(st, cb.block, inst);
       // InOut: über Verweis; nach dem Aufruf unverändert lassen
-      runBlock(st, rt, prog, cb, { mem: inst, io, block: cb.block, depth: (frame.depth || 0) + 1 });
+      yield* runBlock(st, rt, prog, cb, { mem: inst, io, block: cb.block, depth: (frame.depth || 0) + 1 });
     }
     src = inst;
   }
-  for (const b of e.bind) if (b.out) setRef(rt, b.out, frame, convertTo(b.out.type, src[b.p], b.type));
+  for (const b of e.bind) if (b.out) yield* setR(st, rt, prog, b.out, frame, convertTo(b.out.type, src[b.p], b.type));
   return result;
 }
 
@@ -1504,7 +1641,7 @@ export function plcCallTree(st, prog = plcCompile(st)) {
   };
   const main = plcMain(st);
   const roots = main ? [node(main.name, 'OB', '', 0)] : [];
-  const rest = plcBlocks(st).filter((b) => b.type !== 'DB' && !seen.has(lc(b.name))).map((b) => ({ label: b.name, block: b.id, kind: b.type, type: b.type, inst: '', children: [] }));
+  const rest = plcBlocks(st).filter((b) => b.type !== 'DB' && b.type !== 'UDT' && !seen.has(lc(b.name))).map((b) => ({ label: b.name, block: b.id, kind: b.type, type: b.type, inst: '', children: [] }));
   return { roots, rest };
 }
 
@@ -1605,7 +1742,7 @@ export function plcNewBlock(st, type, extra = {}) {
   const vars = Object.fromEntries((PLC_SECTIONS[type] || []).map((s) => [s, []]));
   const lang = extra.lang || 'SCL';
   const base = { id, type, name: extra.name || `${type === 'DB' ? 'DB' : type}_${plcNextNo(st, type)}`, no: plcNextNo(st, type), comment: '', lang, vars };
-  if (type !== 'DB') base.nets = [lang === 'FUP' ? { id: `n${id}`, lang, title: '', rungs: [{ id: 'r1', src: null, coils: [{ op: '=', var: '' }] }] } : { id: `n${id}`, lang, title: '', code: '' }];
+  if (type !== 'DB' && type !== 'UDT') base.nets = [lang === 'FUP' ? { id: `n${id}`, lang, title: '', rungs: [{ id: 'r1', src: null, coils: [{ op: '=', var: '' }] }] } : { id: `n${id}`, lang, title: '', code: '' }];
   if (type === 'FC') base.ret = 'VOID';
   if (type === 'DB' && extra.of) { base.of = extra.of; base.vars = {}; }
   return { ...base, ...extra, id };
@@ -1641,7 +1778,7 @@ export function fupSvg(st, net, opts = {}) {
       const oy = 0.45;
       return {
         w, h, oy, draw: (x, y) => {
-          return `<g${edit ? ` data-pin="${esc(rid)}:${path}" style="cursor:pointer"` : ''}>${R(x, y, w, h, { fill: 'transparent', stroke: 'none', sw: 0 })}`
+          return `<g${edit ? ` data-pin="${esc(rid)}:${path}" style="cursor:pointer"` : ''}>${R(x, y, w, h, { fill: 'none', stroke: 'none', sw: 0, extra: ' pointer-events="all"' })}`
             + T(x + w - 0.08, y + oy - 0.09, txt, { anchor: 'end', fill: name ? '#1e293b' : '#dc2626', mono: true })
             + W_(x, y + oy, x + w, y + oy, `${rid}:${path}`)
             + V_(x + w - 0.08, y + oy + 0.27, `${rid}:${path}`)
@@ -1878,7 +2015,7 @@ export function hmiSvg(hmi, opts = {}) {
     const selected = opts.sel === it.id;
     const pad = it.type === 'display' || it.type === 'input' || it.type === 'bar' ? 0.5 : 0;
     const hitW = it.type === 'lamp' || it.type === 'switch' ? w + 0.3 + textW(label, 0.36) : w;
-    g += `<rect x="${r3(x - 0.1)}" y="${r3(y - 0.1 - pad)}" width="${r3(hitW + 0.2)}" height="${r3(h + 0.2 + pad)}" fill="transparent" stroke="${selected ? '#2563eb' : 'none'}" stroke-width="0.05" stroke-dasharray="0.15 0.1"/>`;
+    g += `<rect x="${r3(x - 0.1)}" y="${r3(y - 0.1 - pad)}" width="${r3(hitW + 0.2)}" height="${r3(h + 0.2 + pad)}" fill="none" pointer-events="all" stroke="${selected ? '#2563eb' : 'none'}" stroke-width="0.05" stroke-dasharray="0.15 0.1"/>`;
     s += `<g data-hid="${esc(it.id)}" data-htype="${esc(it.type)}"${n ? ` data-hvar="${esc(n)}"` : ''}>${g}</g>`;
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" class="hmi-svg${opts.edit ? ' hmi-edit' : ''}" width="${r3(W)}cm" height="${r3(H)}cm" viewBox="0 0 ${r3(W)} ${r3(H)}">${s}</svg>`;

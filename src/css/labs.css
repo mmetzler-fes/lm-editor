@@ -231,3 +231,4 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .pro-mon { display: none; flex: 0 0 42%; min-width: 0; padding: 4px 6px; border-left: 1px solid #e2e8f0; background: #f8fafc; font: 12px/1.45 ui-monospace, "Liberation Mono", monospace; color: #2563eb; overflow: hidden; }
 .pro-monitor .pro-mon { display: block; }
 .pro-mon-line { height: calc(13px * 1.45); line-height: calc(13px * 1.45); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pro-net.pro-net-paused { border-color: #f59e0b; box-shadow: 0 0 0 2px #fde68a; }

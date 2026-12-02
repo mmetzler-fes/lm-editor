@@ -11,7 +11,7 @@
 // labMerge() setzt beides zusammen: Was die Lehrkraft mit locked: true festlegt, gilt immer.
 
 import { plantSvgParts, plantUpgrade, plantExample } from './plant-core.js';
-import { plcDefault, plcOverviewSvg } from './plc-core.js';
+import { plcDefault, plcOverviewSvg, hmiSvg, plcHmiDb, plcVars } from './plc-core.js';
 
 export const LABS = [
   { name: 'zeiger', label: 'Zeigerlabor', icon: '↗', what: 'Zeiger als komplexe Zahlen zeichnen, verschieben und berechnen' },
@@ -1982,7 +1982,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'ortskurve': return ortskurveSvg(st, opts);
       case 'logik': return logikSvg(st, opts);
       case 'sps': return st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts);
-      case 'spspro': return st.plant && Array.isArray(st.plant.items) ? withPlant(plcOverviewSvg(st), st, opts) : plcOverviewSvg(st);
+      case 'spspro': return proSvg(st, opts);
       default: return '';
     }
   } catch (e) {
@@ -2048,6 +2048,26 @@ function withPlant(chain, st, opts = {}) {
     H = py + p.h * sc;
   }
   return `${svgOpen(W, H)}<g>${inner}</g><g transform="translate(${r3(px)} ${r3(py)}) scale(${r3(sc)})">${p.defs ? `<defs>${p.defs}</defs>` : ''}${p.body}</g></svg>`;
+}
+
+/** SPS-Labor Pro: Bausteinstruktur, Anlage und HMI-Bild (quer daneben, hoch darunter, etwa 8 cm breit). */
+function proSvg(st, opts = {}) {
+  let main = plcOverviewSvg(st);
+  if (st.plant && Array.isArray(st.plant.items)) main = withPlant(main, st, opts);
+  if (!Array.isArray(st.hmi?.items) || !st.hmi.items.length) return main;
+  const dims = (svg) => { const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg); return m ? [Number(m[1]), Number(m[2])] : [10, 10]; };
+  const inner = (svg) => svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
+  // Eingabefelder mit ihrem Startwert aus dem HMI-Datenbaustein
+  const inputs = Object.fromEntries(plcVars(plcHmiDb(st), 'static').filter((v) => v.name && String(v.init ?? '').trim()).map((v) => [String(v.name).trim(), String(v.init).trim()]));
+  const hmi = hmiSvg(st.hmi, { inputs });
+  const [W1, H1] = dims(main);
+  const [w2, h2] = dims(hmi);
+  const sc = 8 / (w2 || 8);
+  const GAP = 0.6;
+  const [px, py] = opts.landscape ? [W1 + GAP, 0] : [0, H1 + GAP];
+  const W = opts.landscape ? px + w2 * sc : Math.max(W1, w2 * sc);
+  const H = opts.landscape ? Math.max(H1, h2 * sc) : py + h2 * sc;
+  return `${svgOpen(W, H)}<g>${inner(main)}</g><g transform="translate(${r3(px)} ${r3(py)}) scale(${r3(sc)})">${inner(hmi)}</g></svg>`;
 }
 
 /** Breite des Bildes in cm (aus dem SVG). */

@@ -5,7 +5,7 @@
 // Bearbeiten). Darunter die Anlage (dieselbe wie im SPS-Labor, plant-ui.js) und das HMI. ▶ Start / ⏸ / ⏹ wie
 // im SPS-Labor. Rechnen, Übersetzen, Laufzeit: plc-core.js.
 
-import { plcCompile, plcInit, plcCycle, plcErrorText, plcCallTree, plcBlocks, plcBlockByName, plcBlockLabel, plcVars, plcAllVars, plcHmiDb, plcNewBlock, plcShow, plcCoerce, tagType, hmiFromDb, fupSvg, fupToScl, fupPins, fupOuts, fupPinAt, fupSetPinAt, fupGetIn, fupHasOut, FUP_BOXES, FUP_CMP, PLC_ELEM, PLC_STD_FB, PLC_SECTIONS, PLC_SECTION_LABEL } from './plc-core.js';
+import { plcCompile, plcInit, plcCycle, plcResume, plcErrorText, plcCallTree, plcBlocks, plcBlockByName, plcBlockLabel, plcVars, plcAllVars, plcHmiDb, plcNewBlock, plcShow, plcCoerce, tagType, hmiFromDb, fupSvg, fupToScl, fupPins, fupOuts, fupPinAt, fupSetPinAt, fupGetIn, fupHasOut, FUP_BOXES, FUP_CMP, PLC_ELEM, PLC_STD_FB, PLC_SECTIONS, PLC_SECTION_LABEL } from './plc-core.js';
 import { spsInputSignal, spsNextAddr, spsInsertIo } from './lab-core.js';
 import { h, field } from './labs.js';
 import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
@@ -15,7 +15,7 @@ import { mountHmi, hmiWrites } from './hmi-ui.js';
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const CYCLE_MS = 50;
 const lc = (s) => String(s ?? '').trim().toLowerCase();
-const TYPE_ICON = { OB: '▣', FB: '◧', FC: 'ƒ', DB: '▤' };
+const TYPE_ICON = { OB: '▣', FB: '◧', FC: 'ƒ', DB: '▤', UDT: '⊞' };
 const CONTACTS = [['NO', 'Schließer'], ['NC', 'Öffner'], ['latch', 'rastend']];
 const TAG_KINDS = [['in', 'Eingang'], ['out', 'Ausgang'], ['mem', 'Merker']];
 const BOX_MENU = [
@@ -131,35 +131,74 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       if (kind === 'input') { if (n0 in hmiValue) rt.dbs[db.name][n] = plcCoerce(t, hmiValue[n0]); } else if (n0 in hmiPress) rt.dbs[db.name][n] = plcCoerce(t, !!hmiPress[n0]);
     }
   }
+  /**
+   * Ein Zyklus. Hält das Programm an einem Haltepunkt bzw. im Einzelschritt, steht es mitten im Zyklus
+   * (rt.paused): die Anlage wartet, bis der Zyklus zu Ende ist.
+   */
   function tick() {
     if (!rt) return;
+    if (rt.gen) { renderLive(); return; } // angehalten: erst fortsetzen
     seedHmi();
     hmiIn();
     // Beobachten: der gewählte Baustein schreibt seine Werte je Zeile mit; Haltepunkte
     const b = sel.kind === 'block' ? blockById(sel.id) : null;
-    rt.watch = b && b.type !== 'DB' ? lc(b.name) : null;
+    rt.watch = b && b.type !== 'DB' && b.type !== 'UDT' ? lc(b.name) : null;
     rt.breaks = bps;
-    if (rt.hit) { rt.hit = null; rt.hitTrace = null; }
     plcCycle(st, rt, prog, inputs(), CYCLE_MS);
+    afterCycle();
+  }
+  /** Nach plcCycle/plcResume: angehalten → anzeigen; fertig → Anlage einen Schritt weiter. */
+  function afterCycle() {
+    if (rt.paused) {
+      clearInterval(timer);
+      timer = 0;
+      showPaused();
+      renderBar();
+      renderLive();
+      return;
+    }
     if (st.plant) {
       world ||= plantInit(st.plant);
       plantStep(st.plant, world, rt.tags, CYCLE_MS / 1000);
     }
     if (rt.error) { clearInterval(timer); timer = 0; renderBar(); }
-    if (rt.hit && timer) {
-      clearInterval(timer);
-      timer = 0;
-      const hb = blocks().find((x) => (x.nets || []).some((n) => n.id === rt.hit.net));
-      const ni = hb ? hb.nets.findIndex((n) => n.id === rt.hit.net) : -1;
-      say(`⏸ Haltepunkt ${hb?.name || ''} NW ${ni + 1} Zeile ${rt.hit.line} – Werte bis zu dieser Zeile`);
-      if (hb && !(sel.kind === 'block' && sel.id === hb.id)) { sel = { kind: 'block', id: hb.id }; renderNav(); renderEditor(); }
-      renderBar();
-    }
     renderLive();
+  }
+  /** Angehaltene Stelle zeigen: Baustein wählen, Netzwerk und Zeile markieren. */
+  function showPaused() {
+    const p = rt.paused;
+    const hb = blocks().find((x) => lc(x.name) === p.key);
+    const ni = hb ? (hb.nets || []).findIndex((n) => n.id === p.net) : -1;
+    say(`⏸ ${p.bp ? 'Haltepunkt' : 'Einzelschritt'}: ${hb?.name || p.key}, NW ${ni + 1}${p.fup ? '' : `, Zeile ${p.line}`}`);
+    if (hb && !(sel.kind === 'block' && sel.id === hb.id)) { sel = { kind: 'block', id: hb.id }; renderNav(); renderEditor(); }
+    requestAnimationFrame(() => el.querySelector(`[data-net="${p.net}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  }
+  /** Angehaltenen Zyklus fortsetzen: 'step' = bis zur nächsten Anweisung, 'cycle' = Zyklus zu Ende, 'run' = weiterlaufen. */
+  function cont(mode) {
+    if (!rt?.gen) return;
+    rt.breaks = bps;
+    const b = sel.kind === 'block' ? blockById(sel.id) : null;
+    rt.watch = b ? lc(b.name) : null;
+    if (mode === 'cycle') { const keep = rt.breaks; rt.breaks = new Set(); plcResume(st, rt, 'cont'); rt.breaks = keep; } else plcResume(st, rt, mode === 'step' ? 'step' : 'cont');
+    afterCycle();
+    if (!rt.paused && mode === 'run' && !rt.error) { clearInterval(timer); timer = setInterval(tick, CYCLE_MS); }
+    renderBar();
+  }
+  /** Einzelschritt: im angehaltenen Zyklus die nächste Anweisung, sonst einen neuen Zyklus Anweisung für Anweisung. */
+  function stepInto() {
+    if (!prog.ok) { start(); return; }
+    if (rt?.gen) { cont('step'); return; }
+    if (!rt || rt.error) { rt = plcInit(st); world = st.plant ? plantInit(st.plant) : null; }
+    clearInterval(timer);
+    timer = 0;
+    rt.stepMode = 'into';
+    tick();
+    renderBar();
   }
   /** Genau einen Zyklus rechnen (auch aus STOP heraus), danach angehalten. */
   function step() {
     if (!prog.ok) { start(); return; }
+    if (rt?.gen) { cont('cycle'); return; }
     if (!rt || rt.error) { rt = plcInit(st); world = st.plant ? plantInit(st.plant) : null; }
     clearInterval(timer);
     timer = 0;
@@ -182,7 +221,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     world = st.plant ? plantInit(st.plant) : null;
   }
   function pause() { clearInterval(timer); timer = 0; renderBar(); }
-  function resume() { if (!rt || rt.error) return start(); clearInterval(timer); timer = setInterval(tick, CYCLE_MS); renderBar(); }
+  function resume() { if (!rt || rt.error) return start(); if (rt.gen) { cont('run'); return; } clearInterval(timer); timer = setInterval(tick, CYCLE_MS); renderBar(); }
   function stop() { clearInterval(timer); timer = 0; rt = null; world = null; renderBar(); renderLive(); }
 
   function renderBar() {
@@ -190,13 +229,14 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     bar.replaceChildren(
       h('button', { type: 'button', class: 'lab-btn', onclick: running ? pause : resume, title: running ? 'Anhalten (Zustand bleibt)' : 'Programm übersetzen und starten (RUN)' }, running ? '⏸ Anhalten' : rt && !rt.error ? '▶ Weiter' : '▶ Start'),
       h('button', { type: 'button', class: 'lab-btn', onclick: stop, disabled: !rt, title: 'Stoppen und alle Werte zurücksetzen (STOP)' }, '⏹ Stopp'),
-      h('button', { type: 'button', class: 'lab-btn', onclick: step, disabled: running, title: 'Genau einen Zyklus rechnen und anhalten – Werte im SCL und FUP ansehen' }, '⏭ 1 Zyklus'),
-      h('span', { class: `pro-mode${running ? ' pro-mode-run' : rt?.error ? ' pro-mode-err' : rt?.hit ? ' pro-mode-hit' : ''}`, text: running ? 'RUN' : rt?.error ? 'STOP (Fehler)' : rt?.hit ? 'HALT (Haltepunkt)' : rt ? 'HALT' : 'STOP' }),
+      h('button', { type: 'button', class: 'lab-btn', onclick: stepInto, disabled: running, title: rt?.gen ? 'Nächste Anweisung ausführen (auch in aufgerufene Bausteine hinein; FUP: Netzwerk für Netzwerk)' : 'Neuen Zyklus Anweisung für Anweisung abarbeiten' }, '⤵ Einzelschritt'),
+      h('button', { type: 'button', class: 'lab-btn', onclick: step, disabled: running, title: rt?.gen ? 'Den angehaltenen Zyklus zu Ende rechnen (ohne Haltepunkte) und anhalten' : 'Genau einen Zyklus rechnen und anhalten – Werte im SCL und FUP ansehen' }, rt?.gen ? '⏭ Zyklus beenden' : '⏭ 1 Zyklus'),
+      h('span', { class: `pro-mode${running ? ' pro-mode-run' : rt?.error ? ' pro-mode-err' : rt?.paused ? ' pro-mode-hit' : ''}`, text: running ? 'RUN' : rt?.error ? 'STOP (Fehler)' : rt?.paused ? (rt.paused.bp ? 'HALT (Haltepunkt)' : 'HALT (Einzelschritt)') : rt ? 'HALT' : 'STOP' }),
       h('span', { class: 'lab-hint', text: rt ? '' : 'Bausteine links wählen · Netzwerke in SCL oder FUP · Eingänge an der Anlage, in „Anlage ↔ SPS“ oder am HMI betätigen.' }));
   }
   function renderStatus() {
     if (rt?.error) { status.textContent = `⚠️ STOP: ${rt.error}`; status.classList.add('sps-err'); return; }
-    if (rt) { status.textContent = `Zyklus ${rt.cycle} · ${(rt.t / 1000).toFixed(1)} s${rt.hit ? ` · ⏸ Haltepunkt Zeile ${rt.hit.line}` : ''}${bps.size ? ` · ${bps.size} Haltepunkt${bps.size > 1 ? 'e' : ''}` : ''}`; status.classList.remove('sps-err'); return; }
+    if (rt) { status.textContent = `Zyklus ${rt.cycle} · ${(rt.t / 1000).toFixed(1)} s${rt.paused ? ` · ⏸ mitten im Zyklus${rt.paused.fup ? '' : `, Zeile ${rt.paused.line}`} – Anlage wartet` : ''}${bps.size ? ` · ${bps.size} Haltepunkt${bps.size > 1 ? 'e' : ''}` : ''}`; status.classList.remove('sps-err'); return; }
     const n = prog.errors.length;
     status.textContent = n ? `⚠️ ${n} Fehler – ${plcErrorText(st, prog.errors[0])}` : '✓ Übersetzt ohne Fehler';
     status.classList.toggle('sps-err', n > 0);
@@ -274,15 +314,24 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       type: 'button', class: `pro-nav-item${sel.kind === next.kind && sel.id === next.id ? ' pro-on' : ''}${bad ? ' pro-bad' : ''}`, title, onclick: () => go(next),
     }, icon ? h('span', { class: 'pro-ico', text: icon }) : null, h('span', { class: 'pro-nav-label', text: label }), bad ? h('span', { text: ' ⚠' }) : null, lock ? h('span', { text: ' 🔒' }) : null);
     const order = { OB: 0, FB: 1, FC: 2, DB: 3 };
-    const list = [...blocks()].sort((a, b) => (order[a.type] - order[b.type]) || (Number(a.no) - Number(b.no)));
+    const list = [...blocks()].filter((b) => b.type !== 'UDT').sort((a, b) => (order[a.type] - order[b.type]) || (Number(a.no) - Number(b.no)));
+    const udts = blocks().filter((b) => b.type === 'UDT');
     nav.replaceChildren(
       item('Übersicht', { kind: 'overview' }, { icon: '🧭', title: 'Bausteinstruktur: wer ruft wen auf' }),
       h('div', { class: 'pro-nav-head' }, h('span', { text: 'Programmbausteine' }),
         h('button', { type: 'button', class: 'lab-mini', title: 'Baustein hinzufügen', onclick: (e) => popNewBlock(e) }, '+')),
       ...list.map((b) => item(plcBlockLabel(b), { kind: 'block', id: b.id }, {
-        icon: TYPE_ICON[b.type] || '', bad: errorsOf(b.id).length > 0, lock: !!b.locked,
+        icon: TYPE_ICON[b.type] || '', bad: errorsOf(b.id).length > 0, lock: !!(b.locked || b.lockVars),
         title: b.type === 'DB' && b.of ? `Instanz-DB von ${b.of}` : b.hmi ? 'Datenbaustein – Schnittstelle SPS–HMI' : b.comment || '',
       })),
+      h('div', { class: 'pro-nav-head' }, h('span', { text: 'PLC-Datentypen' }),
+        h('button', { type: 'button', class: 'lab-mini', title: 'PLC-Datentyp (Struktur, UDT) anlegen – Variablen dieses Typs haben Elemente: #motor.xEin', onclick: () => {
+          const b = plcNewBlock(st, 'UDT', { name: freeName('UDT_Daten'), vars: { fields: [{ id: uid('v'), name: 'xEin', type: 'BOOL', init: '', comment: '' }] } });
+          blocks().push(b);
+          changed(false);
+          go({ kind: 'block', id: b.id });
+        } }, '+')),
+      ...udts.map((b) => item(b.name, { kind: 'block', id: b.id }, { icon: TYPE_ICON.UDT, bad: errorsOf(b.id).length > 0, lock: !!b.locked, title: b.comment || 'PLC-Datentyp (Struktur)' })),
       h('div', { class: 'pro-nav-head' }, h('span', { text: 'Schnittstellen' })),
       item('Anlage ↔ SPS', { kind: 'io' }, { icon: '🔌', bad: errorsOf('io').length > 0, title: 'PLC-Variablen: Eingänge, Ausgänge, Merker der Anlage' }),
       item('SPS ↔ HMI', { kind: 'hmi' }, { icon: '🖥', title: 'Variablen des HMI (Datenbaustein) und ihre Bedienelemente' }));
@@ -303,7 +352,8 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       h('div', { class: 'lab-row' },
         h('button', { type: 'button', class: 'lab-btn', title: 'Funktionsbaustein mit Gedächtnis (Static), Zeiten und Zähler als Multiinstanz', onclick: () => addBlock('FB', { lang: lang.value }) }, '◧ FB'),
         h('button', { type: 'button', class: 'lab-btn', title: 'Funktion ohne Gedächtnis, wahlweise mit Rückgabewert', onclick: () => addBlock('FC', { lang: lang.value }) }, 'ƒ FC'),
-        h('button', { type: 'button', class: 'lab-btn', title: 'Globaler Datenbaustein', onclick: () => addBlock('DB') }, '▤ Globaler DB')),
+        h('button', { type: 'button', class: 'lab-btn', title: 'Globaler Datenbaustein', onclick: () => addBlock('DB') }, '▤ Globaler DB'),
+        h('button', { type: 'button', class: 'lab-btn', title: 'PLC-Datentyp (Struktur, UDT)', onclick: () => addBlock('UDT', { name: freeName('UDT_Daten'), vars: { fields: [] } }) }, '⊞ PLC-Datentyp')),
       fbs.length ? h('div', { class: 'lab-row' }, h('span', { text: 'Instanz-DB von ' }), ofSel,
         h('button', { type: 'button', class: 'lab-btn', onclick: () => addBlock('DB', { of: ofSel.value, name: freeName(`${ofSel.value}_DB`) }) }, '▤ Instanz-DB')) : null,
       !plcHmiDb(st) ? h('div', { class: 'lab-row' }, h('button', { type: 'button', class: 'lab-btn', onclick: () => addBlock('DB', { name: freeName('HMI'), hmi: true, comment: 'Schnittstelle SPS–HMI' }) }, '🖥 HMI-Datenbaustein')) : null);
@@ -343,7 +393,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
 
   // ---------- Baustein ----------
   function renderBlock(b) {
-    const ok = can(b);
+    const ok = canDecl(b);
     const isInst = b.type === 'DB' && !!b.of;
     const head = h('div', { class: 'pro-block-head' },
       h('span', { class: `pro-chip pro-${b.type.toLowerCase()}`, text: `${TYPE_ICON[b.type]} ${b.type}` }),
@@ -354,7 +404,13 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
         h('select', { disabled: !ok, onchange: (e) => { b.ret = e.target.value; changed(); } }, ...['VOID', ...PLC_ELEM].map((t) => h('option', { value: t, selected: (b.ret || 'VOID') === t }, t)))) : null,
       isInst ? h('span', { class: 'lab-hint', text: `Instanz-DB von ${b.of} – die Variablen legt der FB fest.` }) : null,
       h('span', { style: { flex: '1' } }),
-      teacher ? h('button', { type: 'button', class: `lab-mini${b.locked ? ' lab-on' : ''}`, title: b.locked ? 'Für Schüler fest – zum Freigeben klicken' : 'Für Schüler festlegen (nur ansehen)', onclick: () => { b.locked = !b.locked; if (!b.locked) delete b.locked; changed(); } }, b.locked ? '🔒' : '🔓') : (b.locked ? h('span', { title: 'vorgegeben', text: '🔒' }) : null),
+      // Lehrkraft: frei → 🔒 Schnittstelle (Deklaration fest, Netzwerke frei; nur OB/FB/FC) → 🔒 ganz fest → frei
+      teacher ? h('button', { type: 'button', class: `lab-mini${b.locked || b.lockVars ? ' lab-on' : ''}`, title: b.locked ? 'Für Schüler ganz fest (nur ansehen) – klicken: freigeben' : b.lockVars ? 'Schnittstelle fest: Schüler programmieren nur die Netzwerke – klicken: ganz fest' : 'Für Schüler festlegen – klicken: erst Schnittstelle, dann ganz', onclick: () => {
+        const hasNets = ['OB', 'FB', 'FC'].includes(b.type);
+        if (b.locked) delete b.locked;
+        else if (b.lockVars || !hasNets) { delete b.lockVars; b.locked = true; } else b.lockVars = true;
+        changed();
+      } }, b.locked ? '🔒 fest' : b.lockVars ? '🔒 Schnittstelle' : '🔓') : (b.locked ? h('span', { title: 'vorgegeben', text: '🔒' }) : b.lockVars ? h('span', { title: 'Schnittstelle vorgegeben – die Netzwerke programmierst du', text: '🔒 Schnittstelle' }) : null),
       ok && !(b.type === 'OB' && Number(b.no) === 1) ? h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Baustein löschen', onclick: () => {
         if (!confirm(`${plcBlockLabel(b)} löschen?`)) return;
         st.blocks = blocks().filter((x) => x !== b);
@@ -363,7 +419,8 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       } }, '✕') : null);
     const comment = field(b.comment ?? '', (v) => { b.comment = v; changed(false); }, { size: 50, disabled: !ok, placeholder: 'Kommentar zum Baustein', class: 'pro-comment' });
     const parts = [head, comment, declTable(b)];
-    if (b.type !== 'DB') parts.push(...networks(b));
+    if (b.type !== 'DB' && b.type !== 'UDT') parts.push(...networks(b));
+    if (b.type === 'UDT') parts.push(h('p', { class: 'lab-hint', text: `PLC-Datentyp (Struktur): Variablen dieses Typs deklarierst du mit dem Datentyp ${b.name} und greifst auf die Elemente mit einem Punkt zu, z. B. #motor.${plcVars(b, 'fields')[0]?.name || 'xEin'}. Auch als Feld: ARRAY[1..5] OF ${b.name} → #liste[2].${plcVars(b, 'fields')[0]?.name || 'xEin'}.` }));
     if (b.hmi) parts.push(h('p', { class: 'lab-hint', text: 'Dieser Datenbaustein ist die Schnittstelle zum HMI. Spalte „im HMI“: Elemente des HMI-Bilds, die die Variable verwenden (→ schreibt, ← liest).' }));
     editor.replaceChildren(...parts);
     paintFupValues();
@@ -398,20 +455,18 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     const lab = { button: 'Taster', switch: 'Schalter', lamp: 'Lampe', display: 'Anzeige', input: 'Eingabe', bar: 'Balken' };
     return (st.hmi?.items || []).filter((it) => lc(it.var) === lc(name)).map((it) => `${['button', 'switch', 'input'].includes(it.type) ? '→' : '←'} ${lab[it.type] || it.type}${it.label ? ` ${it.label}` : ''}`).join(', ');
   }
-  function typeOptions(b, sec, cur) {
-    const multi = b.type === 'FB' && sec === 'static';
-    const groups = [['Elementar', PLC_ELEM]];
-    if (multi) {
-      groups.push(['Zeiten, Zähler, Flanken', Object.keys(PLC_STD_FB)]);
-      const fbs = blocks().filter((x) => x.type === 'FB' && x !== b).map((x) => x.name);
-      if (fbs.length) groups.push(['FB (Multiinstanz)', fbs]);
-    }
-    const all = groups.flatMap((g) => g[1]);
-    return [...groups.map(([label, list]) => h('optgroup', { label }, ...list.map((t) => h('option', { value: t, selected: lc(cur) === lc(t) }, t)))),
-      ...(cur && !all.some((t) => lc(t) === lc(cur)) ? [h('option', { value: cur, selected: true }, `${cur} (?)`)] : [])];
+  /** Vorschläge für den Datentyp (frei eintippbar, z. B. ARRAY[1..10] OF INT). */
+  function typeWords(b, sec) {
+    const out = [...PLC_ELEM];
+    const udts = blocks().filter((x) => x.type === 'UDT' && x !== b).map((x) => x.name);
+    out.push(...udts, 'ARRAY[1..10] OF INT', 'ARRAY[1..10] OF BOOL', 'ARRAY[0..9] OF REAL', ...udts.map((u) => `ARRAY[1..5] OF ${u}`));
+    if (b.type === 'FB' && sec === 'static') out.push(...Object.keys(PLC_STD_FB), ...blocks().filter((x) => x.type === 'FB' && x !== b).map((x) => x.name));
+    return out;
   }
+  /** Deklaration bearbeiten: Lehrkraft immer; Schüler nicht bei 🔒 (ganz) und 🔒 Schnittstelle. */
+  const canDecl = (b) => teacher || !(b?.locked || b?.lockVars);
   function declTable(b) {
-    const ok = can(b);
+    const ok = canDecl(b);
     const isInst = b.type === 'DB' && !!b.of;
     const secs = isInst ? [] : PLC_SECTIONS[b.type] || [];
     const scope = b.type === 'DB' ? `db:${b.name}` : b.type === 'FB' ? `inst:${b.name}` : null;
@@ -435,17 +490,21 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
           list.push({ id: uid('v'), name: `${base}${n}`, type: 'BOOL', init: '', comment: '' });
           changed();
         } }, '+') : null)));
+      const listId = uid('ty');
+      rows.push(h('datalist', { id: listId }, ...typeWords(b, sec).map((w) => h('option', { value: w }))));
       for (const v of list) {
         const t = String(v.type ?? '').toUpperCase();
         const elem = PLC_ELEM.includes(t);
+        const arr = /^ARRAY\s*\[/i.test(t);
+        const udt = blocks().some((x) => x.type === 'UDT' && lc(x.name) === lc(v.type));
         rows.push(h('tr', {},
           h('td', {}),
           h('td', {}, field(v.name ?? '', (x) => { v.name = x.trim(); changed(); }, { size: 10, disabled: !ok })),
-          h('td', {}, h('select', { disabled: !ok, onchange: (e) => { v.type = e.target.value; if (!PLC_ELEM.includes(v.type)) v.init = ''; changed(); } }, ...typeOptions(b, sec, v.type))),
-          h('td', {}, elem ? field(v.init ?? '', (x) => { v.init = x.trim(); changed(); }, { size: 6, disabled: !ok, placeholder: t === 'BOOL' ? 'FALSE' : t === 'TIME' ? 'T#0s' : '0', title: 'Startwert' }) : ''),
+          h('td', {}, field(v.type ?? '', (x) => { v.type = x.trim(); if (!PLC_ELEM.includes(v.type.toUpperCase()) && !/^ARRAY/i.test(v.type)) v.init = ''; changed(); }, { size: 12, disabled: !ok, list: listId, class: 'pro-mono', title: 'Datentyp: BOOL, INT, DINT, REAL, TIME, PLC-Datentyp, ARRAY[1..10] OF INT, im FB unter Static auch TON, CTU, … oder ein FB' })),
+          h('td', {}, elem || arr ? field(v.init ?? '', (x) => { v.init = x.trim(); changed(); }, { size: 6, disabled: !ok, placeholder: arr ? '0 oder 1, 2, 3' : t === 'BOOL' ? 'FALSE' : t === 'TIME' ? 'T#0s' : '0', title: arr ? 'Startwert: eine Zahl für alle Elemente oder eine Liste' : 'Startwert' }) : ''),
           h('td', {}, field(v.comment ?? '', (x) => { v.comment = x; changed(false); }, { size: 16, disabled: !ok, placeholder: 'Kommentar' })),
           b.hmi ? h('td', { class: 'pro-hmi-use', text: hmiUse(v.name) }) : null,
-          h('td', { class: 'pro-watch', 'data-watch': scope && elem && sec !== 'temp' ? `${scope}|${v.name}|${t}` : '' }),
+          h('td', { class: 'pro-watch', 'data-watch': scope && (elem || arr || udt) && sec !== 'temp' ? `${scope}|${v.name}|${t}` : '' }),
           h('td', { class: 'lab-acts' }, ok ? h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Variable löschen', onclick: () => { b.vars[sec] = list.filter((x) => x !== v); changed(); } }, '✕') : null)));
       }
     }
@@ -566,9 +625,15 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     });
     return h('div', { class: 'pro-scl', 'data-net': n.id }, gutter, ta, mon);
   }
-  /** Werte des letzten Zyklus (bzw. bis zum Haltepunkt) neben die SCL-Zeilen schreiben. */
+  /** Werte des letzten Zyklus (angehalten: bis zur aktuellen Anweisung) neben die SCL-Zeilen schreiben. */
   function paintScl() {
-    const tr = rt ? (rt.hit ? rt.hitTrace : rt.trace) : null;
+    const b = sel.kind === 'block' ? blockById(sel.id) : null;
+    const tr = rt && b ? rt.traces?.[lc(b.name)] : null;
+    const p = rt?.paused;
+    el.querySelectorAll('.pro-net').forEach((card) => {
+      const id = card.querySelector('[data-net]')?.dataset.net;
+      card.classList.toggle('pro-net-paused', !!p && p.net === id && p.key === lc(b?.name));
+    });
     el.querySelectorAll('.pro-scl[data-net]').forEach((box) => {
       const lines = tr?.[box.dataset.net] || null;
       box.classList.toggle('pro-monitor', !!rt);
@@ -580,7 +645,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
         if (r.textContent !== txt) r.textContent = txt;
         r.title = txt;
         nums[k]?.classList.toggle('pro-ran', !!l);
-        nums[k]?.classList.toggle('pro-hit-line', !!rt?.hit && rt.hit.net === box.dataset.net && rt.hit.line === k + 1);
+        nums[k]?.classList.toggle('pro-hit-line', !!p && !p.fup && p.net === box.dataset.net && p.line === k + 1);
       });
     });
   }

@@ -261,13 +261,16 @@ export function joinIntoEmptyHeading(editor, dir) {
 }
 
 /** Der Baustein an der Auswahl: gewählter Baustein, sonst der Block der Schreibmarke (auf der Ebene seines Behälters). */
-function currentBlock(state) {
+// `cells`: auch in einer Tabellenzelle (Einfügen: eine Tabelle in der Tabelle) – Verschieben und
+// Verdoppeln meinen dagegen die ganze Tabelle.
+function currentBlock(state, { cells = false } = {}) {
   const { selection, doc } = state;
   if (selection instanceof NodeSelection && selection.node.isBlock) return { pos: selection.from, node: selection.node };
   const $p = selection.$from;
+  const holders = cells ? ['doc', 'box', 'solution', 'column', 'tableCell', 'tableHeader'] : ['doc', 'box', 'solution', 'column'];
   for (let d = $p.depth; d > 0; d--) {
     const parent = $p.node(d - 1).type.name;
-    if (['doc', 'box', 'solution', 'column'].includes(parent)) return { pos: $p.before(d), node: $p.node(d) };
+    if (holders.includes(parent)) return { pos: $p.before(d), node: $p.node(d) };
   }
   return doc.childCount ? { pos: 0, node: doc.child(0) } : null;
 }
@@ -1110,7 +1113,7 @@ export function createPmEditor(element, spec, host = {}) {
 
   function insertAtSelection(blocks) {
     const { state, view } = editor;
-    const cur = currentBlock(state);
+    const cur = currentBlock(state, { cells: true });
     let at = cur ? cur.pos + cur.node.nodeSize : 0;
     const nodes = specToPm({ content: blocks }).content.map((j) => PmNode.fromJSON(state.schema, j));
     const tr = state.tr;

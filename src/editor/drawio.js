@@ -358,7 +358,7 @@ function textStyle(it) {
  * mxfile für einen Zeichenrahmen: Bilder als Elemente (bzw. die mitgebrachte Zeichnung, wenn der
  * Rahmen schon einmal in draw.io war), Textfenster auf der gesperrten Ebene „Text (Dokument)“.
  */
-export async function groupModel(block, page = pageOf()) {
+export async function groupModel(block, page = pageOf(), { lockText = true } = {}) {
   const { items } = toCm(block);
   const images = items.filter((it) => !isTextItem(it));
   const texts = items.filter(isTextItem);
@@ -382,7 +382,8 @@ export async function groupModel(block, page = pageOf()) {
   }
   const root = doc.getElementsByTagName('root')[0];
   if (!root) throw new Error('Die Zeichnung ließ sich nicht lesen.');
-  if (texts.length) {
+  // Neuer Rahmen (lockText false): Ebene immer da und offen – Textfelder darauf werden Dokumenttext.
+  if (texts.length || !lockText) {
     const cell = (attrs, geo) => {
       const c = doc.createElement('mxCell');
       for (const [k, v] of Object.entries(attrs)) c.setAttribute(k, v);
@@ -394,7 +395,7 @@ export async function groupModel(block, page = pageOf()) {
       }
       root.appendChild(c);
     };
-    cell({ id: TEXT_LAYER, value: 'Text (Dokument)', style: 'locked=1;', parent: '0' });
+    cell({ id: TEXT_LAYER, value: 'Text (Dokument)', style: lockText ? 'locked=1;' : '', parent: '0' });
     texts.forEach((it, k) => cell({ id: `lmt${k}`, value: it.text, style: textStyle(it), vertex: '1', parent: TEXT_LAYER },
       { x: origin.x + it.x * U_CM, y: origin.y + it.y * U_CM, width: it.w * U_CM, height: it.h * U_CM }));
   }
@@ -405,15 +406,24 @@ export async function groupModel(block, page = pageOf()) {
  * Beim Speichern: Textebene herausnehmen (Lage und Text merken), unsichtbaren Anker an die linke obere
  * Ecke der Bildelemente – so beginnt das SVG genau dort, und die Texte sitzen wieder richtig.
  */
-async function splitGroupModel(xml, texts) {
+export async function splitGroupModel(xml, texts) {
   const doc = await plainModel(xml);
   const cells = cellsOf(doc);
   const kept = [];
+  const firstLayer = cells.find((c) => c.getAttribute('parent') === '0' && c.getAttribute('id') !== TEXT_LAYER)?.getAttribute('id') || '1';
   for (const c of cells) {
+    if (c.getAttribute('parent') !== TEXT_LAYER || c.getAttribute('vertex') !== '1') continue;
     const m = /^lmt(\d+)$/.exec(c.getAttribute('id') || '');
     const g = geoOf(c);
-    if (!m || !g || !texts[Number(m[1])]) continue;
-    kept.push({ ...texts[Number(m[1])], text: c.getAttribute('value') ?? texts[Number(m[1])].text,
+    const old = m ? texts[Number(m[1])] : null;
+    const value = c.getAttribute('value') ?? '';
+    const text = /html=1/.test(c.getAttribute('style') || '') ? htmlText(value) : value;
+    if (!g || (!old && !text.trim())) {
+      // Gezeichnetes auf der Textebene (kein Text): gehört zur Grafik.
+      if (!old) c.setAttribute('parent', firstLayer);
+      continue;
+    }
+    kept.push({ ...(old || styleText(c.getAttribute('style') || '')), text,
       x: num(g, 'x'), y: num(g, 'y'), w: num(g, 'width'), h: num(g, 'height') });
   }
   dropLayer(doc, TEXT_LAYER);
@@ -436,13 +446,35 @@ async function splitGroupModel(xml, texts) {
   return { xml: new XMLSerializer().serializeToString(doc), keep: { texts: kept, bounds: b } };
 }
 
+/** Text eines draw.io-Felds mit HTML (Vorgabe für neue Textfelder): Zeilen als \n. */
+function htmlText(html) {
+  const tmp = new DOMParser().parseFromString(`<body>${String(html).replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p)>/gi, '\n')}</body>`, 'text/html');
+  return (tmp.body.textContent || '').replace(/\n+$/, '');
+}
+
+/** Neues Textfeld aus draw.io: Größe, Ausrichtung und Farben, soweit es sie im Dokument gibt. */
+function styleText(style) {
+  const get = (k) => new RegExp(`(?:^|;)${k}=([^;]*)`).exec(style)?.[1];
+  const size = Number(get('fontSize'));
+  const align = get('align');
+  const fill = get('fillColor');
+  const stroke = get('strokeColor');
+  const key = (table, v) => Object.entries(table).find(([, c]) => String(c).toLowerCase() === String(v || '').toLowerCase())?.[0];
+  return {
+    size: size ? Math.max(4, Math.min(72, Math.round((size / PT_U) * 2) / 2)) : 11,
+    ...(align && align !== 'left' ? { align } : {}),
+    ...(key(FRAME_FILLS, fill) ? { fill: key(FRAME_FILLS, fill) } : {}),
+    ...(stroke && stroke !== 'none' ? { border: true } : {}),
+  };
+}
+
 /**
  * Zeichenrahmen in draw.io bearbeiten. Liefert den neuen Rahmen (Bilder als ein SVG, Texte mit neuer Lage)
  * – oder null (abgebrochen). `store(file)` legt das SVG ab wie andere Bilder (ohne: data:-URL).
  */
-export async function drawioGroupToBlock(block, { store = (f) => window.appImageStore?.(f), title = 'Zeichenrahmen', page = {} } = {}) {
-  const texts = toCm(block).items.filter(isTextItem);
-  const model = await groupModel(block, pageOf(page));
+export async function drawioGroupToBlock(block, { store = (f) => window.appImageStore?.(f), title = 'Zeichenrahmen', page = {}, lockText = true } = {}) {
+  const texts = (block.items?.length ? toCm(block).items : []).filter(isTextItem);
+  const model = await groupModel(block, pageOf(page), { lockText });
   const r = await editInDrawio({ model, title, page, prepare: (xml) => splitGroupModel(xml, texts) });
   if (!r) return null;
   const { texts: moved = [], bounds } = r.keep || {};

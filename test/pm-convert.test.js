@@ -121,3 +121,13 @@ describe('Auszeichnung', () => {
     expect(inlineToText([{ marks: [{ type: 'subscript' }], type: 'text', text: '1' }, { text: ' + 2', type: 'text' }])).toBe('_{1} + 2');
   });
 });
+
+describe('Zelle beginnt mit einer Liste', () => {
+  it('ohne leeren Absatz davor, hin und zurück gleich', () => {
+    const spec = { content: [{ type: 'table', rows: [[{ blocks: [{ type: 'list', ordered: true, items: ['a', 'b'] }] }, 'x']] }] };
+    const pm = specToPm(spec);
+    const cell = pm.content[0].content[0].content[0];
+    expect(cell.content[0].type).toBe('orderedList');
+    expect(pmToSpec(pm).content).toEqual(spec.content);
+  });
+});

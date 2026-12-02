@@ -47,9 +47,10 @@ export function tableBlock({ cols, rows, header = false, headerColumn = false })
   const row = () => Array.from({ length: cols }, () => '');
   return {
     type: 'table',
-    ...(header ? { header: row() } : {}),
+    // Eine einzige Zeile ist nie eine Kopfzeile – sonst kämen zwei Zeilen heraus.
+    ...(header && rows > 1 ? { header: row() } : {}),
     ...(headerColumn ? { headerColumn: true } : {}),
-    rows: Array.from({ length: Math.max(1, header ? rows - 1 : rows) }, row),
+    rows: Array.from({ length: Math.max(1, header && rows > 1 ? rows - 1 : rows) }, row),
   };
 }
 

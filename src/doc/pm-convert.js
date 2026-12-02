@@ -206,7 +206,10 @@ function listNode(items, block, attrs) {
 function cellNode(type, c) {
   if (isText(c) || c === null || c === undefined) return node(type, null, [node('paragraph', null, textToInline(c ?? ''))]);
   const attrs = attrsOf(type, c, ['text', 'blocks']);
-  return node(type, attrs, [node('paragraph', null, textToInline(c.text ?? '')), ...blocksToPm(c.blocks)]);
+  const blocks = blocksToPm(c.blocks);
+  // Ohne Text, aber mit Bausteinen (z. B. nur eine Liste): kein leerer Absatz davor.
+  if (!c.text && blocks.length) return node(type, attrs, blocks);
+  return node(type, attrs, [node('paragraph', null, textToInline(c.text ?? '')), ...blocks]);
 }
 
 function tableNode(b) {
@@ -287,7 +290,9 @@ function listItems(list) {
 }
 
 function pmCell(n) {
-  const [first, ...rest] = n.content || [];
+  const all = n.content || [];
+  // Beginnt die Zelle mit einem Baustein (Liste …), hat sie keinen Text – alles sind Bausteine.
+  const [first, ...rest] = all[0]?.type === 'paragraph' || !all.length ? all : [null, ...all];
   const text = inlineToText(first?.content);
   const fields = fieldsOf(n);
   // Im Schema ist die 1 der Normalfall (prosemirror-tables rechnet damit), in der Spec fehlt sie.

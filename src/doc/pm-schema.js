@@ -40,8 +40,9 @@ export const PM_NODES = {
     attrs: ['id', 'caption', 'widths', 'heights', 'lineWidth', 'lineStyle', 'lineColor', 'width', 'position', 'spaceBefore', 'spaceAfter', 'padding', 'align', 'valign', 'border', 'headerColumn'],
   },
   tableRow: { content: '(tableCell | tableHeader)*', attrs: ['header'] },
-  tableCell: { content: 'paragraph block*', attrs: ['colspan', 'rowspan', 'align', 'valign', 'background', 'images', 'beside'] },
-  tableHeader: { content: 'paragraph block*', attrs: ['colspan', 'rowspan', 'align', 'valign', 'background', 'images', 'beside'] },
+  // Zelle: Text (erster Absatz) und Bausteine – oder gleich ein Baustein, z. B. eine nummerierte Liste.
+  tableCell: { content: 'block+', attrs: ['colspan', 'rowspan', 'align', 'valign', 'background', 'images', 'beside'] },
+  tableHeader: { content: 'block+', attrs: ['colspan', 'rowspan', 'align', 'valign', 'background', 'images', 'beside'] },
 
   // Bausteine am Stück
   image: { group: 'block', atom: true, attrs: ['id', 'src', 'file', 'alt', 'caption', 'width', 'float', 'align', 'border'] },

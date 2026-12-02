@@ -23,6 +23,33 @@ import { penSelects } from '../util/dom.js';
 
 const ATOMS = ['image', 'group', 'formula', 'karo', 'spacer', 'pagebreak', 'toc', 'quiz', 'lab', 'rawBlock'];
 const BAR = [['up', '↑', 'Nach oben'], ['down', '↓', 'Nach unten'], ['dup', '⧉', 'Verdoppeln'], ['edit', '✏️', 'Bearbeiten'], ['del', '✕', 'Entfernen']];
+/**
+ * Auswahl aus Absätzen und Listen gemischt (z. B. eingefügte Liste, deren erster Punkt zum Absatz
+ * wurde): alles zu EINER Liste der Art `listType` – Tiptaps toggleList würde die Liste auflösen.
+ * Die Art (1./a)/i., Beginn) übernimmt sie von der ersten Liste dieser Art. Sonst null.
+ */
+export function unifyList(state, listType) {
+  const { $from, $to } = state.selection;
+  const range = $from.blockRange($to);
+  if (!range || range.endIndex - range.startIndex < 2) return null;
+  const kids = [];
+  for (let i = range.startIndex; i < range.endIndex; i++) kids.push(range.parent.child(i));
+  const LISTS = ['bulletList', 'orderedList'];
+  if (!kids.every((n) => n.type.name === 'paragraph' || LISTS.includes(n.type.name))) return null;
+  if (kids.every((n) => n.type.name === listType)) return null; // schon ganz diese Liste: umschalten wie gewohnt
+  const { schema } = state;
+  const items = [];
+  for (const n of kids) {
+    if (n.type.name === 'paragraph') items.push(schema.nodes.listItem.create(null, n));
+    else n.forEach((item) => items.push(item));
+  }
+  const model = kids.find((n) => n.type.name === listType);
+  const list = schema.nodes[listType].create(model ? model.attrs : null, items);
+  if (!range.parent.canReplace(range.startIndex, range.endIndex, Fragment.from(list))) return null;
+  const tr = state.tr.replaceWith(range.start, range.end, list);
+  return tr.setSelection(TextSelection.between(tr.doc.resolve(range.start + 1), tr.doc.resolve(range.start + list.nodeSize - 1)));
+}
+
 const blockOfNode = (node) => pmToSpec({ type: 'doc', content: [node.toJSON()] }).content[0];
 
 const BlockIds = Extension.create({
@@ -1174,6 +1201,8 @@ export function createPmEditor(element, spec, host = {}) {
     },
     setBlockKind(kind) {
       if (kind === 'ul' || kind === 'ol') {
+        const tr = unifyList(editor.state, kind === 'ul' ? 'bulletList' : 'orderedList');
+        if (tr) { editor.view.dispatch(tr.scrollIntoView()); editor.view.focus(); return; }
         editor.chain().focus().toggleList(kind === 'ul' ? 'bulletList' : 'orderedList', 'listItem').run();
         return;
       }

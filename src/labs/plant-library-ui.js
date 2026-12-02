@@ -146,7 +146,7 @@ export function mountPlantLibrary(host, { lib, say = () => {}, onUse = null, wid
   /** Auswahl „Verschieben nach …“ (für Einträge und Ordner). */
   const moveSel = (current, onPick, exclude = new Set()) => h('select', { class: 'plant-lib-move', title: 'In einen Ordner verschieben', onchange: (ev) => { const v = ev.target.value; if (v !== '__') onPick(v === '__top' ? '' : v); } },
     h('option', { value: '__', selected: true }, '📁 …'),
-    h('option', { value: '__top', disabled: !current }, '⤒ ganz oben'),
+    h('option', { value: '__top', disabled: !current }, '⤒ ganz oben (ohne Ordner)'),
     ...folderOptions(folders).filter((f) => !exclude.has(f.id)).map((f) => h('option', { value: f.id, disabled: f.id === current }, `${'  '.repeat(f.depth)}${f.name}`)));
   const newFolder = (parentId, key) => {
     const t = prompt(parentId ? 'Name des Unterordners' : 'Name des neuen Ordners');
@@ -242,9 +242,10 @@ export function mountPlantLibrary(host, { lib, say = () => {}, onUse = null, wid
       parts.push(rootHead);
       if (canEdit && !lib.local) parts.push(h('label', { class: 'lab-check', style: { fontSize: '12px' } }, h('input', { type: 'checkbox', checked: shareImport, onchange: (ev) => { shareImport = ev.target.checked; } }), ' PLC-Lab-Dateien beim Übernehmen gleich für alle Lehrkräfte teilen'));
       const tops = kids.get('') || [];
-      for (const f of tops) parts.push(folderNode(f, kids, mine, true, 0));
+      // Anlagen ohne Ordner stehen oben – „⤒ ganz oben“ bringt eine Anlage dorthin, nicht hinter alle Ordner.
       const loose = mine.filter((x) => !x.folderId || !folders.some((f) => f.id === x.folderId));
       parts.push(...loose.map((x) => item(x)));
+      for (const f of tops) parts.push(folderNode(f, kids, mine, true, 0));
       if (!mine.length && !tops.length) parts.push(h('div', { class: 'lab-hint', text: error || 'Noch keine – Ordner anlegen und mit 📂 PLC-Lab-Dateien übernehmen, oder im Labor unter ⚙ Anlage „In der Bibliothek ablegen“.' }));
     } else parts.push(h('div', { class: 'lab-hint', text: 'Eigene Anlagen gibt es für angemeldete Lehrkräfte.' }));
     if (others.length) {
@@ -267,8 +268,8 @@ export function mountPlantLibrary(host, { lib, say = () => {}, onUse = null, wid
         parts.push(h('div', { class: 'plant-lib-folder' }, h('button', { type: 'button', class: 'plant-lib-twisty', onclick: () => { if (open) openSet.delete(ok); else openSet.add(ok); keepOpen(); paint(); } }, `${open ? '▾' : '▸'} 👤 ${owner}`), h('span', { class: 'lab-hint', text: ` ${list.length}` })));
         if (open) {
           const pk = folderChildren(pseudo);
-          for (const f of pk.get('') || []) parts.push(folderNode(f, pk, list, false, 1));
           for (const x of list.filter((y) => !y.folderPath)) { const it = item(x); it.style.marginLeft = '14px'; parts.push(it); }
+          for (const f of pk.get('') || []) parts.push(folderNode(f, pk, list, false, 1));
         }
       }
     }

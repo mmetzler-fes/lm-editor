@@ -15,7 +15,21 @@
 /** Adresse des eigenen draw.io – oder null (dann gibt es keine Knöpfe). */
 export const drawioAvailable = () => !!window.lmDrawio?.url;
 
-const PX_CM = 96 / 2.54;
+// draw.io rechnet mit 100 Einheiten je Zoll (A4 = 827 × 1169), das Dokument mit CSS-Pixeln (96 je Zoll).
+const U_CM = 100 / 2.54;
+const CSS_TO_U = 100 / 96;
+const A4 = { w: 827, h: 1169 };
+
+/**
+ * Seite und Raster für neue Grafiken: A4 hoch oder quer, Raster in mm (Vorgabe 1 mm – feine Verschiebungen). `page` vom Aufrufer
+ * ({ landscape }), sonst die Einstellungen der Lehrkraft (⚙️: drawioOrientation, drawioGridMm).
+ */
+function pageOf(page = {}) {
+  const s = window.appSettings?.get?.() || {};
+  const pick = s.drawioOrientation === 'portrait' ? false : s.drawioOrientation === 'landscape' ? true : !!page.landscape;
+  const mm = Number(page.gridMm ?? s.drawioGridMm) > 0 ? Number(page.gridMm ?? s.drawioGridMm) : 1;
+  return { landscape: pick, grid: Math.round(mm * (U_CM / 10) * 1000) / 1000 };
+}
 
 /** Bilddaten (data:-URL) einer Bildquelle. */
 async function dataUrlOf(src) {
@@ -65,8 +79,8 @@ export async function isDrawioImage(src) {
 function sizeOf(dataUrl) {
   return new Promise((resolve) => {
     const img = new Image();
-    img.onload = () => resolve({ w: img.naturalWidth || 300, h: img.naturalHeight || 200 });
-    img.onerror = () => resolve({ w: 300, h: 200 });
+    img.onload = () => resolve({ w: (img.naturalWidth || 300) * CSS_TO_U, h: (img.naturalHeight || 200) * CSS_TO_U });
+    img.onerror = () => resolve({ w: 300 * CSS_TO_U, h: 200 * CSS_TO_U });
     img.src = dataUrl;
   });
 }
@@ -129,10 +143,10 @@ const imageStyle = (dataUrl) => {
   return `shape=image;imageAspect=0;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;image=${data};`;
 };
 
-/** mxfile mit den Bildern als Elemente (x, y, w, h in px). */
-function modelOf(cells) {
+/** mxfile mit den Bildern als Elemente (x, y, w, h in draw.io-Einheiten), Seite A4 und Raster aus `page`. */
+function modelOf(cells, page = pageOf()) {
   const body = cells.map((c, i) => `<mxCell id="lm${i + 2}" value="" style="${xmlEsc(imageStyle(c.src))}" vertex="1" parent="1"><mxGeometry x="${Math.round(c.x)}" y="${Math.round(c.y)}" width="${Math.max(1, Math.round(c.w))}" height="${Math.max(1, Math.round(c.h))}" as="geometry"/></mxCell>`).join('');
-  return `<mxfile host="LearningModules"><diagram id="lm" name="Grafik"><mxGraphModel grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" page="0" pageScale="1" math="0" shadow="0"><root><mxCell id="0"/><mxCell id="1" parent="0"/>${body}</root></mxGraphModel></diagram></mxfile>`;
+  return `<mxfile host="LearningModules"><diagram id="lm" name="Grafik"><mxGraphModel grid="1" gridSize="${page.grid}" guides="1" tooltips="1" connect="1" arrows="1" page="1" pageScale="1" pageWidth="${page.landscape ? A4.h : A4.w}" pageHeight="${page.landscape ? A4.w : A4.h}" math="0" shadow="0"><root><mxCell id="0"/><mxCell id="1" parent="0"/>${body}</root></mxGraphModel></diagram></mxfile>`;
 }
 
 /**
@@ -140,8 +154,8 @@ function modelOf(cells) {
  * `images`: [{ src, widthPx? }]. Ein Bild, das schon ein Grafikbereich ist, bringt seine Zeichnung mit
  * (nur, wenn es allein geöffnet wird).
  */
-async function startModel(images) {
-  if (!images.length) return modelOf([]);
+async function startModel(images, page) {
+  if (!images.length) return modelOf([], page);
   const datas = await Promise.all(images.map((i) => dataUrlOf(i.src)));
   if (datas.length === 1) {
     const own = drawioModelOf(svgTextOf(datas[0]));
@@ -160,17 +174,17 @@ async function startModel(images) {
     else cells.push({ src: data, x: 0, y, w, h });
     y += h + 10;
   }
-  return modelOf(cells);
+  return modelOf(cells, page);
 }
 
 /**
  * Vollbild mit draw.io. `images`: Bilder, mit denen es losgeht ([] = leere Grafik).
  * Liefert das neue SVG als data:-URL samt Breite in px – oder null (abgebrochen).
  */
-export async function editInDrawio({ images = [], title = 'Grafik' } = {}) {
+export async function editInDrawio({ images = [], title = 'Grafik', page = {} } = {}) {
   const base = window.lmDrawio?.url;
   if (!base) throw new Error('draw.io ist auf diesem Server nicht eingerichtet.');
-  const xml = await startModel(images);
+  const xml = await startModel(images, pageOf(page));
   const overlay = document.createElement('div');
   overlay.className = 'lm-drawio';
   overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:#fff;';
@@ -213,7 +227,7 @@ export async function editInDrawio({ images = [], title = 'Grafik' } = {}) {
         const top = /<svg\b[^>]*>/i.exec(svg)?.[0] || '';
         const w = Number(/\swidth="([\d.]+)(px)?"/i.exec(top)?.[1]) || Number(/viewBox="[-\d.]+ [-\d.]+ ([\d.]+)/i.exec(top)?.[1]) || null;
         const b64 = /;base64,/.test(data) ? data : `data:image/svg+xml;base64,${textToB64(svg)}`;
-        finish({ src: b64, widthPx: w, widthCm: w ? Math.round((w / PX_CM) * 10) / 10 : null });
+        finish({ src: b64, widthPx: w, widthCm: w ? Math.round((w / U_CM) * 10) / 10 : null });
       } else if (msg.event === 'exit') finish(null);
     };
     window.addEventListener('message', onMsg);
@@ -227,11 +241,11 @@ export function svgFile(dataUrl, name = 'grafik.svg') {
   return new File([text], name, { type: 'image/svg+xml' });
 }
 
-/** Breite eines Bausteins in px (12cm, 427px) – oder null. */
+/** Breite eines Bausteins (12cm, 427px) in draw.io-Einheiten – oder null. */
 function pxOf(width) {
   const m = /^([\d.]+)(cm|px)$/.exec(String(width ?? ''));
   if (!m) return null;
-  return m[2] === 'cm' ? Number(m[1]) * PX_CM : Number(m[1]);
+  return m[2] === 'cm' ? Number(m[1]) * U_CM : Number(m[1]) * CSS_TO_U;
 }
 
 /**
@@ -239,8 +253,8 @@ function pxOf(width) {
  * Das Ergebnis wird wie andere Bilder abgelegt (`store(file)` → { src }; ohne: data:-URL).
  * Liefert { src, width } für den Baustein – oder null (abgebrochen).
  */
-export async function drawioToBlock(blocks, { store = (f) => window.appImageStore?.(f), title = 'Grafik' } = {}) {
-  const r = await editInDrawio({ images: blocks.map((b) => ({ src: b.src, widthPx: pxOf(b.width) })), title });
+export async function drawioToBlock(blocks, { store = (f) => window.appImageStore?.(f), title = 'Grafik', page = {} } = {}) {
+  const r = await editInDrawio({ images: blocks.map((b) => ({ src: b.src, widthPx: pxOf(b.width) })), title, page });
   if (!r) return null;
   let src = r.src;
   try {

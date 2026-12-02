@@ -541,6 +541,8 @@ export function mountTiptapSurface(box, host) {
       '-',
     ];
   };
+  /** Seite in draw.io: quer, wenn das Dokument quer ist (Textbreite über 20 cm). */
+  const drawioPage = () => ({ landscape: Number(host.fullWidthCm?.()) > 20 });
   /** Menüeinträge für den gewählten Baustein am Stück. */
   const atomEntries = () => {
     const sel = pm.selectedBlock();
@@ -559,13 +561,13 @@ export function mountTiptapSurface(box, host) {
       ] : []),
       // Grafikbereich: in draw.io bearbeiten (Teile einzeln verschieben) bzw. untereinanderstehende Bilder übereinanderlegen.
       ...(image && drawioAvailable() ? [{ label: '📐 In draw.io bearbeiten …', onClick: async () => {
-        const next = await drawioToBlock([sel.block]);
+        const next = await drawioToBlock([sel.block], { page: drawioPage() });
         // Die .odg (🖍 In Draw bearbeiten) passt danach nicht mehr dazu.
         if (next) { const { source, ...rest } = sel.block; sel.apply({ ...rest, ...next }); }
       } }] : []),
       ...(run ? [{ label: `⊞ Mit den folgenden Bildern gruppieren (${run.images.length})`, onClick: () => { void groupImages(run); } }] : []),
       ...(run && drawioAvailable() ? [{ label: `📐 In draw.io übereinanderlegen (${run.images.length} Bilder) …`, title: 'Die Bilder als Teile einer Grafik – verschieben, übereinanderlegen, ergänzen', onClick: async () => {
-        const next = await drawioToBlock(run.images);
+        const next = await drawioToBlock(run.images, { page: drawioPage() });
         if (!next) return;
         const { float, align, alt, caption } = run.images[0];
         pm.replaceRange(run.from, run.to, [{ type: 'image', ...(float ? { float } : {}), ...(align ? { align } : {}), ...(alt ? { alt } : {}), ...(caption ? { caption } : {}), ...next }]);
@@ -592,7 +594,7 @@ export function mountTiptapSurface(box, host) {
         label: images.length > 1 ? `📐 ${images.length} markierte Bilder in draw.io übereinanderlegen …` : '📐 Markiertes Bild in draw.io bearbeiten …',
         title: 'Die Bilder als Teile einer Grafik – verschieben, übereinanderlegen, ergänzen. Text dazwischen bleibt stehen.',
         onClick: async () => {
-          const next = await drawioToBlock(images.map((i) => i.block));
+          const next = await drawioToBlock(images.map((i) => i.block), { page: drawioPage() });
           if (!next) return;
           const { float, align, alt, caption } = images[0].block;
           const ok = pm.replaceImages(images, { type: 'image', ...(float ? { float } : {}), ...(align ? { align } : {}), ...(alt ? { alt } : {}), ...(caption ? { caption } : {}), ...next });

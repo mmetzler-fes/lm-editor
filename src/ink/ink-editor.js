@@ -1606,6 +1606,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     if (paperView) { if (!keep) layer = toLayer(); captureForms(); }
     leavePaper();
     status('Wird geladen …');
+    // Beim ersten Aufbau unsichtbar, bis Zoom und Lage feststehen – sonst springt das Blatt von rechts in die Mitte.
+    const hideUntilFit = !state.zoomSet;
+    if (hideUntilFit) pagesEl.style.visibility = 'hidden';
+    const reveal = () => { pagesEl.style.visibility = ''; };
+    if (hideUntilFit) setTimeout(reveal, 4000); // falls unterwegs etwas schiefgeht
     // Gastgeber mit eigenem, lebendem Blatt (Schüler im Durchlauf): erst zurückgeben, dann leeren.
     try { paper.unmount?.(); } catch (_) { /* dann eben neu */ }
     pagesEl.innerHTML = '';
@@ -1655,7 +1660,9 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     // `fit` vom Gastgeber (Quizze: immer ganze Seite); sonst am PC (Maus) ganze Seite, auf Tablet/Handy ganze Breite.
     if (firstFit) requestAnimationFrame(() => {
       if (paperView && !state.zoomTouched) fitContent(fit || (window.matchMedia?.('(pointer: fine)').matches ? 'page' : 'width'));
+      requestAnimationFrame(reveal);
     });
+    else reveal();
     doc.pages = [{ items: fromLayer() }];
     bindInput(page);
     addKaroHandles();

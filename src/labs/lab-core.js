@@ -10,7 +10,8 @@
 // Stand eines Labors: `preset` (Vorgabe der Lehrkraft) und – je Schüler – `state` mit demselben Aufbau.
 // labMerge() setzt beides zusammen: Was die Lehrkraft mit locked: true festlegt, gilt immer.
 
-import { plantSvgParts, plantUpgrade } from './plant-core.js';
+import { plantSvgParts, plantUpgrade, plantExample } from './plant-core.js';
+import { plcDefault, plcOverviewSvg } from './plc-core.js';
 
 export const LABS = [
   { name: 'zeiger', label: 'Zeigerlabor', icon: '↗', what: 'Zeiger als komplexe Zahlen zeichnen, verschieben und berechnen' },
@@ -18,6 +19,7 @@ export const LABS = [
   { name: 'ortskurve', label: 'Ortskurve', icon: '⤿', what: 'Ortskurve Z(f) oder H(ω) in der komplexen Ebene' },
   { name: 'logik', label: 'Logikschaltung', icon: '&', what: 'Gatter verbinden, Eingänge schalten, Wahrheitstabelle' },
   { name: 'sps', label: 'SPS-Labor', icon: '⏭', what: 'Ablaufkette (IEC 61131-3) mit Zuordnungstabelle erstellen und simulieren' },
+  { name: 'spspro', label: 'SPS-Labor Pro', icon: '🧩', what: 'Bausteine OB1, FB, FC, DB in SCL und FUP mit Anlage und HMI simulieren' },
 ];
 export const LAB_NAMES = LABS.map((l) => l.name);
 export const LAB_MAX_JSON = 200000;
@@ -1864,9 +1866,9 @@ export function spsSvg(state, { active = [], vars = {}, edit = false } = {}) {
 
 // ==================== Vorgabe + Schülerstand, Prüfen, Zeichnen ====================
 
-const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, sps: spsDefault };
+const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }) };
 /** Listen, deren Einträge die Lehrkraft einzeln mit locked: true festlegen kann. */
-const LOCKABLE = { zeiger: ['items'], bode: ['params', 'curves'], ortskurve: ['params', 'curves'], logik: ['parts', 'wires'], sps: ['io', 'steps'] };
+const LOCKABLE = { zeiger: ['items'], bode: ['params', 'curves'], ortskurve: ['params', 'curves'], logik: ['parts', 'wires'], sps: ['io', 'steps'], spspro: ['io', 'blocks'] };
 
 export function labDefault(name) {
   return DEFAULTS[name] ? DEFAULTS[name]() : {};
@@ -1893,7 +1895,7 @@ export function labMerge(name, preset, state) {
     out.parts = (out.parts || []).map((p) => (p.type === 'in' && on.has(p.id) ? { ...p, on: on.get(p.id) } : p));
   }
   // SPS: vorgegebene Anlage (🔒) gilt, wie die Lehrkraft sie gebaut hat – Schüler bedienen sie nur.
-  if (name === 'sps' && base.plant?.locked) out.plant = JSON.parse(JSON.stringify(base.plant));
+  if ((name === 'sps' || name === 'spspro') && base.plant?.locked) out.plant = JSON.parse(JSON.stringify(base.plant));
   if (name === 'logik' && base.lockAll) {
     const ids = new Set((base.parts || []).map((p) => p.id));
     out.parts = [...(base.parts || []).map((p) => ({ ...p, locked: true, on: (state.parts || []).find((q) => q.id === p.id)?.on ?? p.on })),
@@ -1929,11 +1931,11 @@ export function labValidate(block) {
     else if (JSON.stringify(block.preset).length > LAB_MAX_JSON) errors.push('preset: zu groß.');
     else {
       const p = block.preset;
-      const listMax = { items: 80, params: 30, curves: 10, parts: 200, wires: 400, io: 120, steps: 80 };
+      const listMax = { items: 80, params: 30, curves: 10, parts: 200, wires: 400, io: 120, steps: 80, blocks: 60 };
       for (const [k, max] of Object.entries(listMax)) {
         if (p[k] !== undefined && (!Array.isArray(p[k]) || p[k].length > max)) errors.push(`preset.${k}: Liste mit höchstens ${max} Einträgen.`);
       }
-      if (block.lab === 'sps' && p.plant !== undefined && (!p.plant || typeof p.plant !== 'object' || !Array.isArray(p.plant.items) || p.plant.items.length > 200)) {
+      if ((block.lab === 'sps' || block.lab === 'spspro') && p.plant !== undefined && (!p.plant || typeof p.plant !== 'object' || !Array.isArray(p.plant.items) || p.plant.items.length > 200)) {
         errors.push('preset.plant: { w, h, items: [...] } mit höchstens 200 Elementen.');
       }
       if (block.lab === 'logik' && Array.isArray(p.parts)) {
@@ -1979,6 +1981,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'ortskurve': return ortskurveSvg(st, opts);
       case 'logik': return logikSvg(st, opts);
       case 'sps': return st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts);
+      case 'spspro': return st.plant && Array.isArray(st.plant.items) ? withPlant(plcOverviewSvg(st), st, opts) : plcOverviewSvg(st);
       default: return '';
     }
   } catch (e) {
@@ -2010,7 +2013,11 @@ function spsAllSvg(st, opts = {}) {
 }
 
 function spsWithPlant(st, opts = {}) {
-  const chain = spsAllSvg(st, opts);
+  return withPlant(spsAllSvg(st, opts), st, opts);
+}
+
+/** Bild links/oben (Kette, Bausteinstruktur) mit der Anlage daneben bzw. darunter. */
+function withPlant(chain, st, opts = {}) {
   const vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(chain);
   const W1 = vb ? Number(vb[1]) : 10;
   const H1 = vb ? Number(vb[2]) : 10;

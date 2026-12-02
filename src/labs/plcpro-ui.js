@@ -1,0 +1,821 @@
+// ==================== SPS-LABOR PRO (Bedienung) ====================
+//
+// Links die Bausteinstruktur (Übersicht, Programmbausteine, Schnittstellen), rechts daneben der gewählte
+// Baustein: Deklarationstabelle und Netzwerke – je Netzwerk SCL (Text) oder FUP (Grafik, antippen zum
+// Bearbeiten). Darunter die Anlage (dieselbe wie im SPS-Labor, plant-ui.js) und das HMI. ▶ Start / ⏸ / ⏹ wie
+// im SPS-Labor. Rechnen, Übersetzen, Laufzeit: plc-core.js.
+
+import { plcCompile, plcInit, plcCycle, plcErrorText, plcCallTree, plcBlocks, plcBlockByName, plcBlockLabel, plcVars, plcAllVars, plcHmiDb, plcNewBlock, plcShow, plcCoerce, plcInitValue, tagType, fupSvg, fupToScl, fupPins, fupOuts, fupPinAt, fupSetPinAt, fupGetIn, fupHasOut, FUP_BOXES, FUP_CMP, PLC_ELEM, PLC_STD_FB, PLC_SECTIONS, PLC_SECTION_LABEL, PLC_HMI_KINDS } from './plc-core.js';
+import { spsInputSignal, spsNextAddr, spsInsertIo } from './lab-core.js';
+import { h, field } from './labs.js';
+import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
+import { mountPlant } from './plant-ui.js';
+
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const CYCLE_MS = 50;
+const lc = (s) => String(s ?? '').trim().toLowerCase();
+const TYPE_ICON = { OB: '▣', FB: '◧', FC: 'ƒ', DB: '▤' };
+const CONTACTS = [['NO', 'Schließer'], ['NC', 'Öffner'], ['latch', 'rastend']];
+const TAG_KINDS = [['in', 'Eingang'], ['out', 'Ausgang'], ['mem', 'Merker']];
+const BOX_MENU = [
+  ['Verknüpfung', ['AND', 'OR', 'XOR']],
+  ['Speicher', ['SR', 'RS']],
+  ['Zeiten', ['TON', 'TOF', 'TP']],
+  ['Zähler', ['CTU', 'CTD', 'CTUD']],
+  ['Vergleich', ['CMP']],
+  ['Flanke', ['P_TRIG', 'N_TRIG', 'R_TRIG', 'F_TRIG']],
+  ['Baustein', ['CALL']],
+];
+
+export function mount(el, { state, mode, onChange, say = () => {} }) {
+  let st = clone(state);
+  plantUpgrade(st.plant);
+  const teacher = mode === 'teacher';
+  let prog = plcCompile(st);
+  let rt = null;
+  let world = null;
+  let timer = 0;
+  const pressed = {};    // PLC-Eingang (id) → betätigt
+  const hmiPress = {};   // HMI-Variable → gedrückt/eingeschaltet
+  const hmiValue = {};   // HMI-Variable → eingegebene Zahl
+  for (const x of st.io || []) if (x.kind === 'in' && x.contact === 'latch' && x.start) pressed[x.id] = true;
+  let sel = { kind: 'overview' };
+  const uid = (p) => `${p}${Math.random().toString(36).slice(2, 8)}`;
+  const can = (x) => teacher || !x?.locked;
+  const io = () => (st.io ||= []);
+  const blocks = () => (st.blocks ||= []);
+  const blockById = (id) => blocks().find((b) => b.id === id) || null;
+
+  /** Nach jeder Änderung: speichern, neu übersetzen; `redraw` = Editor neu aufbauen (nicht beim Tippen im SCL). */
+  const changed = (redraw = true) => {
+    prog = plcCompile(st);
+    onChange(clone(st));
+    if (rt) restart();
+    if (redraw) renderAll(); else { renderNav(); renderStatus(); showNetErrors(); }
+  };
+
+  const bar = h('div', { class: 'lab-row lab-tools pro-run' });
+  const status = h('div', { class: 'sps-status pro-status' });
+  const nav = h('div', { class: 'pro-nav' });
+  const editor = h('div', { class: 'pro-edit' });
+  const plantHost = h('div', { class: 'plant-host' });
+  const hmiHost = h('div', { class: 'pro-hmi' });
+  el.append(bar, status, h('div', { class: 'pro-main' }, nav, editor), h('div', { class: 'pro-sim' }, plantHost, hmiHost));
+
+  // ---------- Simulation ----------
+  const inputs = () => {
+    const fromPlant = st.plant && world ? plantInputs(st.plant, world) : {};
+    const byPlant = st.plant ? plantInputNames(st.plant) : new Set();
+    const analog = st.plant ? plantAnalogNames(st.plant) : new Set();
+    return Object.fromEntries(io().filter((x) => x.kind === 'in' && x.name).map((x) => {
+      const n = String(x.name).trim();
+      if (analog.has(n)) return [n, Number(fromPlant[n]) || 0];
+      return [n, byPlant.has(n) ? spsInputSignal(x, !!fromPlant[n]) : spsInputSignal(x, !!pressed[x.id])];
+    }));
+  };
+  /** Bedienung am HMI in den HMI-DB schreiben (vor jedem Zyklus). */
+  function hmiIn() {
+    const db = plcHmiDb(st);
+    if (!rt || !db || !rt.dbs[db.name]) return;
+    for (const v of plcVars(db, 'static')) {
+      const n = String(v.name ?? '').trim();
+      if (!n) continue;
+      if (v.hmi === 'button' || v.hmi === 'switch') rt.dbs[db.name][n] = !!hmiPress[n];
+      else if (v.hmi === 'input' && n in hmiValue) rt.dbs[db.name][n] = plcCoerce(String(v.type).toUpperCase(), hmiValue[n]);
+    }
+  }
+  function tick() {
+    if (!rt) return;
+    hmiIn();
+    plcCycle(st, rt, prog, inputs(), CYCLE_MS);
+    if (st.plant) {
+      world ||= plantInit(st.plant);
+      plantStep(st.plant, world, rt.tags, CYCLE_MS / 1000);
+    }
+    if (rt.error) { clearInterval(timer); timer = 0; renderBar(); }
+    renderLive();
+  }
+  function start() {
+    if (!prog.ok) { say(`⚠️ Erst die Fehler beheben: ${plcErrorText(st, prog.errors[0])}`); renderStatus(); return; }
+    rt = plcInit(st);
+    world = st.plant ? plantInit(st.plant) : null;
+    tick();
+    clearInterval(timer);
+    timer = setInterval(tick, CYCLE_MS);
+    renderBar();
+  }
+  function restart() {
+    if (!rt) return;
+    if (!prog.ok) { stop(); return; }
+    rt = plcInit(st);
+    world = st.plant ? plantInit(st.plant) : null;
+  }
+  function pause() { clearInterval(timer); timer = 0; renderBar(); }
+  function resume() { if (!rt || rt.error) return start(); clearInterval(timer); timer = setInterval(tick, CYCLE_MS); renderBar(); }
+  function stop() { clearInterval(timer); timer = 0; rt = null; world = null; renderBar(); renderLive(); }
+
+  function renderBar() {
+    const running = !!timer;
+    bar.replaceChildren(
+      h('button', { type: 'button', class: 'lab-btn', onclick: running ? pause : resume, title: running ? 'Anhalten (Zustand bleibt)' : 'Programm übersetzen und starten (RUN)' }, running ? '⏸ Anhalten' : rt && !rt.error ? '▶ Weiter' : '▶ Start'),
+      h('button', { type: 'button', class: 'lab-btn', onclick: stop, disabled: !rt, title: 'Stoppen und alle Werte zurücksetzen (STOP)' }, '⏹ Stopp'),
+      h('span', { class: `pro-mode${running ? ' pro-mode-run' : rt?.error ? ' pro-mode-err' : ''}`, text: running ? 'RUN' : rt?.error ? 'STOP (Fehler)' : rt ? 'HALT' : 'STOP' }),
+      h('span', { class: 'lab-hint', text: rt ? '' : 'Bausteine links wählen · Netzwerke in SCL oder FUP · Eingänge an der Anlage, in „Anlage ↔ SPS“ oder am HMI betätigen.' }));
+  }
+  function renderStatus() {
+    if (rt?.error) { status.textContent = `⚠️ STOP: ${rt.error}`; status.classList.add('sps-err'); return; }
+    if (rt) { status.textContent = `Zyklus ${rt.cycle} · ${(rt.t / 1000).toFixed(1)} s`; status.classList.remove('sps-err'); return; }
+    const n = prog.errors.length;
+    status.textContent = n ? `⚠️ ${n} Fehler – ${plcErrorText(st, prog.errors[0])}` : '✓ Übersetzt ohne Fehler';
+    status.classList.toggle('sps-err', n > 0);
+  }
+  /** Werte im Lauf: Anlage, HMI, Beobachten-Spalten, Lampen der PLC-Variablen. */
+  function renderLive() {
+    renderStatus();
+    plant.render(world, rt ? rt.tags : {});
+    renderHmi();
+    el.querySelectorAll('[data-watch]').forEach((c) => {
+      if (!c.dataset.watch) return;
+      const [scope, path, type] = c.dataset.watch.split('|');
+      c.textContent = rt ? plcShow(type, watchValue(scope, path)) : '';
+      c.classList.toggle('pro-true', !!rt && type === 'BOOL' && watchValue(scope, path) === true);
+    });
+    el.querySelectorAll('[data-lamp]').forEach((l) => l.classList.toggle('sps-on', !!rt && !!rt.tags[l.dataset.lamp]));
+    el.querySelectorAll('[data-num]').forEach((l) => { l.textContent = rt ? plcShow(l.dataset.type || 'INT', rt.tags[l.dataset.num]) : '–'; });
+    if (rt && sel.kind === 'block') paintFupValues();
+  }
+  /** Wert zum Beobachten: scope = tag | db:<Name> | inst:<FB-Name>. */
+  function watchValue(scope, path) {
+    if (!rt) return undefined;
+    if (scope === 'tag') return rt.tags[path];
+    let o = null;
+    if (scope.startsWith('db:')) o = rt.dbs[scope.slice(3)];
+    else if (scope.startsWith('inst:')) o = findInstance(scope.slice(5));
+    for (const p of path.split('.')) o = o?.[p];
+    return o;
+  }
+  /** Erste Instanz eines FB (Instanz-DB oder Multiinstanz) – für Beobachten im FB. */
+  function findInstance(fbName) {
+    const seen = new Set();
+    const walk = (o) => {
+      if (!o || typeof o !== 'object' || seen.has(o)) return null;
+      seen.add(o);
+      if (lc(o.__type) === lc(fbName)) return o;
+      for (const k of Object.keys(o)) { const r = walk(o[k]); if (r) return r; }
+      return null;
+    };
+    for (const db of Object.values(rt?.dbs || {})) { const r = walk(db); if (r) return r; }
+    return null;
+  }
+
+  // ---------- Kleines Feld an der angetippten Stelle (wie im SPS-Labor) ----------
+  let pop = null;
+  const closePop = () => { pop?.remove(); pop = null; };
+  function openPop(e, title, ...rows) {
+    closePop();
+    el.style.position = 'relative';
+    const r = el.getBoundingClientRect();
+    const k = r.width / (el.offsetWidth || r.width || 1) || 1;
+    const left = (e.clientX - r.left) / k;
+    const top = (e.clientY - r.top) / k + 12;
+    pop = h('div', { class: 'sps-pop', style: { left: `${Math.max(0, left)}px`, top: `${top}px` } },
+      h('div', { class: 'sps-pop-head' }, h('strong', { text: title }), h('button', { type: 'button', class: 'lab-mini', title: 'Schließen', onclick: closePop }, '✕')),
+      ...rows.filter(Boolean));
+    pop.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    el.appendChild(pop);
+    const clip = el.closest('.ink-scroll, .lm-paper, .lab-dialog')?.getBoundingClientRect();
+    const minX = Math.max(0, clip?.left ?? 0) + 8;
+    const maxX = Math.min(window.innerWidth, clip?.right ?? window.innerWidth) - 8;
+    const pr = pop.getBoundingClientRect();
+    let dx = 0;
+    if (pr.right > maxX) dx = maxX - pr.right;
+    if (pr.left + dx < minX) dx = minX - pr.left;
+    if (dx) pop.style.left = `${left + dx / k}px`;
+    pop.querySelector('input, select')?.focus({ preventScroll: true });
+  }
+
+  // ---------- Navigation (Bausteinstruktur) ----------
+  const errorsOf = (id) => prog.errors.filter((e) => e.block === id);
+  function go(next) { sel = next; closePop(); renderAll(); }
+  function renderNav() {
+    const item = (label, next, { icon = '', bad = false, lock = false, title = '' } = {}) => h('button', {
+      type: 'button', class: `pro-nav-item${sel.kind === next.kind && sel.id === next.id ? ' pro-on' : ''}${bad ? ' pro-bad' : ''}`, title, onclick: () => go(next),
+    }, icon ? h('span', { class: 'pro-ico', text: icon }) : null, h('span', { class: 'pro-nav-label', text: label }), bad ? h('span', { text: ' ⚠' }) : null, lock ? h('span', { text: ' 🔒' }) : null);
+    const order = { OB: 0, FB: 1, FC: 2, DB: 3 };
+    const list = [...blocks()].sort((a, b) => (order[a.type] - order[b.type]) || (Number(a.no) - Number(b.no)));
+    nav.replaceChildren(
+      item('Übersicht', { kind: 'overview' }, { icon: '🧭', title: 'Bausteinstruktur: wer ruft wen auf' }),
+      h('div', { class: 'pro-nav-head' }, h('span', { text: 'Programmbausteine' }),
+        h('button', { type: 'button', class: 'lab-mini', title: 'Baustein hinzufügen', onclick: (e) => popNewBlock(e) }, '+')),
+      ...list.map((b) => item(plcBlockLabel(b), { kind: 'block', id: b.id }, {
+        icon: TYPE_ICON[b.type] || '', bad: errorsOf(b.id).length > 0, lock: !!b.locked,
+        title: b.type === 'DB' && b.of ? `Instanz-DB von ${b.of}` : b.hmi ? 'Datenbaustein – Schnittstelle SPS–HMI' : b.comment || '',
+      })),
+      h('div', { class: 'pro-nav-head' }, h('span', { text: 'Schnittstellen' })),
+      item('Anlage ↔ SPS', { kind: 'io' }, { icon: '🔌', bad: errorsOf('io').length > 0, title: 'PLC-Variablen: Eingänge, Ausgänge, Merker der Anlage' }),
+      item('SPS ↔ HMI', { kind: 'hmi' }, { icon: '🖥', title: 'Variablen des HMI (Datenbaustein) und ihre Bedienelemente' }));
+  }
+
+  function popNewBlock(e) {
+    const fbs = blocks().filter((b) => b.type === 'FB');
+    const addBlock = (type, extra = {}) => {
+      const b = plcNewBlock(st, type, extra);
+      blocks().push(b);
+      changed(false);
+      go({ kind: 'block', id: b.id });
+    };
+    const lang = h('select', {}, h('option', { value: 'SCL' }, 'SCL'), h('option', { value: 'FUP' }, 'FUP'));
+    const ofSel = h('select', {}, ...fbs.map((b) => h('option', { value: b.name }, b.name)));
+    openPop(e, 'Neuer Baustein',
+      h('div', { class: 'lab-row' }, h('span', { text: 'Sprache des ersten Netzwerks ' }), lang),
+      h('div', { class: 'lab-row' },
+        h('button', { type: 'button', class: 'lab-btn', title: 'Funktionsbaustein mit Gedächtnis (Static), Zeiten und Zähler als Multiinstanz', onclick: () => addBlock('FB', { lang: lang.value }) }, '◧ FB'),
+        h('button', { type: 'button', class: 'lab-btn', title: 'Funktion ohne Gedächtnis, wahlweise mit Rückgabewert', onclick: () => addBlock('FC', { lang: lang.value }) }, 'ƒ FC'),
+        h('button', { type: 'button', class: 'lab-btn', title: 'Globaler Datenbaustein', onclick: () => addBlock('DB') }, '▤ Globaler DB')),
+      fbs.length ? h('div', { class: 'lab-row' }, h('span', { text: 'Instanz-DB von ' }), ofSel,
+        h('button', { type: 'button', class: 'lab-btn', onclick: () => addBlock('DB', { of: ofSel.value, name: freeName(`${ofSel.value}_DB`) }) }, '▤ Instanz-DB')) : null,
+      !plcHmiDb(st) ? h('div', { class: 'lab-row' }, h('button', { type: 'button', class: 'lab-btn', onclick: () => addBlock('DB', { name: freeName('HMI'), hmi: true, comment: 'Schnittstelle SPS–HMI' }) }, '🖥 HMI-Datenbaustein')) : null);
+  }
+  function freeName(base) {
+    const used = new Set([...blocks().map((b) => lc(b.name)), ...io().map((x) => lc(x.name))]);
+    let n = base;
+    let k = 2;
+    while (used.has(lc(n))) n = `${base}${k++}`;
+    return n;
+  }
+
+  // ---------- Übersicht (Aufrufstruktur) ----------
+  function renderOverview() {
+    const tree = plcCallTree(st, prog);
+    const node = (n) => {
+      const b = n.block ? blockById(n.block) : null;
+      const label = n.kind === 'STD' ? n.label : b ? plcBlockLabel(b) : `${n.label} (fehlt)`;
+      const db = n.inst && /^"/.test(n.inst) ? plcBlockByName(st, n.inst.replace(/"/g, '')) : null;
+      return h('li', { class: n.idle ? 'pro-idle' : '' },
+        h('span', { class: 'pro-tree-row' },
+          n.inst ? h('button', { type: 'button', class: 'pro-chip pro-inst', title: db ? 'Instanz-DB öffnen' : 'Multiinstanz (Static im FB)', disabled: !db, onclick: () => db && go({ kind: 'block', id: db.id }) }, n.inst) : null,
+          h('button', { type: 'button', class: `pro-chip pro-${(n.type || n.kind).toLowerCase()}${b && errorsOf(b.id).length ? ' pro-bad' : ''}`, disabled: !b, onclick: () => b && go({ kind: 'block', id: b.id }) }, `${TYPE_ICON[b?.type] || '⏱'} ${label}`),
+          n.idle ? h('span', { class: 'lab-hint', text: ' (deklariert, nicht aufgerufen)' }) : null),
+        n.children.length ? h('ul', {}, ...n.children.map(node)) : null);
+    };
+    const dbs = blocks().filter((b) => b.type === 'DB');
+    editor.replaceChildren(...[
+      h('h4', { class: 'pro-h', text: '🧭 Bausteinstruktur' }),
+      h('p', { class: 'lab-hint', text: 'Main [OB1] läuft in jedem Zyklus und ruft die übrigen Bausteine auf. Antippen öffnet den Baustein.' }),
+      h('ul', { class: 'pro-tree' }, ...tree.roots.map(node)),
+      tree.rest.length ? h('div', {}, h('div', { class: 'lab-label', text: 'Nicht aufgerufen' }), h('ul', { class: 'pro-tree' }, ...tree.rest.map(node))) : null,
+      dbs.length ? h('div', {}, h('div', { class: 'lab-label', text: 'Datenbausteine' }), h('div', { class: 'lab-row' }, ...dbs.map((b) => h('button', { type: 'button', class: 'pro-chip pro-db', title: b.of ? `Instanz von ${b.of}` : b.hmi ? 'HMI' : 'global', onclick: () => go({ kind: 'block', id: b.id }) }, `▤ ${plcBlockLabel(b)}${b.of ? ` → ${b.of}` : b.hmi ? ' · HMI' : ''}`)))) : null,
+      prog.errors.length ? h('div', { class: 'pro-errs' }, h('div', { class: 'lab-label', text: `Fehler (${prog.errors.length})` }),
+        ...prog.errors.slice(0, 30).map((e) => h('button', { type: 'button', class: 'pro-err-item', onclick: () => go(e.block === 'io' ? { kind: 'io' } : e.block ? { kind: 'block', id: e.block } : { kind: 'overview' }) }, `⚠ ${plcErrorText(st, e)}`))) : null].filter(Boolean));
+  }
+
+  // ---------- Baustein ----------
+  function renderBlock(b) {
+    const ok = can(b);
+    const isInst = b.type === 'DB' && !!b.of;
+    const head = h('div', { class: 'pro-block-head' },
+      h('span', { class: `pro-chip pro-${b.type.toLowerCase()}`, text: `${TYPE_ICON[b.type]} ${b.type}` }),
+      field(b.name ?? '', (v) => renameBlock(b, v.trim()), { size: 14, disabled: !ok || (b.type === 'OB' && Number(b.no) === 1), class: 'pro-name', title: 'Name des Bausteins' }),
+      h('span', { class: 'lab-label', text: 'Nr.' }),
+      field(String(b.no ?? ''), (v) => { b.no = Math.max(1, Math.round(Number(v) || 1)); changed(); }, { size: 3, disabled: !ok || b.type === 'OB' }),
+      b.type === 'FC' ? h('label', { class: 'lab-setting', title: 'Rückgabewert der Funktion (Return) – im Code: #Name := Wert;' }, 'Return ',
+        h('select', { disabled: !ok, onchange: (e) => { b.ret = e.target.value; changed(); } }, ...['VOID', ...PLC_ELEM].map((t) => h('option', { value: t, selected: (b.ret || 'VOID') === t }, t)))) : null,
+      isInst ? h('span', { class: 'lab-hint', text: `Instanz-DB von ${b.of} – die Variablen legt der FB fest.` }) : null,
+      h('span', { style: { flex: '1' } }),
+      teacher ? h('button', { type: 'button', class: `lab-mini${b.locked ? ' lab-on' : ''}`, title: b.locked ? 'Für Schüler fest – zum Freigeben klicken' : 'Für Schüler festlegen (nur ansehen)', onclick: () => { b.locked = !b.locked; if (!b.locked) delete b.locked; changed(); } }, b.locked ? '🔒' : '🔓') : (b.locked ? h('span', { title: 'vorgegeben', text: '🔒' }) : null),
+      ok && !(b.type === 'OB' && Number(b.no) === 1) ? h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Baustein löschen', onclick: () => {
+        if (!confirm(`${plcBlockLabel(b)} löschen?`)) return;
+        st.blocks = blocks().filter((x) => x !== b);
+        changed(false);
+        go({ kind: 'overview' });
+      } }, '✕') : null);
+    const comment = field(b.comment ?? '', (v) => { b.comment = v; changed(false); }, { size: 50, disabled: !ok, placeholder: 'Kommentar zum Baustein', class: 'pro-comment' });
+    const parts = [head, comment, declTable(b)];
+    if (b.type !== 'DB') parts.push(...networks(b));
+    if (b.hmi) parts.push(h('p', { class: 'lab-hint', text: 'Dieser Datenbaustein ist die Schnittstelle zum HMI: Spalte „HMI“ legt das Bedienelement fest (siehe unten neben der Anlage).' }));
+    editor.replaceChildren(...parts);
+    paintFupValues();
+  }
+
+  /** Umbenennen – Verweise auf den Namen (Typ von Multiinstanzen, Instanz-DBs, FUP-Aufrufe) gehen mit. */
+  function renameBlock(b, name) {
+    if (!name || name === b.name) return;
+    const old = b.name;
+    for (const x of blocks()) {
+      if (x.of && lc(x.of) === lc(old)) x.of = name;
+      for (const sec of Object.keys(x.vars || {})) for (const v of x.vars[sec] || []) if (lc(v.type) === lc(old)) v.type = name;
+      for (const n of x.nets || []) walkPins(n, (box) => { if (box.op === 'CALL' && lc(box.block) === lc(old)) box.block = name; if (box.op === 'CALL' && lc(box.inst) === lc(`"${old}"`)) box.inst = `"${name}"`; });
+    }
+    b.name = name;
+    changed();
+    say(`Umbenannt – in SCL-Text bitte „${old}“ selbst ersetzen.`);
+  }
+  function walkPins(net, fn) {
+    const visit = (pin) => {
+      if (!pin?.box) return;
+      fn(pin.box);
+      for (const p of pin.box.ins || []) visit(p);
+      for (const p of Object.values(pin.box.args || {})) visit(p);
+    };
+    for (const r of net.rungs || []) visit(r.src);
+  }
+
+  // ---------- Deklarationstabelle ----------
+  function typeOptions(b, sec, cur) {
+    const multi = b.type === 'FB' && sec === 'static';
+    const groups = [['Elementar', PLC_ELEM]];
+    if (multi) {
+      groups.push(['Zeiten, Zähler, Flanken', Object.keys(PLC_STD_FB)]);
+      const fbs = blocks().filter((x) => x.type === 'FB' && x !== b).map((x) => x.name);
+      if (fbs.length) groups.push(['FB (Multiinstanz)', fbs]);
+    }
+    const all = groups.flatMap((g) => g[1]);
+    return [...groups.map(([label, list]) => h('optgroup', { label }, ...list.map((t) => h('option', { value: t, selected: lc(cur) === lc(t) }, t)))),
+      ...(cur && !all.some((t) => lc(t) === lc(cur)) ? [h('option', { value: cur, selected: true }, `${cur} (?)`)] : [])];
+  }
+  function declTable(b) {
+    const ok = can(b);
+    const isInst = b.type === 'DB' && !!b.of;
+    const secs = isInst ? [] : PLC_SECTIONS[b.type] || [];
+    const scope = b.type === 'DB' ? `db:${b.name}` : b.type === 'FB' ? `inst:${b.name}` : null;
+    const rows = [];
+    if (isInst) {
+      for (const v of plcAllVars(st, b)) {
+        const t = String(v.type).toUpperCase();
+        rows.push(h('tr', {}, h('td', { class: 'pro-sec', text: PLC_SECTION_LABEL[v.sec] }), h('td', { text: v.name }), h('td', { text: v.type }), h('td', { text: v.init || '' }), h('td', { text: v.comment || '' }),
+          h('td', { class: 'pro-watch', 'data-watch': PLC_ELEM.includes(t) ? `db:${b.name}|${v.name}|${t}` : '' })));
+      }
+    }
+    for (const sec of secs) {
+      const list = (b.vars ||= {})[sec] ||= [];
+      rows.push(h('tr', { class: 'pro-sec-row' }, h('td', { colspan: b.hmi ? 8 : 7 },
+        h('span', { class: 'pro-sec', text: PLC_SECTION_LABEL[sec] }),
+        ok ? h('button', { type: 'button', class: 'lab-mini', title: `Variable unter ${PLC_SECTION_LABEL[sec]} anlegen`, onclick: () => {
+          const used = new Set(plcAllVars(st, b).map((x) => lc(x.name)));
+          let n = 1;
+          const base = sec === 'static' || sec === 'temp' ? 'x' : sec === 'const' ? 'C' : sec === 'input' ? 'xIn' : sec === 'output' ? 'xOut' : 'xIo';
+          while (used.has(lc(`${base}${n}`))) n++;
+          list.push({ id: uid('v'), name: `${base}${n}`, type: 'BOOL', init: '', comment: '', ...(b.hmi ? { hmi: 'lamp' } : {}) });
+          changed();
+        } }, '+') : null)));
+      for (const v of list) {
+        const t = String(v.type ?? '').toUpperCase();
+        const elem = PLC_ELEM.includes(t);
+        rows.push(h('tr', {},
+          h('td', {}),
+          h('td', {}, field(v.name ?? '', (x) => { v.name = x.trim(); changed(); }, { size: 10, disabled: !ok })),
+          h('td', {}, h('select', { disabled: !ok, onchange: (e) => { v.type = e.target.value; if (!PLC_ELEM.includes(v.type)) v.init = ''; changed(); } }, ...typeOptions(b, sec, v.type))),
+          h('td', {}, elem ? field(v.init ?? '', (x) => { v.init = x.trim(); changed(); }, { size: 6, disabled: !ok, placeholder: t === 'BOOL' ? 'FALSE' : t === 'TIME' ? 'T#0s' : '0', title: 'Startwert' }) : ''),
+          h('td', {}, field(v.comment ?? '', (x) => { v.comment = x; changed(!!b.hmi); }, { size: 16, disabled: !ok, placeholder: b.hmi ? 'Beschriftung am HMI' : 'Kommentar' })),
+          b.hmi ? h('td', {}, h('select', { disabled: !ok, title: 'Bedienelement am HMI', onchange: (e) => { v.hmi = e.target.value; changed(); } },
+            h('option', { value: '', selected: !v.hmi }, '–'), ...PLC_HMI_KINDS.map(([k, l]) => h('option', { value: k, selected: v.hmi === k }, l)))) : null,
+          h('td', { class: 'pro-watch', 'data-watch': scope && elem && sec !== 'temp' ? `${scope}|${v.name}|${t}` : '' }),
+          h('td', { class: 'lab-acts' }, ok ? h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Variable löschen', onclick: () => { b.vars[sec] = list.filter((x) => x !== v); changed(); } }, '✕') : null)));
+      }
+    }
+    return h('details', { class: 'pro-decl', open: true },
+      h('summary', { class: 'lab-label', text: isInst ? 'Variablen der Instanz' : 'Deklarationstabelle (Schnittstelle)' }),
+      h('table', { class: 'lab-table pro-decl-table' },
+        h('thead', {}, h('tr', {}, ...['', 'Name', 'Datentyp', 'Startwert', 'Kommentar', ...(b.hmi ? ['HMI'] : []), 'Beobachten', ''].map((x) => h('th', { text: x })))),
+        h('tbody', {}, ...rows)));
+  }
+
+  // ---------- Netzwerke ----------
+  const netErrHosts = new Map(); // Netz-ID → Element für die Meldungen
+  function networks(b) {
+    const ok = can(b);
+    netErrHosts.clear();
+    const nets = (b.nets ||= []);
+    const cards = nets.map((n, i) => {
+      const move = (d) => () => { const j = i + d; if (j < 0 || j >= nets.length) return; [nets[i], nets[j]] = [nets[j], nets[i]]; changed(); };
+      const errHost = h('div', { class: 'pro-net-errs' });
+      netErrHosts.set(n.id, errHost);
+      const langSel = h('select', { disabled: !ok, title: 'Sprache des Netzwerks', onchange: (e) => switchLang(b, n, e.target.value, e.target) },
+        h('option', { value: 'SCL', selected: n.lang !== 'FUP' }, 'SCL'), h('option', { value: 'FUP', selected: n.lang === 'FUP' }, 'FUP'));
+      return h('div', { class: 'pro-net' },
+        h('div', { class: 'pro-net-head' },
+          h('strong', { text: `Netzwerk ${i + 1}` }),
+          field(n.title ?? '', (v) => { n.title = v; changed(false); }, { size: 24, disabled: !ok, placeholder: 'Titel', class: 'pro-net-title' }),
+          langSel,
+          h('span', { style: { flex: '1' } }),
+          ok ? h('button', { type: 'button', class: 'lab-mini', title: 'Nach oben', disabled: i === 0, onclick: move(-1) }, '↑') : null,
+          ok ? h('button', { type: 'button', class: 'lab-mini', title: 'Nach unten', disabled: i === nets.length - 1, onclick: move(1) }, '↓') : null,
+          ok ? h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Netzwerk löschen', onclick: () => { if (!confirm(`Netzwerk ${i + 1} löschen?`)) return; b.nets = nets.filter((x) => x !== n); changed(); } }, '✕') : null),
+        n.lang === 'FUP' ? fupEditor(b, n, ok) : sclEditor(b, n, ok),
+        errHost);
+    });
+    const add = (lang) => () => {
+      nets.push(lang === 'FUP' ? { id: uid('n'), lang, title: '', rungs: [{ id: uid('r'), src: null, coils: [{ op: '=', var: '' }] }] } : { id: uid('n'), lang, title: '', code: '' });
+      changed();
+    };
+    setTimeout(showNetErrors, 0);
+    return [...cards, ok ? h('div', { class: 'lab-row' },
+      h('button', { type: 'button', class: 'lab-btn', onclick: add('SCL') }, '+ Netzwerk SCL'),
+      h('button', { type: 'button', class: 'lab-btn', onclick: add('FUP') }, '+ Netzwerk FUP')) : null];
+  }
+  function switchLang(b, n, lang, selEl) {
+    if (lang === n.lang || (lang === 'SCL' && n.lang !== 'FUP')) return;
+    if (lang === 'SCL') {
+      const code = fupToScl(st, n).code.replace(/^\/\/ !! /gm, '// ⚠ ');
+      if (!confirm('FUP in SCL umwandeln? Die Grafik geht dabei verloren (der Code bleibt gleichwertig).')) { selEl.value = n.lang; return; }
+      n.lang = 'SCL';
+      n.code = code;
+      delete n.rungs;
+    } else {
+      if (String(n.code ?? '').trim() && !confirm('SCL lässt sich nicht in FUP umwandeln – das Netzwerk wird leer. Weiter?')) { selEl.value = 'SCL'; return; }
+      n.lang = 'FUP';
+      n.rungs = [{ id: uid('r'), src: null, coils: [{ op: '=', var: '' }] }];
+      delete n.code;
+    }
+    changed();
+  }
+  /** Meldungen unter jedem Netzwerk; im SCL die Zeilennummer rot. */
+  function showNetErrors() {
+    for (const [id, host] of netErrHosts) {
+      const list = prog.errors.filter((e) => e.net === id);
+      host.replaceChildren(...list.map((e) => h('div', { class: 'lab-err', text: `⚠ ${e.line && !e.rung ? `Zeile ${e.line}: ` : ''}${e.msg}` })));
+      const gutter = host.parentElement?.querySelector('.pro-gutter');
+      if (gutter) {
+        const bad = new Set(list.map((e) => e.line));
+        gutter.querySelectorAll('span').forEach((s, k) => s.classList.toggle('pro-bad-line', bad.has(k + 1)));
+      }
+    }
+  }
+
+  function sclEditor(b, n, ok) {
+    const ta = h('textarea', { class: 'pro-code', spellcheck: false, autocomplete: 'off', disabled: !ok, wrap: 'off' });
+    ta.value = n.code ?? '';
+    const gutter = h('div', { class: 'pro-gutter' });
+    const fit = () => {
+      const lines = Math.max(3, ta.value.split('\n').length + 1);
+      ta.rows = lines;
+      if (gutter.childElementCount !== lines) gutter.replaceChildren(...Array.from({ length: lines }, (_, k) => h('span', { text: String(k + 1) })));
+    };
+    fit();
+    let t = 0;
+    const commit = () => { clearTimeout(t); if (n.code !== ta.value) { n.code = ta.value; changed(false); } };
+    ta.addEventListener('input', () => { fit(); clearTimeout(t); t = setTimeout(commit, 700); });
+    ta.addEventListener('blur', commit);
+    ta.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const s = ta.selectionStart;
+        ta.setRangeText('    ', s, ta.selectionEnd, 'end');
+        fit();
+      } else if (e.key === 'Enter') {
+        // Einrückung der Zeile übernehmen
+        const s = ta.selectionStart;
+        const lineStart = ta.value.lastIndexOf('\n', s - 1) + 1;
+        const indent = /^[ \t]*/.exec(ta.value.slice(lineStart))[0];
+        if (indent) { e.preventDefault(); ta.setRangeText(`\n${indent}`, s, ta.selectionEnd, 'end'); fit(); }
+      }
+    });
+    return h('div', { class: 'pro-scl' }, gutter, ta);
+  }
+
+  // ---------- FUP ----------
+  function fupEditor(b, n, ok) {
+    const host = h('div', { class: 'pro-fup', 'data-net': n.id });
+    host.innerHTML = fupSvg(st, n, { edit: ok });
+    const rung = (rid) => (n.rungs || []).find((r) => r.id === rid);
+    const split = (s) => { const i = s.indexOf(':'); return [s.slice(0, i), s.slice(i + 1)]; };
+    host.querySelectorAll('[data-pin]').forEach((g) => g.addEventListener('click', (e) => { const [rid, path] = split(g.dataset.pin); popPin(b, n, rung(rid), path, e); }));
+    host.querySelectorAll('[data-box]').forEach((g) => g.addEventListener('click', (e) => { const [rid, path] = split(g.dataset.box); popBox(b, n, rung(rid), path, e); }));
+    host.querySelectorAll('[data-coil]').forEach((g) => g.addEventListener('click', (e) => { const [rid, k] = split(g.dataset.coil); popCoil(b, n, rung(rid), Number(k), e); }));
+    host.querySelectorAll('[data-add-coil]').forEach((g) => g.addEventListener('click', (e) => {
+      const r = rung(g.dataset.addCoil);
+      (r.coils ||= []).push({ op: '=', var: '' });
+      changed();
+      popCoil(b, n, r, r.coils.length - 1, e);
+    }));
+    host.querySelectorAll('[data-add-in]').forEach((g) => g.addEventListener('click', () => {
+      const [rid, path] = split(g.dataset.addIn);
+      const box = fupPinAt(st, rung(rid), path)?.box;
+      if (!box) return;
+      (box.ins ||= []).push(null);
+      changed();
+    }));
+    const code = h('pre', { class: 'pro-code-view' });
+    return h('div', {}, host,
+      ok ? h('div', { class: 'lab-row' },
+        h('button', { type: 'button', class: 'lab-mini', title: 'Weitere Zuweisung (eigener Strang) in diesem Netzwerk', onclick: () => { (n.rungs ||= []).push({ id: uid('r'), src: null, coils: [{ op: '=', var: '' }] }); changed(); } }, '+ Zuweisung'),
+        h('details', { class: 'pro-as-scl', ontoggle: (e) => { if (e.target.open) code.textContent = fupToScl(st, n).code.replace(/^\/\/ !! /gm, '// ⚠ '); } }, h('summary', { text: 'als SCL' }), code)) : null);
+  }
+  /** Im Lauf: Leitungen von Operanden mit TRUE grün (nur Werte, die sich ohne Instanz bestimmen lassen). */
+  function paintFupValues() {
+    el.querySelectorAll('.pro-fup [data-pin]').forEach((g) => {
+      const t = g.querySelector('text')?.textContent?.trim() || '';
+      const v = rt ? operandValue(t) : undefined;
+      g.querySelector('line')?.setAttribute('stroke', v === true ? '#16a34a' : '#334155');
+      g.querySelector('line')?.setAttribute('stroke-width', v === true ? '0.06' : '0.03');
+    });
+  }
+  /** Wert eines Operanden im gewählten Baustein (PLC-Variable, DB-Variable, lokal in der ersten Instanz). */
+  function operandValue(txt) {
+    if (!rt) return undefined;
+    const b = sel.kind === 'block' ? blockById(sel.id) : null;
+    let m = /^"([^"]+)"(?:\.(.+))?$/.exec(txt);
+    if (m) {
+      if (!m[2]) { const tag = io().find((x) => lc(x.name) === lc(m[1])); return tag ? rt.tags[String(tag.name).trim()] : undefined; }
+      const db = plcBlockByName(st, m[1]);
+      let o = db ? rt.dbs[db.name] : undefined;
+      for (const p of m[2].split('.')) o = o?.[p];
+      return o;
+    }
+    m = /^#(.+)$/.exec(txt);
+    if (m && b?.type === 'FB') {
+      let o = findInstance(b.name);
+      for (const p of m[1].split('.')) o = o?.[p];
+      return o;
+    }
+    const tag = io().find((x) => lc(x.name) === lc(txt));
+    return tag ? rt.tags[String(tag.name).trim()] : undefined;
+  }
+
+  /** Vorschläge für Operanden: lokale (#), PLC-Variablen ("…"), DB-Variablen, Ausgänge von Instanzen. */
+  function operandWords(b) {
+    const out = [];
+    for (const v of PLC_SECTIONS[b.type] ? (PLC_SECTIONS[b.type].flatMap((s) => plcVars(b, s))) : []) {
+      if (!v.name) continue;
+      const t = String(v.type).toUpperCase();
+      const std = PLC_STD_FB[t];
+      if (std) for (const o of Object.keys(std.out)) out.push(`#${v.name}.${o}`);
+      else if (PLC_ELEM.includes(t)) out.push(`#${v.name}`);
+      else { const fb = plcBlockByName(st, v.type); for (const o of plcVars(fb, 'output')) out.push(`#${v.name}.${o.name}`); }
+    }
+    for (const x of io()) if (x.name) out.push(`"${String(x.name).trim()}"`);
+    for (const db of blocks().filter((x) => x.type === 'DB')) {
+      if (db.of) { const fb = plcBlockByName(st, db.of); for (const o of plcVars(fb, 'output')) out.push(`"${db.name}".${o.name}`); } else for (const v of plcVars(db, 'static')) if (v.name) out.push(`"${db.name}".${v.name}`);
+    }
+    return out;
+  }
+  function operandField(b, value, onSet, placeholder = 'z. B. "S1" oder #xStart') {
+    const listId = uid('dl');
+    const inp = field(value ?? '', (v) => onSet(v.trim()), { size: 22, placeholder, list: listId, class: 'pro-mono' });
+    return [inp, h('datalist', { id: listId }, ...operandWords(b).map((w) => h('option', { value: w })))];
+  }
+  /** Box einsetzen: der bisherige Eingang wird ihr erster Eingang. */
+  function makeBox(op, first) {
+    const d = FUP_BOXES[op];
+    const box = { id: uid('x'), op };
+    if (d.n) box.ins = [first, null];
+    else if (op === 'CALL') { box.block = ''; box.args = {}; box.outs = {}; } else {
+      box.ins = d.pins.map((p, i) => (i === 0 ? first : p === 'PT' ? { var: 'T#1s' } : p === 'PV' ? { var: '3' } : null));
+      if (op === 'CMP') box.cmp = '>=';
+      if (d.extra) box.outs = {};
+    }
+    return { box };
+  }
+  function boxPicker(onPick) {
+    return h('div', { class: 'pro-boxes' }, ...BOX_MENU.map(([group, ops]) => h('div', { class: 'lab-row' }, h('span', { class: 'lab-label', text: `${group}:` }),
+      ...ops.map((op) => h('button', { type: 'button', class: 'lab-mini pro-boxbtn', title: FUP_BOXES[op].label, onclick: () => onPick(op) }, op === 'CMP' ? 'CMP ≥' : op === 'CALL' ? 'FB/FC' : FUP_BOXES[op].sym)))));
+  }
+  function popPin(b, n, r, path, e) {
+    if (!r || !can(b)) return;
+    const pin = fupPinAt(st, r, path) || null;
+    const set = (p) => { fupSetPinAt(st, r, path, p); changed(); };
+    const parent = path ? fupPinAt(st, r, path.split('.').slice(0, -1).join('.'))?.box : null;
+    const pinName = parent ? fupPins(st, parent)[Number(path.split('.').pop())] : '';
+    const boolPin = !parent || !!FUP_BOXES[parent.op]?.n || !['PT', 'PV', 'IN1', 'IN2'].includes(pinName);
+    openPop(e, path ? `Eingang${pinName ? ` ${pinName}` : ''}` : 'Eingang der Zuweisung',
+      h('div', { class: 'lab-row' }, ...operandField(b, pin?.var, (v) => set({ ...(pin?.neg ? { neg: true } : {}), var: v }), pinName === 'PT' ? 'T#3s' : pinName === 'PV' ? '5 oder #iSoll' : undefined)),
+      boolPin ? h('label', { class: 'lab-check' }, h('input', { type: 'checkbox', checked: !!pin?.neg, onchange: (ev) => { const p = { ...(pin || { var: '' }) }; if (ev.target.checked) p.neg = true; else delete p.neg; set(p); } }), ' negiert (o)') : null,
+      boolPin ? h('div', { class: 'lab-hint', text: 'Box davor einsetzen – der jetzige Eingang wird ihr erster Eingang:' }) : null,
+      boolPin ? boxPicker((op) => { set(makeBox(op, pin?.var || pin?.box ? pin : null)); closePop(); }) : null,
+      h('div', { class: 'lab-row' },
+        h('button', { type: 'button', class: 'lab-btn', onclick: closePop }, 'Fertig'),
+        pin ? h('button', { type: 'button', class: 'lab-mini lab-del', onclick: () => { set(null); closePop(); } }, '✕ leeren') : null,
+        !path ? h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Ganze Zuweisung mit allen Boxen löschen', onclick: () => { n.rungs = n.rungs.filter((x) => x !== r); changed(); closePop(); } }, '✕ Zuweisung löschen') : null));
+  }
+  function popBox(b, n, r, path, e) {
+    if (!r || !can(b)) return;
+    const pin = fupPinAt(st, r, path);
+    const box = pin?.box;
+    if (!box) return;
+    const d = FUP_BOXES[box.op] || {};
+    const re = () => { changed(); closePop(); };
+    const rows = [];
+    if (d.inst || d.mem) {
+      const what = d.inst ? 'Instanz' : box.op === 'SR' || box.op === 'RS' ? 'Operand (Speicher)' : 'Flankenmerker';
+      const cur = String((d.inst ? box.inst : box.mem) ?? '').trim();
+      rows.push(h('div', { class: 'lab-row' }, h('span', { text: `${what} ` }), ...operandField(b, cur, (v) => { if (d.inst) box.inst = v; else box.mem = v; changed(); }, d.inst ? `#${box.op.toLowerCase()}1` : '#xSpeicher')));
+      // Fehlt die Deklaration? Im FB unter Static anlegen (Multiinstanz bzw. BOOL)
+      const nm = /^#([A-Za-z_]\w*)$/.exec(cur)?.[1];
+      if (nm && b.type === 'FB' && !PLC_SECTIONS.FB.some((s) => plcVars(b, s).some((v) => lc(v.name) === lc(nm)))) {
+        rows.push(h('button', { type: 'button', class: 'lab-btn', onclick: () => { ((b.vars ||= {}).static ||= []).push({ id: uid('v'), name: nm, type: d.inst ? box.op : 'BOOL', init: '', comment: '' }); re(); } }, `In Static deklarieren (${d.inst ? box.op : 'BOOL'})`));
+      }
+      if (d.inst && b.type !== 'FB') rows.push(h('div', { class: 'lab-hint', text: 'Zeiten, Zähler und R_TRIG/F_TRIG gibt es hier nur als Multiinstanz in einem FB.' }));
+    }
+    if (box.op === 'CMP') {
+      rows.push(h('div', { class: 'lab-row sps-qs' }, ...FUP_CMP.map((c) => h('button', { type: 'button', class: `lab-mini${(box.cmp || '==') === c ? ' lab-on' : ''}`, onclick: () => { box.cmp = c; re(); } }, c))));
+    }
+    if (box.op === 'CALL') {
+      const callable = blocks().filter((x) => (x.type === 'FB' || x.type === 'FC') && x !== b);
+      rows.push(h('div', { class: 'lab-row' }, h('span', { text: 'Baustein ' }), h('select', { onchange: (ev) => {
+        box.block = ev.target.value;
+        const cb = plcBlockByName(st, box.block);
+        if (cb?.type === 'FB' && !String(box.inst ?? '').trim()) box.inst = b.type === 'FB' ? `#inst${cb.name}` : `"${cb.name}_DB"`;
+        if (cb?.type === 'FC') delete box.inst;
+        re();
+      } }, h('option', { value: '', selected: !box.block }, '–'), ...callable.map((x) => h('option', { value: x.name, selected: lc(box.block) === lc(x.name) }, plcBlockLabel(x))))));
+      const cb = plcBlockByName(st, box.block);
+      if (cb?.type === 'FB') {
+        rows.push(h('div', { class: 'lab-row' }, h('span', { text: 'Instanz ' }), ...operandField(b, box.inst, (v) => { box.inst = v; changed(); }, b.type === 'FB' ? '#instStation' : `"${cb.name}_DB"`)));
+        const dbName = /^"([^"]+)"$/.exec(String(box.inst ?? '').trim())?.[1];
+        const lname = /^#([A-Za-z_]\w*)$/.exec(String(box.inst ?? '').trim())?.[1];
+        if (dbName && !plcBlockByName(st, dbName)) rows.push(h('button', { type: 'button', class: 'lab-btn', onclick: () => { blocks().push(plcNewBlock(st, 'DB', { name: dbName, of: cb.name })); re(); } }, `Instanz-DB „${dbName}“ anlegen`));
+        if (lname && b.type === 'FB' && !plcVars(b, 'static').some((v) => lc(v.name) === lc(lname))) rows.push(h('button', { type: 'button', class: 'lab-btn', onclick: () => { ((b.vars ||= {}).static ||= []).push({ id: uid('v'), name: lname, type: cb.name, init: '', comment: 'Multiinstanz' }); re(); } }, `In Static deklarieren (${cb.name})`));
+      }
+    }
+    const outs = fupOuts(st, box);
+    if (outs.length) {
+      rows.push(h('div', { class: 'lab-label', text: 'Ausgänge zuweisen (leer = nicht verwendet)' }));
+      for (const o of outs) rows.push(h('div', { class: 'lab-row' }, h('span', { class: 'pro-mono', text: `${o} → ` }), ...operandField(b, box.outs?.[o], (v) => { box.outs ||= {}; if (v) box.outs[o] = v; else delete box.outs[o]; changed(); }, '#Variable')));
+    }
+    if (d.n) {
+      rows.push(h('div', { class: 'lab-row' },
+        ['AND', 'OR', 'XOR'].map((op) => h('button', { type: 'button', class: `lab-mini${box.op === op ? ' lab-on' : ''}`, title: FUP_BOXES[op].label, onclick: () => { box.op = op; re(); } }, FUP_BOXES[op].sym)),
+        h('button', { type: 'button', class: 'lab-mini', onclick: () => { (box.ins ||= []).push(null); re(); } }, '+ Eingang'),
+        (box.ins || []).length > 2 ? h('button', { type: 'button', class: 'lab-mini', title: 'Letzten Eingang entfernen', onclick: () => { box.ins.pop(); re(); } }, '− Eingang') : null));
+    }
+    if (fupHasOut(st, box) && path) {
+      rows.push(h('label', { class: 'lab-check' }, h('input', { type: 'checkbox', checked: !!pin.neg, onchange: (ev) => { if (ev.target.checked) pin.neg = true; else delete pin.neg; changed(); } }), ' Ausgang negiert'));
+    }
+    rows.push(h('div', { class: 'lab-row' },
+      h('button', { type: 'button', class: 'lab-btn', onclick: closePop }, 'Fertig'),
+      h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Box entfernen – ihr erster Eingang rückt an ihre Stelle', onclick: () => {
+        const first = fupGetIn(box, 0, fupPins(st, box)[0]);
+        fupSetPinAt(st, r, path, first && (first.var || first.box) ? first : null);
+        re();
+      } }, '✕ Box entfernen'),
+      !path ? h('button', { type: 'button', class: 'lab-mini lab-del', onclick: () => { n.rungs = n.rungs.filter((x) => x !== r); re(); } }, '✕ Zuweisung löschen') : null));
+    openPop(e, `${d.label || box.op}${d.sym && box.op !== 'CALL' ? ` (${d.sym})` : ''}`, ...rows);
+  }
+  function popCoil(b, n, r, k, e) {
+    if (!r || !can(b)) return;
+    const c = r.coils?.[k];
+    if (!c) return;
+    openPop(e, 'Zuweisung',
+      h('div', { class: 'lab-row sps-qs' }, ...[['=', 'Zuweisen'], ['S', 'Setzen'], ['R', 'Rücksetzen']].map(([op, label]) => h('button', { type: 'button', class: `lab-mini${(c.op || '=') === op ? ' lab-on' : ''}`, title: label, onclick: () => { c.op = op; changed(); popCoil(b, n, r, k, e); } }, `${op} ${label}`))),
+      h('div', { class: 'lab-row' }, h('span', { text: 'Operand ' }), ...operandField(b, c.var, (v) => { c.var = v; changed(); }, '"Y1" oder #xAus')),
+      h('div', { class: 'lab-row' },
+        h('button', { type: 'button', class: 'lab-btn', onclick: closePop }, 'Fertig'),
+        h('button', { type: 'button', class: 'lab-mini lab-del', onclick: () => { r.coils.splice(k, 1); changed(); closePop(); } }, '✕ entfernen')));
+  }
+
+  // ---------- Schnittstelle Anlage ↔ SPS (PLC-Variablen) ----------
+  function renderIo() {
+    const names = new Set();
+    const rows = io().map((x) => {
+      const ok = can(x);
+      const name = String(x.name ?? '').trim();
+      const dup = name && names.has(lc(name));
+      names.add(lc(name));
+      const t = tagType(x);
+      let control;
+      if (x.kind === 'in' && st.plant && plantAnalogNames(st.plant).has(name)) control = h('span', { class: 'sps-num', 'data-num': name, 'data-type': t, title: 'Analogwert von der Anlage' }, '–');
+      else if (x.kind === 'in' && st.plant && plantInputNames(st.plant).has(name)) control = h('span', { class: 'sps-lamp', 'data-lamp': name, title: 'Kommt von der Anlage (Sensor bzw. Endlage)' });
+      else if (x.kind === 'in') {
+        control = h('button', { type: 'button', class: `lab-mini sps-key${pressed[x.id] ? ' lab-on' : ''}`, 'data-key': x.id, title: x.contact === 'latch' ? 'Antippen: einrasten / lösen' : 'Gedrückt halten = betätigt' }, x.contact === 'NC' ? '⊣/⊢' : x.contact === 'latch' ? '⇅' : '⊣⊢');
+        if (x.contact === 'latch') control.addEventListener('click', () => press(x, !pressed[x.id]));
+        else {
+          control.addEventListener('pointerdown', (e) => { e.preventDefault(); try { control.setPointerCapture?.(e.pointerId); } catch (_) { /* ohne Zeiger */ } press(x, true); });
+          for (const ev of ['pointerup', 'pointercancel']) control.addEventListener(ev, () => press(x, false));
+        }
+      } else control = t === 'BOOL' ? h('span', { class: 'sps-lamp', 'data-lamp': name }) : h('span', { class: 'sps-num', 'data-num': name, 'data-type': t }, '–');
+      return h('tr', {},
+        h('td', {}, h('select', { disabled: !ok, onchange: (e) => {
+          x.kind = e.target.value;
+          if (x.kind !== 'in') delete x.contact; else x.contact ||= 'NO';
+          x.addr = spsNextAddr(io().filter((y) => y !== x), x.kind);
+          changed();
+        } }, ...TAG_KINDS.map(([k, l]) => h('option', { value: k, selected: x.kind === k }, l)))),
+        h('td', {}, field(x.name ?? '', (v) => { x.name = v.trim(); changed(); }, { size: 8, disabled: !ok, class: dup ? 'lab-bad' : '', title: dup ? 'Name doppelt' : 'Name der PLC-Variable' })),
+        h('td', {}, h('select', { disabled: !ok, onchange: (e) => { x.type = e.target.value; changed(); } }, ...['BOOL', 'INT', 'DINT', 'REAL'].map((k) => h('option', { value: k, selected: t === k }, k)))),
+        h('td', {}, field(x.addr ?? '', (v) => { x.addr = v.trim(); changed(false); }, { size: 6, disabled: !ok, placeholder: { in: '%I0.0', out: '%Q0.0', mem: '%M0.0' }[x.kind] || '' })),
+        h('td', {}, field(x.desc ?? '', (v) => { x.desc = v; changed(false); }, { size: 16, disabled: !ok, placeholder: 'Kommentar' })),
+        h('td', {}, x.kind === 'in' && t === 'BOOL' ? h('select', { disabled: !ok, onchange: (e) => { x.contact = e.target.value; pressed[x.id] = false; changed(); } }, ...CONTACTS.map(([k, l]) => h('option', { value: k, selected: (x.contact || 'NO') === k }, l))) : ''),
+        h('td', {}, control),
+        h('td', { class: 'lab-acts' },
+          teacher ? h('button', { type: 'button', class: `lab-mini${x.locked ? ' lab-on' : ''}`, title: 'Für Schüler festlegen', onclick: () => { x.locked = !x.locked; if (!x.locked) delete x.locked; changed(); } }, x.locked ? '🔒' : '🔓') : (x.locked ? h('span', { text: '🔒' }) : null),
+          ok ? h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Zeile löschen', onclick: () => { st.io = io().filter((y) => y !== x); changed(); } }, '✕') : null));
+    });
+    const add = (kind) => () => {
+      const used = new Set(io().map((x) => lc(x.name)));
+      const base = { in: 'S', out: 'Q', mem: 'M' }[kind];
+      let k = io().filter((x) => x.kind === kind).length + 1;
+      while (used.has(lc(`${base}${k}`))) k++;
+      spsInsertIo(io(), { id: uid('io'), kind, name: `${base}${k}`, type: 'BOOL', addr: spsNextAddr(io(), kind), desc: '', ...(kind === 'in' ? { contact: 'NO' } : {}) });
+      changed();
+    };
+    editor.replaceChildren(
+      h('h4', { class: 'pro-h', text: '🔌 Schnittstelle Anlage ↔ SPS (PLC-Variablen)' }),
+      h('p', { class: 'lab-hint', text: 'Im Programm als "Name" (PLC-Variable). Eingänge liefert die Anlage (Sensoren, Endlagen, Taster) – ohne Anlage hier betätigen; Ausgänge steuern die Anlage.' }),
+      h('table', { class: 'lab-table sps-io' },
+        h('thead', {}, h('tr', {}, ...['Art', 'Name', 'Datentyp', 'Adresse', 'Kommentar', 'Kontakt', 'Zustand', ''].map((x) => h('th', { text: x })))),
+        h('tbody', {}, ...rows)),
+      h('div', { class: 'lab-row' },
+        h('button', { type: 'button', class: 'lab-btn', onclick: add('in') }, '+ Eingang'),
+        h('button', { type: 'button', class: 'lab-btn', onclick: add('out') }, '+ Ausgang'),
+        h('button', { type: 'button', class: 'lab-btn', onclick: add('mem') }, '+ Merker')),
+      ...errorsOf('io').map((e) => h('div', { class: 'lab-err', text: `⚠ ${e.msg}` })));
+  }
+  function press(x, v) {
+    pressed[x.id] = v;
+    el.querySelectorAll(`[data-key="${x.id}"]`).forEach((k) => k.classList.toggle('lab-on', v));
+    if (rt) tick(); else renderLive();
+  }
+
+  // ---------- Schnittstelle SPS ↔ HMI ----------
+  function renderHmiEdit() {
+    const db = plcHmiDb(st);
+    if (!db) {
+      editor.replaceChildren(h('h4', { class: 'pro-h', text: '🖥 Schnittstelle SPS ↔ HMI' }),
+        h('p', { class: 'lab-hint', text: 'Das HMI liest und schreibt Variablen eines Datenbausteins. Noch gibt es keinen.' }),
+        h('button', { type: 'button', class: 'lab-btn', onclick: () => { blocks().push(plcNewBlock(st, 'DB', { name: freeName('HMI'), hmi: true, comment: 'Schnittstelle SPS–HMI', vars: { static: [] } })); changed(); } }, '🖥 HMI-Datenbaustein anlegen'));
+      return;
+    }
+    renderBlock(db);
+    editor.prepend(h('h4', { class: 'pro-h', text: '🖥 Schnittstelle SPS ↔ HMI' }),
+      h('p', { class: 'lab-hint', text: `Im Programm als "${db.name}".Name. Taster und Schalter schreibt das HMI, Lampen und Anzeigen liest es, Eingaben setzen eine Zahl.` }));
+  }
+  /** HMI-Bild neben der Anlage. */
+  function renderHmi() {
+    const db = plcHmiDb(st);
+    if (!db) { hmiHost.replaceChildren(); hmiHost.hidden = true; return; }
+    hmiHost.hidden = false;
+    const vals = rt?.dbs?.[db.name] || {};
+    const items = plcVars(db, 'static').filter((v) => v.name && v.hmi);
+    if (hmiHost.dataset.sig !== JSON.stringify(items.map((v) => [v.name, v.hmi, v.type, v.comment])) || !hmiHost.childElementCount) {
+      hmiHost.dataset.sig = JSON.stringify(items.map((v) => [v.name, v.hmi, v.type, v.comment]));
+      hmiHost.replaceChildren(...[h('div', { class: 'pro-hmi-title', text: lc(db.name) === 'hmi' ? '🖥 HMI' : `🖥 HMI · ${db.name}` }), h('div', { class: 'pro-hmi-panel' }, ...items.map((v) => hmiItem(v))),
+        !items.length ? h('p', { class: 'lab-hint', text: 'Im HMI-DB je Variable ein Bedienelement wählen (Spalte HMI).' }) : null].filter(Boolean));
+    }
+    hmiHost.querySelectorAll('[data-hmi]').forEach((c) => {
+      const n = c.dataset.hmi;
+      const v = plcVars(db, 'static').find((x) => String(x.name).trim() === n);
+      const t = String(v?.type || 'BOOL').toUpperCase();
+      const val = rt ? vals[n] : undefined;
+      if (c.classList.contains('pro-hmi-lamp')) c.classList.toggle('sps-on', !!val);
+      else if (c.classList.contains('pro-hmi-display')) c.textContent = rt ? plcShow(t, val) : '–';
+      else if (c.classList.contains('pro-hmi-switch')) c.classList.toggle('lab-on', !!hmiPress[n]);
+    });
+  }
+  function hmiItem(v) {
+    const n = String(v.name).trim();
+    const t = String(v.type || 'BOOL').toUpperCase();
+    const label = h('span', { class: 'pro-hmi-label', text: v.comment || n });
+    let ctl;
+    switch (v.hmi) {
+      case 'button':
+        ctl = h('button', { type: 'button', class: 'lab-btn pro-hmi-btn', 'data-hmi': n }, v.comment || n);
+        ctl.addEventListener('pointerdown', (e) => { e.preventDefault(); try { ctl.setPointerCapture?.(e.pointerId); } catch (_) { /* ohne Zeiger */ } hmiPress[n] = true; ctl.classList.add('lab-on'); if (rt) tick(); });
+        for (const ev of ['pointerup', 'pointercancel']) ctl.addEventListener(ev, () => { hmiPress[n] = false; ctl.classList.remove('lab-on'); if (rt) tick(); });
+        return h('div', { class: 'pro-hmi-item' }, ctl);
+      case 'switch':
+        ctl = h('button', { type: 'button', class: 'lab-btn pro-hmi-switch', 'data-hmi': n, onclick: () => { hmiPress[n] = !hmiPress[n]; renderHmi(); if (rt) tick(); } }, '⏻');
+        return h('div', { class: 'pro-hmi-item' }, ctl, label);
+      case 'lamp':
+        return h('div', { class: 'pro-hmi-item' }, h('span', { class: 'sps-lamp pro-hmi-lamp', 'data-hmi': n }), label);
+      case 'display':
+        return h('div', { class: 'pro-hmi-item' }, label, h('span', { class: 'pro-hmi-display', 'data-hmi': n }, '–'));
+      case 'input': {
+        const inp = h('input', { type: 'number', class: 'pro-hmi-input', step: t === 'REAL' ? 'any' : '1', value: String(n in hmiValue ? hmiValue[n] : plcInitValue(t, v.init)) });
+        inp.addEventListener('change', () => { hmiValue[n] = Number(inp.value) || 0; if (rt) hmiIn(); });
+        inp.addEventListener('keydown', (e) => e.stopPropagation());
+        return h('div', { class: 'pro-hmi-item' }, label, inp);
+      }
+      default: return null;
+    }
+  }
+
+  // ---------- Anlage ----------
+  const plant = mountPlant(plantHost, {
+    getSt: () => st, changed: () => changed(), pressed, teacher, say, uid,
+    ioByName: (nm) => io().find((x) => nm && String(x.name ?? '').trim() === String(nm).trim()) || null,
+    openPop: (e, title, ...rows) => openPop(e, title, ...rows), closePop: () => closePop(),
+    running: () => !!rt,
+    onPress: press,
+    fullEl: el,
+  });
+
+  function renderEditor() {
+    if (sel.kind === 'block') {
+      const b = blockById(sel.id);
+      if (b) { renderBlock(b); return; }
+      sel = { kind: 'overview' };
+    }
+    if (sel.kind === 'io') renderIo();
+    else if (sel.kind === 'hmi') renderHmiEdit();
+    else renderOverview();
+  }
+  function renderAll() { renderBar(); renderNav(); renderEditor(); renderLive(); }
+
+  renderAll();
+  return {
+    getState: () => clone(st),
+    setState: (s) => { st = clone(s); plantUpgrade(st.plant); prog = plcCompile(st); stop(); renderAll(); },
+    destroy: () => { clearInterval(timer); el.replaceChildren(); },
+  };
+}

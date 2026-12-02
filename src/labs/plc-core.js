@@ -1009,17 +1009,28 @@ export function fupToScl(st, net, tag = 'n', opts = {}) {
       const inouts = new Set(plcVars(b, 'inout').map((v) => lc(v.name)));
       const parts = pins.map((p, i) => (ins[i] ? `${p} := ${expr(ins[i], sub(path, i), inouts.has(lc(p)))}` : null)).filter(Boolean);
       for (const x of fupOuts(st, box)) if (String(box.outs?.[x] ?? '').trim()) parts.push(`${x} => ${String(box.outs[x]).trim()}`);
+      // Ausgänge im Lauf zeigen: zugewiesen → das Ziel, beim FB sonst die Instanz.
+      const traceOuts = (inst) => {
+        for (const x of fupOuts(st, box)) {
+          const tgt = String(box.outs?.[x] ?? '').trim();
+          if (tgt) traced(keyOf(path, x), tgt);
+          else if (inst) traced(keyOf(path, x), `${inst}.${x}`);
+        }
+      };
       if (b.type === 'FB') {
         const inst = String(box.inst ?? '').trim();
         if (!inst) throw new PlcError(`${b.name}: Instanz-DB über der Box fehlt (z. B. "${b.name}_DB")`);
         emit(`${inst}(${parts.join(', ')});`);
+        traceOuts(inst);
         out = null;
       } else if (b.ret && b.ret !== 'VOID') {
         const r = tmp();
         emit(`${r} := "${b.name}"(${parts.join(', ')});`);
+        traceOuts(null);
         out = r;
       } else {
         emit(`"${b.name}"(${parts.join(', ')});`);
+        traceOuts(null);
         out = null;
       }
     }
@@ -1765,6 +1776,8 @@ export function fupSvg(st, net, opts = {}) {
   /** Leitung mit Schlüssel (Wert im Lauf: plcpro-ui.js färbt nach data-wire, schreibt Zahlen in data-val). */
   const W_ = (x1, y1, x2, y2, key) => L(x1, y1, x2, y2).replace('<line ', `<line data-wire="${esc(key)}" `);
   const V_ = (x, y, key, anchor = 'end') => `<text data-val="${esc(key)}" x="${r3(x)}" y="${r3(y)}" font-size="0.24" text-anchor="${anchor}" fill="#2563eb" font-family="Liberation Mono, monospace"></text>`;
+  /** Wert eines Ausgangs (Q, ET, CV, Ausgänge eigener Bausteine) im Lauf: in der Box unter seinem Namen – TRUE/FALSE oder Zahl. */
+  const VO_ = (x, y, key) => `<text data-val="${esc(key)}" data-val-out="1" x="${r3(x)}" y="${r3(y)}" font-size="0.24" text-anchor="end" fill="#2563eb" font-weight="bold" font-family="Liberation Mono, monospace"></text>`;
   const ROW = 0.62;
   const HEAD = 0.5;
   const edit = !!opts.edit;
@@ -1843,6 +1856,7 @@ export function fupSvg(st, net, opts = {}) {
         let row = 0;
         if (hasOut) {
           if (named) s += T(x + bx + bw - 0.08, by + pinY(0) + 0.09, d.out || 'Q', { size: 0.26, anchor: 'end', fill: '#475569' });
+          s += VO_(x + bx + bw - 0.08, by + pinY(0) + (named ? 0.33 : 0.28), `${rid}:${path}`);
           row = 1;
         }
         outs.forEach((o, i) => {
@@ -1850,7 +1864,8 @@ export function fupSvg(st, net, opts = {}) {
           s += T(x + bx + bw - 0.08, oy2 + 0.09, o, { size: 0.26, anchor: 'end', fill: '#475569' });
           const tgt = String(box.outs?.[o] ?? '').trim();
           const k2 = `${rid}:${path ? `${path}.` : ''}${o}`;
-          if (tgt) s += W_(x + bx + bw, oy2, x + bx + bw + 0.3, oy2, k2) + T(x + bx + bw + 0.36, oy2 + 0.1, tgt, { mono: true }) + V_(x + bx + bw + 0.36, oy2 + 0.36, k2, 'start');
+          s += VO_(x + bx + bw - 0.08, oy2 + 0.33, k2);
+          if (tgt) s += W_(x + bx + bw, oy2, x + bx + bw + 0.3, oy2, k2) + T(x + bx + bw + 0.36, oy2 + 0.1, tgt, { mono: true });
         });
         return s;
       },

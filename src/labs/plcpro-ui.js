@@ -748,7 +748,12 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       host.querySelectorAll('[data-val]').forEach((t) => {
         const nm = map[t.dataset.val];
         const v = mem && nm ? mem[nm] : undefined;
-        t.textContent = typeof v === 'number' ? (Number.isInteger(v) ? String(v) : String(Math.round(v * 1000) / 1000)) : '';
+        const num = typeof v === 'number' ? (Number.isInteger(v) ? String(v) : String(Math.round(v * 1000) / 1000)) : '';
+        // Ausgänge der Boxen: auch TRUE/FALSE (Eingänge zeigen das schon mit der Farbe der Leitung).
+        if (t.dataset.valOut) {
+          t.textContent = typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : num;
+          t.setAttribute('fill', v === true ? '#15803d' : v === false ? '#475569' : '#1d4ed8');
+        } else t.textContent = num;
       });
     });
   }

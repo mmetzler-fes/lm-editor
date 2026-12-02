@@ -114,3 +114,20 @@ test('.odt: Zeichenebene (opts.layouts) – Bild, Zeichnung und Textrahmen als e
   // Ohne Ebenen bleibt alles wie bisher: Bild, Zeichnung und Text einzeln.
   assert.doesNotMatch(odtToHtml(bytes, 'e.odt', { drawings: new Map([['lmdraw-1', { svgBase64: svg, widthMm: 80 }]]) }).html, /data-block/);
 });
+
+test('.odt: Inhaltsverzeichnis wird der Baustein toc (Ebenen und Überschrift aus Writer)', async () => {
+  const { zipSync, strToU8 } = await import('../src/vendor/fflate/fflate.js');
+  const ns = 'xmlns:office="o" xmlns:text="t"';
+  const make = (level, title) => zipSync({
+    mimetype: strToU8('application/vnd.oasis.opendocument.text'),
+    'content.xml': strToU8(`<office:document-content ${ns}><office:body><office:text>`
+      + `<text:table-of-content text:name="IV"><text:table-of-content-source text:outline-level="${level}"><text:index-title-template>${title}</text:index-title-template></text:table-of-content-source>`
+      + '<text:index-body><text:p>Alter Eintrag 1</text:p></text:index-body></text:table-of-content>'
+      + '<text:h text:outline-level="1">Übersicht</text:h></office:text></office:body></office:document-content>'),
+  }, { level: 0 });
+  const block = (html) => JSON.parse(decodeURIComponent(/data-block="([^"]+)"/.exec(html)[1]));
+  const a = odtToHtml(make(10, 'Inhaltsverzeichnis'), 'a.odt').html;
+  assert.deepEqual(block(a), { type: 'toc' });
+  assert.doesNotMatch(a, /Alter Eintrag/);
+  assert.deepEqual(block(odtToHtml(make(3, 'Inhalt'), 'b.odt').html), { type: 'toc', levels: 3, title: 'Inhalt' });
+});

@@ -474,3 +474,29 @@ describe('Zählung', () => {
     expect(['subtask', 'task', 'subtask', 'section', 'task'].map((t) => ds.headingNumber(t, c))).toEqual(['1.1.1', '1.2', '1.2.1', '2.', '2.1']);
   });
 });
+
+describe('Inhaltsverzeichnis (toc)', () => {
+  const spec = { content: [
+    { type: 'toc' },
+    { type: 'section', id: 'a1', title: 'Übersicht', blocks: [
+      { type: 'task', id: 'b1', title: 'Mindmap' },
+      { type: 'subtask', id: 'c1', title: 'Teil' },
+      { type: 'solution', blocks: [{ type: 'section', title: 'Versteckt' }] },
+    ] },
+    { type: 'heading', level: 1, text: 'Anhang' },
+  ] };
+  it('Einträge aus den Überschriften, mit Nummern, bis zur gewählten Ebene, ohne Lösungen', () => {
+    expect(ds.tocEntries(spec, 2).map((e) => `${e.num}|${e.text}`)).toEqual(['1.|Übersicht', '1.1|Mindmap', '|Anhang']);
+    expect(ds.tocEntries(spec, 3).length).toBe(4);
+  });
+  it('Darstellung mit Überschrift und Sprungzielen', () => {
+    const html = ds.renderDocSpecHtml(spec);
+    expect(html.includes('<nav class="ds-toc"><p class="ds-toc-title">Inhaltsverzeichnis</p>')).toBe(true);
+    expect(html.includes('data-toc="b1"><span class="ds-toc-num">1.1</span> Mindmap')).toBe(true);
+    expect(html.includes('ds-toc-l3')).toBe(false);
+  });
+  it('Prüfung: Ebenen 1–3, Titel Text', () => {
+    expect(ds.validateDocSpec({ content: [{ type: 'toc', levels: 4 }] }).length > 0).toBe(true);
+    expect(ds.validateDocSpec({ content: [{ type: 'toc', levels: 3, title: '' }] })).toEqual([]);
+  });
+});

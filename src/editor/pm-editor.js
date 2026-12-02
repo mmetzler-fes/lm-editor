@@ -9,7 +9,7 @@ import {
   history, undo, redo, gapCursor, dropCursor, tableEditing, goToNextCell, isInTable,
   addRowBefore, addRowAfter, addColumnBefore, addColumnAfter, deleteRow, deleteColumn, deleteTable, mergeCells, splitCell, TableMap, CellSelection,
 } from '../vendor/tiptap/tiptap.mjs';
-import { KARO_MAX_WIDTH_CM, INLINE_MATH_SOURCE, latexToMathml, tableLineStyle, TEXT_WIDTH_CM, equalWidths, parseSlashCommand, parseUnicodeEscape, headingNumber } from '../doc/docspec.js';
+import { KARO_MAX_WIDTH_CM, INLINE_MATH_SOURCE, latexToMathml, tableLineStyle, TEXT_WIDTH_CM, equalWidths, parseSlashCommand, parseUnicodeEscape, headingNumber, tocHtml } from '../doc/docspec.js';
 import { widgetHtml } from '../doc/docspec-html.js';
 import { isInlinePaste, pasteToSpec } from '../doc/paste.js';
 import { LOCAL_IMG, replaceLocalImages, drawWmf } from '../doc/rtf-images.js';
@@ -21,7 +21,7 @@ import { deleteInLine } from './pm-delete.js';
 import { linkPlan } from './pm-link.js';
 import { penSelects } from '../util/dom.js';
 
-const ATOMS = ['image', 'group', 'formula', 'karo', 'spacer', 'pagebreak', 'quiz', 'lab', 'rawBlock'];
+const ATOMS = ['image', 'group', 'formula', 'karo', 'spacer', 'pagebreak', 'toc', 'quiz', 'lab', 'rawBlock'];
 const BAR = [['up', '↑', 'Nach oben'], ['down', '↓', 'Nach unten'], ['dup', '⧉', 'Verdoppeln'], ['edit', '✏️', 'Bearbeiten'], ['del', '✕', 'Entfernen']];
 const blockOfNode = (node) => pmToSpec({ type: 'doc', content: [node.toJSON()] }).content[0];
 
@@ -327,8 +327,17 @@ function atomView(host) {
       dom.contentEditable = 'false';
       dom.dataset.pmAtom = current.type.name;
       dom.replaceChildren(...w.childNodes);
+      // Inhaltsverzeichnis: Einträge aus den Überschriften des ganzen Dokuments, nicht nur aus sich selbst.
+      if (current.type.name === 'toc') {
+        const toc = dom.querySelector('.ds-toc');
+        if (toc) toc.outerHTML = tocHtml(blockOfNode(current), pmToSpec(editor.getJSON()));
+      }
     };
     paint();
+    // Überschriften geändert: das Verzeichnis nachziehen (gebündelt, nicht bei jedem Tastendruck).
+    let tocTimer = null;
+    const onDocUpdate = () => { clearTimeout(tocTimer); tocTimer = setTimeout(paint, 400); };
+    if (node.type.name === 'toc') editor.on('update', onDocUpdate);
     const select = () => editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, getPos())));
     const act = (what) => {
       select();
@@ -374,6 +383,7 @@ function atomView(host) {
       },
       stopEvent: (e) => !!e.target.closest?.('.ds-wbar, .ds-karo-grip'),
       ignoreMutation: () => true,
+      destroy: () => { clearTimeout(tocTimer); editor.off('update', onDocUpdate); },
     };
   };
 }

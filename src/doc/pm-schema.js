@@ -50,6 +50,8 @@ export const PM_NODES = {
   karo: { group: 'block', atom: true, attrs: ['id', 'lines', 'width', 'pattern'] },
   spacer: { group: 'block', atom: true, attrs: ['id', 'lines'] },
   pagebreak: { group: 'block', atom: true, attrs: ['id'] },
+  // Inhaltsverzeichnis: Einträge kommen aus den Überschriften (docspec.js tocEntries).
+  toc: { group: 'block', atom: true, attrs: ['id', 'levels', 'title'] },
   quiz: { group: 'block', atom: true, attrs: ['id', 'module', 'title', 'scale'] },
   // Labor (src/labs): Zeiger, Bode, Ortskurve, Logik – Vorgabe in preset.
   lab: { group: 'block', atom: true, attrs: ['id', 'lab', 'preset'] },

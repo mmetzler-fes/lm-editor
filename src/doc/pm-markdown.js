@@ -550,6 +550,7 @@ class Reader {
       case 'karo':
       case 'spacer':
       case 'pagebreak':
+      case 'toc':
       case 'quiz':
         return [node(type, toAttrs(type, fields)), ...kids];
       default:
@@ -572,7 +573,7 @@ const DIV_CLASS = {
   box: 'box', solution: 'loesung', note: 'hinweis', columns: 'spalten', column: 'spalte', list: 'liste',
   table: 'tabelle', tableRow: 'zeile', tableCell: 'zelle', tableHeader: 'kopfzelle',
   image: 'bild', group: 'zeichenrahmen', formula: 'formel', karo: 'karo', spacer: 'abstand',
-  pagebreak: 'seitenumbruch', quiz: 'quiz', rawBlock: 'roh',
+  pagebreak: 'seitenumbruch', toc: 'inhaltsverzeichnis', quiz: 'quiz', rawBlock: 'roh',
 };
 const DIV_TYPES = Object.fromEntries(Object.entries(DIV_CLASS).flatMap(([type, cls]) => [[type, type], [cls, type]]));
 

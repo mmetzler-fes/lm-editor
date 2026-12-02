@@ -1926,6 +1926,17 @@ export function odtPackageToHtml(pkg, fileName = '', opts = {}) {
         const kids = elements(n);
         for (let k = 0; k < kids.length; k++) {
             const c = kids[k];
+            // Inhaltsverzeichnis: als Baustein, der seine Einträge selbst aus den Überschriften bildet
+            // (Ebenen und Überschrift wie in Writer; „alle Ebenen“ → Vorgabe 2).
+            if (c.name === 'text:table-of-content') {
+                const source = elements(c).find((x) => x.name === 'text:table-of-content-source');
+                const level = Number(source?.attrs['text:outline-level']);
+                const titleTpl = source && elements(source).find((x) => x.name === 'text:index-title-template');
+                const title = titleTpl ? textOf(titleTpl).trim() : '';
+                const block = { type: 'toc', ...(level === 1 || level === 3 ? { levels: level } : {}), ...(title !== 'Inhaltsverzeichnis' ? { title } : {}) };
+                parts.push(`<div data-block="${encodeURIComponent(JSON.stringify(block))}"></div>`);
+                continue;
+            }
             if (SKIP.has(c.name))
                 continue;
             if (isWriteLineParagraph(c) && !styles.prop(c.attrs['text:style-name'], 'hidden')) {

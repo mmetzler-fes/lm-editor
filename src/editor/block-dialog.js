@@ -3,11 +3,11 @@
 // Für den eigenständigen Editor: dieselben Felder wie der Dialog in LearningModules (docspec-editor.js),
 // ohne dessen YAML-Ansicht. Zeichenrahmen bearbeitet nur LearningModules, hier lässt er sich nur entfernen.
 
-import { KARO_MAX_WIDTH_CM, latexToMathml } from '../doc/docspec.js';
+import { KARO_MAX_WIDTH_CM, latexToMathml, TOC_DEFAULT_LEVELS, TOC_DEFAULT_TITLE } from '../doc/docspec.js';
 import { escapeAttr, escapeHtml } from '../util/dom.js';
 import { mathmlToLatex, mathmlForEditing, looksLikeMathml } from '../doc/mathml-latex.js';
 
-const TITLES = { karo: 'Schreibfeld', formula: 'Formel', quiz: 'Quiz', group: 'Zeichenrahmen', spacer: 'Platz' };
+const TITLES = { karo: 'Schreibfeld', formula: 'Formel', quiz: 'Quiz', group: 'Zeichenrahmen', spacer: 'Platz', toc: 'Inhaltsverzeichnis' };
 const SCALES = [0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
 const PATTERNS = [['karo', '▦ Karo'], ['linien', '☰ Linien'], ['leer', '▢ Leer (Rahmen)'], ['frei', '◌ Unsichtbar (nur Platz)']];
 
@@ -28,6 +28,13 @@ export function applyBlockFields(block, f) {
   }
   if (block.type === 'quiz') {
     return { ...rest, ...(width !== undefined ? { width } : {}), ...(Number(f.scale) !== 1 ? { scale: Number(f.scale) } : {}) };
+  }
+  if (block.type === 'toc') {
+    // Vorgaben (2 Ebenen, „Inhaltsverzeichnis“) nicht mitspeichern; leerer Titel = keine Überschrift.
+    const { levels: _l, title: _t, ...keep } = block;
+    const levels = Number(f.levels);
+    const title = String(f.title ?? '').trim();
+    return { ...keep, ...([1, 3].includes(levels) ? { levels } : {}), ...(title !== TOC_DEFAULT_TITLE ? { title } : {}) };
   }
   return block;
 }
@@ -132,8 +139,12 @@ export function openBlockDialog(start, { apply, remove, cancel = () => {} }) {
       <label>Lage <select name="align"><option value="">mittig</option><option value="left" ${block.align === 'left' ? 'selected' : ''}>links</option></select></label>
     </div>` : block.type === 'quiz' ? `<div class="ds-field-form">
       <label>Größe im Blatt <select name="scale">${SCALES.map((v) => `<option value="${v}" ${v === (typeof block.scale === 'number' ? block.scale : 1) ? 'selected' : ''}>${Math.round(v * 100)} %</option>`).join('')}</select></label>
+    </div>` : block.type === 'toc' ? `<div class="ds-field-form">
+      <label>Ebenen <select name="levels">${[[1, '1 – nur Abschnitte (1.)'], [2, '1–2 – Abschnitte und Aufgaben (1.1)'], [3, '1–3 – auch Teilaufgaben (1.1.1)']].map(([v, l]) => `<option value="${v}" ${v === (block.levels || TOC_DEFAULT_LEVELS) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Überschrift <input type="text" name="title" maxlength="200" value="${escapeAttr(typeof block.title === 'string' ? block.title : TOC_DEFAULT_TITLE)}" placeholder="leer = keine"></label>
+      <p class="hint">Die Einträge kommen aus den Überschriften des Dokuments und ändern sich mit. Im Druck mit Seitenzahlen.</p>
     </div>` : '<p class="hint">Diesen Baustein bearbeitet LearningModules. Hier lässt er sich verschieben oder entfernen.</p>';
-  const canEdit = block.type === 'karo' || formula || block.type === 'quiz';
+  const canEdit = block.type === 'karo' || formula || block.type === 'quiz' || block.type === 'toc';
   const overlay = document.createElement('div');
   overlay.className = 'confirm-overlay';
   overlay.innerHTML = `<form class="import-modules-card ds-widget-dialog">

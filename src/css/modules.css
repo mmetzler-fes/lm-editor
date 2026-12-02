@@ -1000,6 +1000,17 @@ body {
 }
 .docspec .ds-pagebreak span { background: var(--bg-secondary); color: var(--text-secondary); font-size: 0.75em; padding: 0 8px; }
 /* Seitenumbruch in der Ansicht (Lesen, Quiz): nur eine sehr dünne, blasse Linie mit kleiner Marke am Rand. */
+/* Inhaltsverzeichnis (Baustein toc): Einträge aus den Überschriften, eingerückt je Ebene, anklickbar. */
+.docspec .ds-toc { margin: 0.8em 0 1.2em; }
+.docspec .ds-toc-title { font-weight: 700; margin: 0 0 0.4em; }
+.docspec .ds-toc-entry { margin: 0.15em 0; }
+.docspec .ds-toc-l1 { font-weight: 600; }
+.docspec .ds-toc-l2 { padding-left: 1.6em; }
+.docspec .ds-toc-l3 { padding-left: 3.2em; font-size: 0.95em; }
+.docspec .ds-toc-num { display: inline-block; min-width: 2.4em; color: #475569; }
+.docspec .ds-toc-link { color: inherit; text-decoration: none; }
+.docspec .ds-toc-link:hover { text-decoration: underline; }
+.docspec .ds-toc-empty { color: #64748b; font-style: italic; }
 .docspec .ds-pagebreak-mark { position: relative; height: 0; margin: 1.4em 0; border-top: 1px dashed rgba(148, 163, 184, 0.35); }
 .docspec .ds-pagebreak-mark span { position: absolute; right: 0; top: -0.75em; font-size: 0.6em; line-height: 1.5; color: rgba(100, 116, 139, 0.55); background: #fff; padding: 0 0 0 6px; }
 @media print { .docspec .ds-pagebreak-mark { border: 0; margin: 0; } .docspec .ds-pagebreak-mark span { display: none; } }

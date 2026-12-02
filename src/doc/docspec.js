@@ -11,7 +11,7 @@
 // `n_S` mit tiefgestelltem S, Lösungen zunächst ausgeblendet.
 
 export const DOC_BLOCK_TYPES = ['section', 'task', 'subtask', 'heading', 'text', 'list', 'code', 'image', 'group', 'table',
-  'formula', 'note', 'solution', 'box', 'karo', 'spacer', 'pagebreak', 'quiz', 'columns', 'column', 'lab'];
+  'formula', 'note', 'solution', 'box', 'karo', 'spacer', 'pagebreak', 'quiz', 'columns', 'column', 'lab', 'toc'];
 
 const HEADING_TYPES = ['section', 'task', 'subtask'];
 const WITH_BLOCKS = ['section', 'task', 'subtask', 'solution', 'box', 'columns', 'column'];
@@ -105,6 +105,7 @@ export const SLASH_COMMANDS = {
   box: { what: 'box', build: (args) => ({ type: 'box', title: args.trim() || 'Merke', blocks: [{ type: 'text', text: '…' }] }) },
   columns: { what: 'columns', build: () => ({ type: 'columns', blocks: [{ type: 'column', blocks: [{ type: 'text', text: 'links …' }] }, { type: 'column', blocks: [{ type: 'text', text: 'rechts …' }] }] }) },
   break: { what: 'pagebreak', build: () => ({ type: 'pagebreak' }) },
+  toc: { what: 'toc', build: () => ({ type: 'toc' }) },
   frame: { what: 'frame', build: () => ({ type: 'group', width: '12cm', ratio: 0.25, items: [{ text: 'Text', size: 11, x: 0, y: 0, w: 50, h: 30 }] }) },
   solution: { what: 'solution', build: () => ({ type: 'solution', blocks: [{ type: 'text', text: 'Musterlösung' }] }) },
   quiz: { what: 'quiz', build: () => null }, // keine Vorgabe möglich – der Editor öffnet seine Quiz-Auswahl
@@ -335,6 +336,10 @@ function checkBlock(block, path, errors, inSolution, parent = '') {
       if (block.width !== undefined) need(CSS_LENGTH_RE.test(String(block.width)), 'width: z. B. 9cm.');
       if (block.float !== undefined) need(FLOATS.includes(block.float), `float: ${FLOATS.join(', ')}.`);
       if (block.align !== undefined) need(BLOCK_ALIGNS.includes(block.align), `align: ${BLOCK_ALIGNS.join(', ')} (eigene Zeile).`);
+      break;
+    case 'toc':
+      if (block.levels !== undefined) need(TOC_LEVELS.includes(block.levels), 'levels: Ebenen im Verzeichnis, 1, 2 oder 3 (ohne Angabe 2).');
+      if (block.title !== undefined) need(typeof block.title === 'string' && block.title.length <= 200, 'title: Überschrift des Verzeichnisses (Text, leer = keine).');
       break;
     case 'group':
       need(Array.isArray(block.items) && block.items.length > 0 && block.items.length <= GROUP_MAX_ITEMS,
@@ -1073,7 +1078,7 @@ const NO_MATH_KEYS = ['code', 'math', 'latex', 'mathml', 'src', 'file', 'id', 'h
  */
 export function renderDocSpecHtml(spec, options = {}) {
   spec = resolveDocRefs(spec, options.refs || null);
-  const ctx = { counters: [0, 0, 0], options, path: [] };
+  const ctx = { counters: [0, 0, 0], options, path: [], spec };
   const body = Array.isArray(spec?.content) ? renderBlocksHtml(spec.content, ctx) : '';
   return `<div class="docspec${options.showSolutions ? '' : ' ds-hide-solutions'}">${body}</div>`;
 }
@@ -1240,6 +1245,65 @@ export function pointsLabel(points) {
 }
 
 /** Nächste Nummer für `type` (section/task/subtask) – zählt in `c` ([Section, Task, Subtask]) weiter; auch für den Editor (docspec-html.js). */
+// ==================== INHALTSVERZEICHNIS (Baustein toc) ====================
+export const TOC_LEVELS = [1, 2, 3];
+export const TOC_DEFAULT_LEVELS = 2;
+export const TOC_DEFAULT_TITLE = 'Inhaltsverzeichnis';
+
+/**
+ * Einträge des Inhaltsverzeichnisses: alle Überschriften des Dokuments in ihrer Reihenfolge, mit
+ * Nummer wie im Blatt (section 1., task 1.1, subtask 1.1.1; heading ohne Nummer) – bis `levels`.
+ * Lösungen zählen nicht (Schüler sehen sie nicht). → [{ level, num, text, id }]
+ */
+export function tocEntries(spec, levels = TOC_DEFAULT_LEVELS) {
+  const out = [];
+  const counters = [0, 0, 0];
+  const walk = (blocks) => {
+    for (const b of blocks || []) {
+      if (!b || typeof b !== 'object' || b.type === 'solution') continue;
+      const kind = b.type;
+      if (HEADING_TYPES.includes(kind)) {
+        const level = HEADING_TYPES.indexOf(kind) + 1;
+        const num = headingNumber(kind, counters);
+        const text = b.title !== undefined ? b.title : b.text;
+        if (level <= levels && isText(text)) out.push({ level, num, text, id: b.id });
+      } else if (kind === 'heading') {
+        const level = Math.min(3, Math.max(1, Number(b.level) || 1));
+        if (level <= levels && isText(b.text ?? b.title)) out.push({ level, num: '', text: b.text ?? b.title, id: b.id });
+      }
+      if (Array.isArray(b.blocks)) walk(b.blocks);
+    }
+  };
+  walk(spec?.content);
+  return out;
+}
+
+/** HTML des Inhaltsverzeichnisses `block` für das Dokument `spec` (Einträge aus dessen Überschriften). */
+export function tocHtml(block, spec) {
+  installTocClicks();
+  const levels = TOC_LEVELS.includes(block?.levels) ? block.levels : TOC_DEFAULT_LEVELS;
+  const title = typeof block?.title === 'string' ? block.title : TOC_DEFAULT_TITLE;
+  const items = tocEntries(spec, levels).map((e) => {
+    const label = `${e.num ? `<span class="ds-toc-num">${esc(e.num)}</span> ` : ''}${richText(e.text)}`;
+    return `<div class="ds-toc-entry ds-toc-l${e.level}">${e.id ? `<a class="ds-toc-link" href="#" data-toc="${esc(e.id)}">${label}</a>` : label}</div>`;
+  }).join('');
+  return `<nav class="ds-toc">${title ? `<p class="ds-toc-title">${esc(title)}</p>` : ''}${items || `<p class="ds-toc-empty">Wird aus den Überschriften des Dokuments erzeugt (Ebene 1${levels > 1 ? `–${levels}` : ''}).</p>`}</nav>`;
+}
+
+/** Klick auf einen Eintrag: zur Überschrift rollen (einmal für die Seite eingerichtet). */
+function installTocClicks() {
+  if (typeof document === 'undefined' || globalThis.__lmTocClicks) return;
+  globalThis.__lmTocClicks = true;
+  document.addEventListener('click', (e) => {
+    const a = e.target?.closest?.('a.ds-toc-link[data-toc]');
+    if (!a) return;
+    e.preventDefault();
+    const root = a.closest('.docspec')?.parentElement || document;
+    const target = root.querySelector(`[data-bid="${CSS.escape(a.dataset.toc)}"], [data-id="${CSS.escape(a.dataset.toc)}"]`);
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
+
 export function headingNumber(type, c) {
   if (type === 'section') { c[0]++; c[1] = 0; c[2] = 0; return `${c[0]}.`; }
   // Fehlt die übergeordnete Ebene (Blatt beginnt mit einer Aufgabe), zählt sie ab 1 – nicht „0.1“.
@@ -1374,6 +1438,8 @@ function renderBlockHtml(block, ctx) {
       // Mit Breite auch über 16,5 cm (Querformat) – aber nie breiter als das Blatt, auf dem es steht.
       return `<div class="ds-karo${pattern}" style="height:${lines * 0.5}cm${width ? `;width:${width}cm;max-width:100%` : ''}" aria-hidden="true"></div>`;
     }
+    case 'toc':
+      return tocHtml(block, ctx.spec);
     case 'spacer': {
       const lines = Number.isInteger(block.lines) ? block.lines : 3;
       return `<div class="ds-spacer" style="height:${lines * 1.4}em"></div>`;

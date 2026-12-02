@@ -1347,6 +1347,38 @@ export function createPmEditor(element, spec, host = {}) {
       }
       return images.length > 1 ? { from: selection.from, to, images } : null;
     },
+    /** Bilder (Bausteine) in der markierten Strecke – auch über Text hinweg. Liefert [{ pos, size, block }]. */
+    imagesInSelection() {
+      const { selection, doc } = editor.state;
+      if (selection.empty || selection instanceof NodeSelection) return [];
+      const out = [];
+      doc.nodesBetween(selection.from, selection.to, (node, pos) => {
+        if (node.type.name !== 'image') return true;
+        out.push({ pos, size: node.nodeSize, block: blockOfNode(node) });
+        return false;
+      });
+      return out;
+    },
+    /** Liegt `pos` in der markierten Strecke (nicht leer)? */
+    inSelection(pos) {
+      const { selection } = editor.state;
+      return !selection.empty && !(selection instanceof NodeSelection) && pos >= selection.from && pos < selection.to;
+    },
+    /** Mehrere Bilder (aus imagesInSelection) durch einen Baustein an der Stelle des ersten ersetzen, die übrigen entfernen. */
+    replaceImages(list, block) {
+      if (!list.length) return false;
+      const { state, view } = editor;
+      // Inzwischen geändert (z. B. gespeichert und neu geladen)? Dann lieber nichts ersetzen.
+      if (!list.every((it) => state.doc.nodeAt(it.pos)?.type.name === 'image' && state.doc.nodeAt(it.pos).nodeSize === it.size)) return false;
+      const [node] = specToPm({ content: [block] }).content.map((j) => PmNode.fromJSON(state.schema, j));
+      const tr = state.tr;
+      // Von hinten nach vorn: die Stellen davor verschieben sich nicht.
+      for (const it of [...list].slice(1).reverse()) tr.delete(it.pos, it.pos + it.size);
+      tr.replaceWith(list[0].pos, list[0].pos + list[0].size, node);
+      view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, list[0].pos)).scrollIntoView());
+      view.focus();
+      return true;
+    },
     replaceRange(from, to, blocks) {
       const { state, view } = editor;
       const nodes = specToPm({ content: blocks }).content.map((j) => PmNode.fromJSON(state.schema, j));

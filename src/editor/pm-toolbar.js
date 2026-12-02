@@ -579,13 +579,27 @@ export function mountTiptapSurface(box, host) {
     e.preventDefault();
     const atom = e.target.closest?.('[data-pm-atom]');
     const head = !atom && e.target.closest?.('[data-pm="heading"]');
-    if (atom) pm.selectAt(pm.posOfDom(atom));
+    // Markierung über mehrere Bilder (mit der Maus aufgezogen): bleibt, auch beim Rechtsklick auf ein Bild darin.
+    const marked = drawioAvailable() ? pm.imagesInSelection() : [];
+    if (atom && marked.length && pm.inSelection(pm.posOfDom(atom))) { /* Markierung behalten */ } else if (atom) pm.selectAt(pm.posOfDom(atom));
     // Überschrift (auch ihre Nummer oder die Punkte): Schreibmarke in den Titel – sonst bliebe z. B. ein gewähltes Karo gewählt.
     else if (head) pm.placeInHeading(head, e.clientX, e.clientY);
     else pm.placeAt(e.clientX, e.clientY);
     const fields = fieldEntries();
+    const images = drawioAvailable() ? pm.imagesInSelection() : [];
     const entries = [
-      ...atomEntries(),
+      ...(images.length ? [{
+        label: images.length > 1 ? `📐 ${images.length} markierte Bilder in draw.io übereinanderlegen …` : '📐 Markiertes Bild in draw.io bearbeiten …',
+        title: 'Die Bilder als Teile einer Grafik – verschieben, übereinanderlegen, ergänzen. Text dazwischen bleibt stehen.',
+        onClick: async () => {
+          const next = await drawioToBlock(images.map((i) => i.block));
+          if (!next) return;
+          const { float, align, alt, caption } = images[0].block;
+          const ok = pm.replaceImages(images, { type: 'image', ...(float ? { float } : {}), ...(align ? { align } : {}), ...(alt ? { alt } : {}), ...(caption ? { caption } : {}), ...next });
+          if (!ok) host.status?.('📐 Das Dokument hat sich inzwischen geändert – die Grafik bitte noch einmal übereinanderlegen.');
+        },
+      }, '-'] : []),
+      ...(images.length ? [] : atomEntries()),
       ...(pm.inTable() ? [...tableMenu(), '-'] : []),
       ...fields, ...(fields.length ? ['-'] : []),
       ...(taskHead() ? [{ label: `🏅 Punkte der Aufgabe …${Number(taskHead().node.attrs.points) > 0 ? ` (${String(taskHead().node.attrs.points).replace('.', ',')})` : ''}`, onClick: pointsDialog }] : []),

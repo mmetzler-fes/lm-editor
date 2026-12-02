@@ -50,6 +50,28 @@ export function unifyList(state, listType) {
   return tr.setSelection(TextSelection.between(tr.doc.resolve(range.start + 1), tr.doc.resolve(range.start + list.nodeSize - 1)));
 }
 
+/**
+ * SVG aus der Zwischenablage als Datei, sonst null. Erst aus dem Einfügen-Ereignis, dann über
+ * navigator.clipboard.read() (Chrome: fragt beim ersten Mal nach der Erlaubnis). LibreOffice Draw legt
+ * beim Kopieren ein SVG der markierten Grafik ab – unter Windows als „image/svg+xml“.
+ */
+async function svgFromClipboard(data) {
+  const asFile = (text) => (text && /<svg[\s>]/i.test(text) ? new File([text], 'zeichnung.svg', { type: 'image/svg+xml' }) : null);
+  const direct = [...(data?.types || [])].find((t) => t.startsWith('image/svg+xml'));
+  if (direct) {
+    const f = asFile(data.getData(direct));
+    if (f) return f;
+  }
+  if (!navigator.clipboard?.read) return null;
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find((t) => t.startsWith('image/svg+xml'));
+      if (type) return asFile(await (await item.getType(type)).text());
+    }
+  } catch (_) { /* keine Erlaubnis oder nicht unterstützt: dann das PNG */ }
+  return null;
+}
+
 const blockOfNode = (node) => pmToSpec({ type: 'doc', content: [node.toJSON()] }).content[0];
 
 const BlockIds = Extension.create({
@@ -1003,10 +1025,18 @@ export function createPmEditor(element, spec, host = {}) {
             return true;
           }
         }
-        // Bildschirmfoto in der Zwischenablage
+        // Bild in der Zwischenablage (Bildschirmfoto, Grafik aus LibreOffice Draw): wenn möglich als SVG
+        // (verlustfrei), sonst das PNG. Nur SVG ohne Datei (z. B. über draw-svg-clipboard.sh) auch.
         const shot = [...(data?.files || [])].find((f) => f.type.startsWith('image/'));
-        if (shot && host.imageFromFile && !data.getData('text/plain')) {
-          void host.imageFromFile(shot).then((block) => { if (block) insertAtSelection([block]); });
+        const onlySvg = !shot && [...(data?.types || [])].some((t) => t.startsWith('image/svg+xml'));
+        if ((shot || onlySvg || (!data?.types?.length && navigator.clipboard?.read)) && host.imageFromFile && !data?.getData('text/plain')) {
+          void (async () => {
+            const svg = await svgFromClipboard(data);
+            const file = svg || shot;
+            if (!file) return;
+            const block = await host.imageFromFile(file);
+            if (block) insertAtSelection([block]);
+          })();
           return true;
         }
         const html = data?.getData('text/html') || '';

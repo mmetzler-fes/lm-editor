@@ -55,6 +55,7 @@ const CORE = [
   'src/editor/pm-gutter.js',
   'src/editor/pm-ids.js',
   'src/editor/pm-delete.js',
+  'src/editor/table-split.js',
   'src/editor/pm-toolbar.js',
   'src/editor/image-crop.js',
   'src/editor/drawio.js',

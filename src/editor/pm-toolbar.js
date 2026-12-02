@@ -13,6 +13,7 @@ import { openParagraphDialog } from './paragraph-dialog.js';
 import { openSpecialCharDialog } from './special-chars.js';
 import { openLinkDialog } from './link-dialog.js';
 import { openCropDialog, dataUrlFile } from './image-crop.js';
+import { drawioAvailable, drawioToBlock } from './drawio.js';
 
 const COLOR_NAMES = { blau: '🟦 Blau', gruen: '🟩 Grün', orange: '🟧 Orange', lila: '🟪 Lila', grau: '⬜ Grau' };
 const HL_NAMES = { gelb: '🟨 Gelb', gruen: '🟩 Grün', blau: '🟦 Blau', rosa: '🩷 Rosa' };
@@ -146,6 +147,7 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
         <button type="button" class="btn btn-secondary btn-sm" data-a="save" title="Als Datei speichern">⬇ Speichern</button>` : ''}
         <button type="button" class="btn btn-secondary btn-sm" data-a="replace" title="Anderes Bild wählen – Breite und Lage bleiben">🔁 Ersetzen</button>
         <button type="button" class="btn btn-secondary btn-sm" data-a="crop" title="Rand wegschneiden – das Original bleibt unverändert">✂ Zuschneiden</button>
+        ${drawioAvailable() ? '<button type="button" class="btn btn-secondary btn-sm" data-a="drawio" title="Im Vollbild mit draw.io bearbeiten – Teile verschieben, Linien, Text und Formen ergänzen">📐 draw.io</button>' : ''}
       </div>
       <div class="ds-para-grid">
         <label>Breite<span class="ds-para-in"><input name="width" inputmode="decimal" value="${String(cm).replace('.', ',')}" placeholder="${escapeAttr(cm ? '' : String(block.width ?? 'wie das Bild'))}"> cm</span></label>
@@ -163,6 +165,7 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
       </div></form>`;
   document.body.appendChild(overlay);
   let src = block.src;
+  let drawn = false; // in draw.io bearbeitet: die .odg gehört nicht mehr dazu
   const preview = overlay.querySelector('.ds-pm-image-preview');
   const show = () => { preview.replaceChildren(Object.assign(new Image(), { src: src || '', alt: '' })); };
   show();
@@ -181,6 +184,19 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
         const w = /^(\d+(?:\.\d+)?)cm$/.exec(String(cut.width ?? ''))?.[1];
         if (w) overlay.querySelector('[name=width]').value = w.replace('.', ',');
       }
+    } else if (what === 'drawio') {
+      const typed = Number(overlay.querySelector('[name=width]').value.trim().replace(',', '.'));
+      overlay.hidden = true;
+      try {
+        const next = await drawioToBlock([{ src, width: typed > 0 ? `${typed}cm` : block.width }], { store: storeImage });
+        if (next) {
+          src = next.src;
+          drawn = true;
+          show();
+          const w = /^(\d+(?:\.\d+)?)cm$/.exec(String(next.width ?? ''))?.[1];
+          if (w) overlay.querySelector('[name=width]').value = w.replace('.', ',');
+        }
+      } finally { overlay.hidden = false; }
     } else if (what === 'replace') {
       const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
       input.onchange = async () => {
@@ -195,6 +211,7 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
     e.preventDefault();
     const f = e.target.elements;
     const { width, float, align, border, caption, alt, ...rest } = block;
+    if (drawn) delete rest.source;
     const next = { ...rest, src };
     const typed = f.width.value.trim().replace(',', '.');
     if (typed) {
@@ -540,7 +557,19 @@ export function mountTiptapSurface(box, host) {
           { label: '⬇ Bild speichern', onClick: () => saveImage(sel.block) },
         ] : []),
       ] : []),
+      // Grafikbereich: in draw.io bearbeiten (Teile einzeln verschieben) bzw. untereinanderstehende Bilder übereinanderlegen.
+      ...(image && drawioAvailable() ? [{ label: '📐 In draw.io bearbeiten …', onClick: async () => {
+        const next = await drawioToBlock([sel.block]);
+        // Die .odg (🖍 In Draw bearbeiten) passt danach nicht mehr dazu.
+        if (next) { const { source, ...rest } = sel.block; sel.apply({ ...rest, ...next }); }
+      } }] : []),
       ...(run ? [{ label: `⊞ Mit den folgenden Bildern gruppieren (${run.images.length})`, onClick: () => { void groupImages(run); } }] : []),
+      ...(run && drawioAvailable() ? [{ label: `📐 In draw.io übereinanderlegen (${run.images.length} Bilder) …`, title: 'Die Bilder als Teile einer Grafik – verschieben, übereinanderlegen, ergänzen', onClick: async () => {
+        const next = await drawioToBlock(run.images);
+        if (!next) return;
+        const { float, align, alt, caption } = run.images[0];
+        pm.replaceRange(run.from, run.to, [{ type: 'image', ...(float ? { float } : {}), ...(align ? { align } : {}), ...(alt ? { alt } : {}), ...(caption ? { caption } : {}), ...next }]);
+      } }] : []),
       ...(sel.block.type === 'group' ? [{ label: '⊟ Gruppierung lösen', onClick: () => sel.apply(ungroup(sel.block)) }] : []),
       '-',
     ];

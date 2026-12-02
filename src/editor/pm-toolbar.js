@@ -260,7 +260,7 @@ export function mountTiptapSurface(box, host) {
       <button type="button" class="rt-btn" data-do="redo" title="Wiederholen (Strg+Y)">↷</button>
     </div>
     <div class="ds-surface ds-pm-surface worksheet-content lm-paper"></div>
-    <p class="hint">${host.hint ?? 'Neuer Editor (Tiptap). '}➕, Rechtsklick oder (+) links am Baustein fügt ein, ⠿ zieht ihn woandershin. Bausteine (grau) anklicken zum Verschieben, Doppelklick zum Bearbeiten; Strg+Z macht auch das rückgängig.</p>`;
+    <p class="hint">${host.hint ?? 'Neuer Editor (Tiptap). '}➕, Rechtsklick oder (+) links am Baustein fügt ein, ⠿ zieht ihn woandershin. Bausteine (grau) anklicken zum Verschieben, Doppelklick zum Bearbeiten, Umschalt+ bzw. Strg+Klick markiert mehrere Bilder (📐 draw.io); Strg+Z macht auch das rückgängig.</p>`;
   const toolbar = box.querySelector('.ds-pm-toolbar');
   const select = toolbar.querySelector('.ds-vblock');
   const refresh = () => {

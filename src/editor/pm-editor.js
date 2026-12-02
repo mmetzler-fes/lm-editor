@@ -87,6 +87,73 @@ function handleUnicodeEscape(editor) {
   return true;
 }
 
+/**
+ * Mehrere Bilder markieren (für „📐 In draw.io übereinanderlegen“): Umschalt+Klick markiert alle Bilder vom
+ * gewählten bzw. zuletzt markierten bis zum angeklickten, Strg+Klick (Mac: ⌘) schaltet ein Bild dazu oder weg.
+ * Ein Klick ohne Taste hebt die Markierung auf. Die Positionen wandern mit jeder Änderung mit; sichtbar als
+ * Klasse lm-img-marked am Bild.
+ */
+const markKey = new PluginKey('lmImageMarks');
+const ImageMarks = Extension.create({
+  name: 'imageMarks',
+  addProseMirrorPlugins() {
+    const isImage = (doc, pos) => doc.nodeAt(pos)?.type.name === 'image';
+    return [new Plugin({
+      key: markKey,
+      state: {
+        init: () => [],
+        apply(tr, marks, _old, state) {
+          const meta = tr.getMeta(markKey);
+          if (meta) return meta.filter((pos) => isImage(state.doc, pos)).sort((a, b) => a - b);
+          if (!tr.docChanged || !marks.length) return marks;
+          return marks.map((pos) => tr.mapping.mapResult(pos, 1)).filter((r) => !r.deleted).map((r) => r.pos).filter((pos) => isImage(state.doc, pos));
+        },
+      },
+      view: () => ({
+        update(view) {
+          const marks = markKey.getState(view.state) || [];
+          view.dom.querySelectorAll('.lm-img-marked').forEach((el) => el.classList.remove('lm-img-marked'));
+          for (const pos of marks) view.nodeDOM(pos)?.classList?.add('lm-img-marked');
+        },
+      }),
+      props: {
+        // Schon beim Drücken: Klicks auf (verschiebbare) Bilder fängt ProseMirror sonst selbst ab.
+        handleDOMEvents: {
+          mousedown(view, event) {
+            if (event.button !== 0) return false;
+            const marks = markKey.getState(view.state) || [];
+            const multi = event.shiftKey || event.ctrlKey || event.metaKey;
+            const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+            const nodePos = at && at.inside >= 0 && isImage(view.state.doc, at.inside) ? at.inside : null;
+            if (!multi || nodePos === null) {
+              if (marks.length && !multi) view.dispatch(view.state.tr.setMeta(markKey, []));
+              return false;
+            }
+            const { selection, doc } = view.state;
+            // Ausgangsbild: das zuletzt markierte oder das gewählte
+            const start = marks.length ? marks[marks.length - 1] : (selection instanceof NodeSelection && selection.node.type.name === 'image' ? selection.from : null);
+            let next;
+            if (event.shiftKey && start !== null) {
+              const [x, y] = start < nodePos ? [start, nodePos] : [nodePos, start];
+              const range = [];
+              doc.nodesBetween(x, y + doc.nodeAt(y).nodeSize, (n, p) => { if (n.type.name === 'image') { range.push(p); return false; } return true; });
+              next = [...new Set([...marks, ...range])];
+            } else {
+              const base = marks.length ? marks : (start !== null ? [start] : []);
+              next = base.includes(nodePos) ? base.filter((p) => p !== nodePos) : [...base, nodePos];
+            }
+            event.preventDefault();
+            view.dispatch(view.state.tr.setMeta(markKey, next));
+            return true;
+          },
+        },
+      },
+    })];
+  },
+});
+/** Markierte Bilder (Positionen, aufsteigend). */
+const imageMarks = (state) => markKey.getState(state) || [];
+
 /** Felder einer Tiptap-Erweiterung: Tastenkürzel und was ProseMirror mitbringt. */
 const Basics = Extension.create({
   name: 'basics',
@@ -864,6 +931,7 @@ export function createPmEditor(element, spec, host = {}) {
       BlockIds,
       Basics,
       HeadingNumbers,
+      ImageMarks,
     ],
     editorProps: {
       attributes: { spellcheck: 'true', 'aria-label': 'Inhalt bearbeiten' },
@@ -1350,6 +1418,9 @@ export function createPmEditor(element, spec, host = {}) {
     /** Bilder (Bausteine) in der markierten Strecke – auch über Text hinweg. Liefert [{ pos, size, block }]. */
     imagesInSelection() {
       const { selection, doc } = editor.state;
+      // Mit Umschalt/Strg+Klick markierte Bilder gehen vor.
+      const marks = imageMarks(editor.state);
+      if (marks.length) return marks.map((pos) => ({ pos, size: doc.nodeAt(pos).nodeSize, block: blockOfNode(doc.nodeAt(pos)) }));
       if (selection.empty || selection instanceof NodeSelection) return [];
       const out = [];
       doc.nodesBetween(selection.from, selection.to, (node, pos) => {
@@ -1362,6 +1433,7 @@ export function createPmEditor(element, spec, host = {}) {
     /** Liegt `pos` in der markierten Strecke (nicht leer)? */
     inSelection(pos) {
       const { selection } = editor.state;
+      if (imageMarks(editor.state).includes(pos)) return true;
       return !selection.empty && !(selection instanceof NodeSelection) && pos >= selection.from && pos < selection.to;
     },
     /** Mehrere Bilder (aus imagesInSelection) durch einen Baustein an der Stelle des ersten ersetzen, die übrigen entfernen. */
@@ -1375,6 +1447,7 @@ export function createPmEditor(element, spec, host = {}) {
       // Von hinten nach vorn: die Stellen davor verschieben sich nicht.
       for (const it of [...list].slice(1).reverse()) tr.delete(it.pos, it.pos + it.size);
       tr.replaceWith(list[0].pos, list[0].pos + list[0].size, node);
+      tr.setMeta(markKey, []);
       view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, list[0].pos)).scrollIntoView());
       view.focus();
       return true;

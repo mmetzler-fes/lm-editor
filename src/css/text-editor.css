@@ -298,3 +298,5 @@
 
 .ds-pm-surface img.ds-inline-img { cursor: pointer; }
 .ds-pm-surface img.ds-inline-img.ProseMirror-selectednode { outline: 2px solid #2563eb; outline-offset: 1px; }
+/* Mehrere Bilder markiert (Umschalt/Strg+Klick) – für „📐 In draw.io übereinanderlegen“ */
+.ds-pm-surface .lm-img-marked, .ds-pm-surface .lm-img-marked img { outline: 3px solid #f59e0b; outline-offset: 2px; }

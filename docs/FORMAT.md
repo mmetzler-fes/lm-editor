@@ -34,7 +34,8 @@ schon an den ersten Bytes.
 `kind`: `worksheet` (Arbeitsblatt), `exam` (Klassenarbeit), `text` oder `module`
 (ein Lernmodul ohne Dokument, siehe unten). Programme, die eine Art nicht kennen, lesen
 sie als `worksheet`.
-`variant` (optional): `student` bei einer Schülerfassung. Sie enthält keine Lösungen und keine Stift-Ebenen,
+`variant` (optional): `student` bei einer Schülerfassung. Sie enthält keine Lösungen und keine Ebene der Lehrkraft
+(höchstens die eigene des Schülers, `layers/student.json`),
 und das Programm zeigt dafür keine Lampe. Quizze prüfen selbst und haben ihre Antworten weiter in der Datei.
 `id`: erkennt das Dokument wieder (z. B. seinen Entwurf im Browser); fehlt
 sie, vergibt das Programm beim Öffnen eine.
@@ -135,9 +136,14 @@ Eine Ebene mit Handschrift und Textfeldern, nach Bausteinen geordnet:
   = das Dokument, sonst `karo`, `linien`, `leer`, `file`), Geodreieck
   (`ruler`) und die Seiten der übrigen Hintergründe (`pages`, Koordinaten der
   Seite).
+- `forms` (optional): Eingaben in den eingebetteten Quizzen (`{ "<Modul-ID>": [Wert je Feld] }`,
+  Kästchen als `true`/`false`) und Stände der Labore (`"lab:<Schlüssel>": { … }`) –
+  beim Öffnen wieder eingesetzt, wo Anzahl und Art der Felder noch passen.
 - `role`: `teacher` oder `student`. In LearningModules liegt jede
   Schüler-Abgabe als eigene Ebene vor; in einer Datei zum Weitergeben steht in
-  der Regel nur die Ebene der Lehrkraft.
+  der Regel nur die Ebene der Lehrkraft. Speichert ein Schüler sein Blatt
+  über einen Link als .zlm, steht darin nur seine Ebene `layers/student.json`
+  (Schülerfassung, `variant: student`) – ohne Lösungen und ohne Lehrerlösung.
 
 ## Grenzen beim Lesen
 

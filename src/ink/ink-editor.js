@@ -1285,7 +1285,26 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   fitSubLater = fitSubbar;
   // Seitenleiste wie zuletzt – auf schmalen Bildschirmen erst auf Wunsch.
   if (stored(PAGES_KEY) === '1' && window.innerWidth >= 900) togglePages(true);
-  $('.ink-save').addEventListener('click', async () => {
+  // Dateien vom Gastgeber (`paper.files`: [{ label, title?, onClick({ record, share }) }]), z. B. .zlm für den
+  // lm-editor – unter 💾 (und 📤 zum Teilen). `record`: der eben gespeicherte Stand (Ebene, Seiten, Eingaben).
+  const hostFiles = noExport || !Array.isArray(paper?.files) ? [] : paper.files;
+  // Menü unter einem Knopf – steht er im ⋯-Menü (unsichtbar), unter ⋯.
+  const menuAt = (el, entries) => {
+    let r = el.getBoundingClientRect();
+    if (!r.width) { r = moreBtn.getBoundingClientRect(); showContextMenu(r.right - 260, r.bottom + 4, entries); return; }
+    showContextMenu(r.left, r.bottom + 4, entries);
+  };
+  async function runFile(f, share) {
+    status('Datei wird erstellt …');
+    try {
+      await persist();
+      await f.onClick({ record: { ...doc, pages: sheetPages, layer }, share });
+      status('');
+    } catch (err) {
+      status(`⚠️ ${err?.message || err}`);
+    }
+  }
+  async function saveNow() {
     const b = $('.ink-save');
     const tool = state.tool; // Speichern wechselt nie das Werkzeug – der Stift bleibt aktiv.
     b.disabled = true;
@@ -1295,6 +1314,15 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     }
     b.classList.add('ink-saved');
     setTimeout(() => b.classList.remove('ink-saved'), 1200);
+  }
+  $('.ink-save').addEventListener('click', (e) => {
+    if (!hostFiles.length) { void saveNow(); return; }
+    const where = store?.label || 'auf diesem Gerät';
+    menuAt(e.currentTarget, [
+      { icon: icon('save'), label: paper?.saveLabel || `Speichern – ${where}`, onClick: () => saveNow() },
+      '-',
+      ...hostFiles.map((f) => ({ icon: icon('save'), label: f.label, hint: f.title, onClick: () => runFile(f, false) })),
+    ]);
   });
   // iPad: Wechsel zu einer anderen App oder Tab zu – Ungespeichertes gleich sichern.
   const onHide = () => { if (document.visibilityState === 'hidden' && saveTimer) void persist(); };
@@ -1311,7 +1339,13 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     if (doc.bg === 'paper') await layoutPaper();
   });
   // Gastgeber mit `paper.share` (Schüler): das Blatt mit Beschriftung als PDF – teilen (GoodNotes) oder anzeigen.
-  $('.ink-share')?.addEventListener('click', () => printViaRenderer({ solutions: false, ink: true }));
+  $('.ink-share')?.addEventListener('click', (e) => {
+    if (!hostFiles.length) { void printViaRenderer({ solutions: false, ink: true }); return; }
+    menuAt(e.currentTarget, [
+      { icon: icon('pdf'), label: paper.share.label || 'Als PDF teilen', hint: paper.share.hint, onClick: () => printViaRenderer({ solutions: false, ink: true }) },
+      ...hostFiles.map((f) => ({ icon: icon('share'), label: f.shareLabel || f.label, hint: f.title, onClick: () => runFile(f, true) })),
+    ]);
+  });
   $('.ink-print')?.addEventListener('click', (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     const sheets = [{ solutions: false, name: 'Arbeitsblatt' }, ...(solutions ? [{ solutions: true, name: 'Lösungsblatt' }] : [])];
@@ -1330,13 +1364,12 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       entries.push({ icon: icon('inked'), label: `${name} mit Beschriftung`, onClick: () => printPaper({ solutions: sol, ink: true }) });
       entries.push({ icon: icon('print'), label: name, onClick: () => printPaper({ solutions: sol, ink: false }) });
     }
-    // Weitere Dateien vom Gastgeber (`paper.files`: [{ label, title?, onClick }]), z. B. .zlm für den lm-editor.
-    const files = Array.isArray(paper?.files) ? paper.files : [];
-    if (files.length) {
+    // Dateien vom Gastgeber (.zlm) auch hier – wer sie unter „Drucken oder als PDF speichern“ sucht.
+    if (hostFiles.length) {
       entries.push('-', { heading: 'Als Datei' });
-      for (const f of files) entries.push({ icon: icon('save'), label: f.label, hint: f.title, onClick: () => f.onClick() });
+      for (const f of hostFiles) entries.push({ icon: icon('save'), label: f.label, hint: f.title, onClick: () => runFile(f, false) });
     }
-    showContextMenu(r.left, r.bottom + 4, entries);
+    if (r.width) showContextMenu(r.left, r.bottom + 4, entries); else menuAt(e.currentTarget, entries);
   });
   $('.ink-ruler-toggle').addEventListener('click', () => {
     if (doc.ruler?.visible) doc.ruler.visible = false;

@@ -8,6 +8,7 @@
 // Mit Renderer (docker-compose.yaml, tools/serve.mjs leitet /renderer/ weiter):
 // PDF mit Vorlage drucken und Word/PowerPoint übernehmen (LibreOffice).
 
+import { captureForms, restoreForms } from '../ink/form-state.js';
 import { studentVersionOf, createZlm, readZlm, writeZlm, editorStateOf, layerOf, specForView, specFromView, ZlmError } from '../zlm/zlm.js';
 import { findBlock, insertBlocks, removeBlocks, moveBlocks, replaceBlock } from '../doc/block-ops.js';
 import { stampBlockIds } from '../doc/ids.js';
@@ -257,6 +258,7 @@ async function openSession(doc, { fileName = null, handle = null } = {}) {
   stampBlockIds(doc.spec);
   const session = { doc, fileName, handle };
   const isStudent = doc.manifest.variant === 'student';
+  const ownLayer = isStudent ? 'student' : 'teacher';
   const renderer = new H5pRenderer();
   const embedModule = (id) => doc.modules[id] || null;
   // Mit Renderer zusätzlich „PDF mit Vorlage“ im Druckmenü.
@@ -275,14 +277,18 @@ async function openSession(doc, { fileName = null, handle = null } = {}) {
         if (solutions) el.querySelector('.docspec')?.classList.remove('ds-hide-solutions');
       },
       ...(withRenderer ? { printPdf: (data, opts) => printPdf(doc, data, opts) } : {}),
+      // Eingaben in Quizzen und Laboren: mit der Ebene in der Datei (`forms`).
+      capture: (el) => captureForms(el),
+      restore: (el, forms) => restoreForms(el, forms),
       // Eine Schülerfassung ändert das Dokument nicht: Dort bleibt alles frei in der Ebene.
       ...(isStudent ? {} : documentEditing(session)),
     },
     store: {
       label: 'im Entwurf',
-      load: async () => editorStateOf(doc.layers.teacher),
+      // Schülerfassung: die eigene Ebene des Schülers (gespeichert über einen Link in LearningModules).
+      load: async () => editorStateOf(doc.layers[ownLayer]),
       async save(state) {
-        doc.layers.teacher = layerOf(state);
+        doc.layers[ownLayer] = layerOf(state, { id: ownLayer, role: ownLayer });
         return saveDraft(session);
       },
     },

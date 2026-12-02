@@ -51,6 +51,7 @@ const CORE = [
   'src/editor/link-dialog.js',
   'src/editor/pm-link.js',
   'src/ink/template-head.js',
+  'src/ink/form-state.js',
   'src/editor/pm-editor.js',
   'src/editor/pm-gutter.js',
   'src/editor/pm-ids.js',

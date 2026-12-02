@@ -269,13 +269,15 @@ export function editorStateOf(layer) {
   if (!layer) return null;
   const e = layer.editor || {};
   const inserts = Array.isArray(layer.inserts) && layer.inserts.length ? { inserts: layer.inserts } : {};
-  return { v: 1, bg: e.bg || 'paper', ruler: e.ruler, pages: e.pages || [{ items: [] }], layer: { blocks: layer.blocks || {}, ...inserts } };
+  const forms = layer.forms && typeof layer.forms === 'object' ? { forms: layer.forms } : {};
+  return { v: 1, bg: e.bg || 'paper', ruler: e.ruler, pages: e.pages || [{ items: [] }], layer: { blocks: layer.blocks || {}, ...inserts }, ...forms };
 }
 
-/** Stand des Editors → Ebene für die Datei – mit den selbst eingefügten Schreibfeldern (⊕). */
+/** Stand des Editors → Ebene für die Datei – mit den selbst eingefügten Schreibfeldern (⊕) und den Eingaben in Quizzen und Laboren (`forms`). */
 export function layerOf(state, { id = 'teacher', role = 'teacher' } = {}) {
   const inserts = state.layer?.inserts?.length ? { inserts: state.layer.inserts } : {};
-  return { id, role, blocks: state.layer?.blocks || {}, ...inserts, editor: { bg: state.bg, ruler: state.ruler, pages: state.pages } };
+  const forms = state.forms && Object.keys(state.forms).length ? { forms: state.forms } : {};
+  return { id, role, blocks: state.layer?.blocks || {}, ...inserts, ...forms, editor: { bg: state.bg, ruler: state.ruler, pages: state.pages } };
 }
 
 function checkName(name, what) {

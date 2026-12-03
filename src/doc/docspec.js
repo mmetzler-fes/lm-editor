@@ -334,6 +334,8 @@ function checkBlock(block, path, errors, inSolution, parent = '') {
       need(isText(block.src) || isText(block.file), 'src (Bild) fehlt.');
       if (isText(block.src)) need(IMAGE_SRC_RE.test(String(block.src)), 'src: nur Bilder als data:image/… oder https://.');
       if (block.width !== undefined) need(CSS_LENGTH_RE.test(String(block.width)), 'width: z. B. 9cm.');
+      // height nur mit eigenem Seitenverhältnis (sonst ergibt sie sich aus der Breite): Das Bild wird gestreckt.
+      if (block.height !== undefined) need(/^\d+(\.\d+)?cm$/.test(String(block.height)), 'height: z. B. 4cm.');
       if (block.float !== undefined) need(FLOATS.includes(block.float), `float: ${FLOATS.join(', ')}.`);
       if (block.align !== undefined) need(BLOCK_ALIGNS.includes(block.align), `align: ${BLOCK_ALIGNS.join(', ')} (eigene Zeile).`);
       break;
@@ -1378,7 +1380,9 @@ function renderBlockHtml(block, ctx) {
       return `${caption}<pre class="ds-code"${size}><code>${code}</code></pre>`;
     }
     case 'image': {
-      const width = CSS_LENGTH_RE.test(String(block.width ?? '')) ? ` style="width:${block.width}"` : '';
+      const w = CSS_LENGTH_RE.test(String(block.width ?? '')) ? `width:${block.width};` : '';
+      const h = /^\d+(\.\d+)?cm$/.test(String(block.height ?? '')) ? `height:${block.height};` : '';
+      const width = w || h ? ` style="${w}${h}"` : '';
       const img = isText(block.src) && IMAGE_SRC_RE.test(String(block.src))
         ? `<img src="${esc(block.src)}" alt="${esc(block.alt ?? block.caption ?? '')}"${width}>`
         : `<span class="ds-missing">Bild ${esc(block.file ?? '')}</span>`;

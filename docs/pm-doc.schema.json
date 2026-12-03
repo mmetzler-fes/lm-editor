@@ -31,6 +31,9 @@
           "$ref": "#/$defs/node_inlineMath"
         },
         {
+          "$ref": "#/$defs/node_inlineImage"
+        },
+        {
           "$ref": "#/$defs/node_paragraph"
         },
         {
@@ -94,7 +97,13 @@
           "$ref": "#/$defs/node_pagebreak"
         },
         {
+          "$ref": "#/$defs/node_toc"
+        },
+        {
           "$ref": "#/$defs/node_quiz"
+        },
+        {
+          "$ref": "#/$defs/node_lab"
         },
         {
           "$ref": "#/$defs/node_rawBlock"
@@ -338,6 +347,33 @@
         }
       }
     },
+    "node_inlineImage": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "inlineImage"
+        },
+        "attrs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "src": {},
+            "alt": {},
+            "width": {}
+          }
+        },
+        "marks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/mark"
+          }
+        }
+      }
+    },
     "node_paragraph": {
       "type": "object",
       "required": [
@@ -525,6 +561,7 @@
             "size": {},
             "file": {},
             "run": {},
+            "view": {},
             "extra": {}
           }
         },
@@ -794,6 +831,7 @@
             "alt": {},
             "caption": {},
             "width": {},
+            "height": {},
             "float": {},
             "align": {},
             "border": {},
@@ -915,6 +953,28 @@
         }
       }
     },
+    "node_toc": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "toc"
+        },
+        "attrs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {},
+            "levels": {},
+            "title": {},
+            "extra": {}
+          }
+        }
+      }
+    },
     "node_quiz": {
       "type": "object",
       "required": [
@@ -933,6 +993,28 @@
             "module": {},
             "title": {},
             "scale": {},
+            "extra": {}
+          }
+        }
+      }
+    },
+    "node_lab": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "lab"
+        },
+        "attrs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {},
+            "lab": {},
+            "preset": {},
             "extra": {}
           }
         }

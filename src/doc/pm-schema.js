@@ -45,7 +45,7 @@ export const PM_NODES = {
   tableHeader: { content: 'block+', attrs: ['colspan', 'rowspan', 'align', 'valign', 'background', 'images', 'beside'] },
 
   // Bausteine am Stück
-  image: { group: 'block', atom: true, attrs: ['id', 'src', 'file', 'alt', 'caption', 'width', 'float', 'align', 'border'] },
+  image: { group: 'block', atom: true, attrs: ['id', 'src', 'file', 'alt', 'caption', 'width', 'height', 'float', 'align', 'border'] },
   group: { group: 'block', atom: true, attrs: ['id', 'items', 'ratio', 'width', 'align', 'border', 'caption'] },
   formula: { group: 'block', atom: true, attrs: ['id', 'latex', 'math', 'align'] },
   karo: { group: 'block', atom: true, attrs: ['id', 'lines', 'width', 'pattern'] },

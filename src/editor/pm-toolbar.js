@@ -147,6 +147,7 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
   overlay.className = 'confirm-overlay';
   const place = block.float ? `float:${block.float}` : block.align ? `align:${block.align}` : '';
   const cm = /^(\d+(?:\.\d+)?)cm$/.exec(String(block.width ?? ''))?.[1] ?? '';
+  const hcm = /^(\d+(?:\.\d+)?)cm$/.exec(String(block.height ?? ''))?.[1] ?? '';
   // Werkzeuge am Bild unter der Vorschau, unten nur Entfernen | Abbrechen OK – sonst ragt die Knopfreihe aus dem Fenster.
   overlay.innerHTML = `<form class="import-modules-card ds-para-dialog ds-image-dialog" role="dialog" aria-modal="true">
       <h3>🖼 Bild</h3>
@@ -160,13 +161,15 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
       </div>
       <div class="ds-para-grid">
         <label>Breite<span class="ds-para-in"><input name="width" inputmode="decimal" value="${String(cm).replace('.', ',')}" placeholder="${escapeAttr(cm ? '' : String(block.width ?? 'wie das Bild'))}"> cm</span></label>
+        <label>Höhe<span class="ds-para-in"><input name="height" inputmode="decimal" value="${String(hcm).replace('.', ',')}" placeholder="aus der Breite"> cm</span></label>
+        <label class="ds-image-ratio" title="Gesperrt: Höhe folgt der Breite (und umgekehrt), das Bild wird nicht verzerrt"><input type="checkbox" name="ratio" ${hcm ? '' : 'checked'}> 🔒 Seitenverhältnis</label>
         <label>Lage<select name="place">${IMAGE_PLACES.map(([v, l]) => `<option value="${v}" ${v === place ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label>Unterschrift<input name="caption" value="${escapeAttr(block.caption ?? '')}" placeholder="unter dem Bild"></label>
         <label class="ds-image-border"><input type="checkbox" name="border" ${block.border ? 'checked' : ''}> Rahmen</label>
         <label class="ds-image-wide">Beschreibung (Screenreader)<input name="alt" maxlength="200" value="${escapeAttr(block.alt ?? '')}" placeholder="Was zeigt das Bild?"></label>
       </div>
       <p class="hint">16,5 cm heißt „ganze Breite“: Im Querformat füllt das Bild die Zeile.</p>
-      <p class="hint ds-para-error" hidden>Breite bitte als Zahl in cm, 0,5 bis 25,5.</p>
+      <p class="hint ds-para-error" hidden>Breite und Höhe bitte als Zahl in cm, 0,5 bis 25,5.</p>
       <div class="confirm-actions">
         <button type="button" class="btn btn-danger ds-image-del" data-a="del">🗑 Entfernen</button>
         <button type="button" class="btn btn-secondary" data-a="cancel">Abbrechen</button>
@@ -176,8 +179,29 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
   let src = block.src;
   let drawn = false; // in draw.io bearbeitet: die .odg gehört nicht mehr dazu
   const preview = overlay.querySelector('.ds-pm-image-preview');
-  const show = () => { preview.replaceChildren(Object.assign(new Image(), { src: src || '', alt: '' })); };
+  // Seitenverhältnis des Bilds (Höhe / Breite), sobald es geladen ist.
+  let ratio = 0;
+  const num = (name) => Number(overlay.querySelector(`[name=${name}]`).value.trim().replace(',', '.'));
+  const put = (name, v) => { overlay.querySelector(`[name=${name}]`).value = v > 0 ? String(Math.round(v * 100) / 100).replace('.', ',') : ''; };
+  const locked = () => overlay.querySelector('[name=ratio]').checked;
+  // Gesperrt: die andere Angabe nachführen.
+  const follow = (from) => {
+    if (!locked() || !ratio) return;
+    if (from === 'width') put('height', num('width') > 0 ? num('width') * ratio : 0);
+    else put('width', num('height') > 0 ? num('height') / ratio : 0);
+  };
+  const show = () => {
+    const img = Object.assign(new Image(), { src: src || '', alt: '' });
+    img.addEventListener('load', () => {
+      ratio = img.naturalWidth ? img.naturalHeight / img.naturalWidth : 0;
+      if (locked()) follow('width');
+    });
+    preview.replaceChildren(img);
+  };
   show();
+  overlay.querySelector('[name=width]').addEventListener('input', () => follow('width'));
+  overlay.querySelector('[name=height]').addEventListener('input', () => follow('height'));
+  overlay.querySelector('[name=ratio]').addEventListener('change', () => follow('width'));
   const close = () => overlay.remove();
   overlay.addEventListener('click', async (e) => {
     const what = e.target.dataset?.a;
@@ -192,6 +216,7 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
         show();
         const w = /^(\d+(?:\.\d+)?)cm$/.exec(String(cut.width ?? ''))?.[1];
         if (w) overlay.querySelector('[name=width]').value = w.replace('.', ',');
+        overlay.querySelector('[name=ratio]').checked = true; // neuer Ausschnitt: die Höhe folgt
       }
     } else if (what === 'drawio') {
       const typed = Number(overlay.querySelector('[name=width]').value.trim().replace(',', '.'));
@@ -204,6 +229,7 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
           show();
           const w = /^(\d+(?:\.\d+)?)cm$/.exec(String(next.width ?? ''))?.[1];
           if (w) overlay.querySelector('[name=width]').value = w.replace('.', ',');
+          overlay.querySelector('[name=ratio]').checked = true;
         }
       } finally { overlay.hidden = false; }
     } else if (what === 'replace') {
@@ -219,7 +245,7 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
   overlay.querySelector('form').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target.elements;
-    const { width, float, align, border, caption, alt, ...rest } = block;
+    const { width, height, float, align, border, caption, alt, ...rest } = block;
     if (drawn) delete rest.source;
     const next = { ...rest, src };
     const typed = f.width.value.trim().replace(',', '.');
@@ -228,6 +254,15 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
       if (!(n >= 0.5 && n <= 25.5)) { overlay.querySelector('.ds-para-error').hidden = false; return; }
       next.width = `${n}cm`;
     } else if (width && !cm) next.width = width; // z. B. 172px bleibt, solange niemand etwas einträgt
+    // Höhe: gesperrt ergibt sie sich aus der Breite (nur Höhe eingetragen: daraus die Breite);
+    // frei wird sie gespeichert und das Bild gestreckt.
+    const typedH = f.height.value.trim().replace(',', '.');
+    if (typedH) {
+      const h = Number(typedH);
+      if (!(h >= 0.5 && h <= 25.5)) { overlay.querySelector('.ds-para-error').hidden = false; return; }
+      if (!f.ratio.checked) next.height = `${h}cm`;
+      else if (!typed && ratio) next.width = `${Math.round((h / ratio) * 100) / 100}cm`;
+    }
     const [field, value] = f.place.value.split(':');
     if (field) next[field] = value;
     if (f.border.checked) next.border = true;

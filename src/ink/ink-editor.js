@@ -4498,7 +4498,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       if (pageHeads.want !== n) return;
       pageHeads = { n, list, want: n };
       if (paperView?.el?.isConnected) setPageHeads(paperView.el, (i) => list[i]?.src || null);
-    } catch (_) { /* nur Ansicht */ }
+      if (list.length < n) status(`Kopfzeilen: nur ${list.length} von ${n} Seiten erzeugt.`);
+    } catch (err) {
+      // Nur Ansicht – aber sagen, warum die Kopfzeilen fehlen.
+      if (pageHeads.want === n) status(`Kopfzeilen der Seiten: ${err.message || err}`);
+    }
   }
 
   /** Streifen oben ins Blatt setzen – über den oberen Rand, so breit wie das Papier. */

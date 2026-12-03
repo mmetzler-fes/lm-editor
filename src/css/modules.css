@@ -1455,3 +1455,8 @@ body {
 .py-block.py-result.py-full .py-result-out { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; }
 .py-block.py-result.py-full .py-result-out .py-img { max-height: 100%; max-width: 100%; object-fit: contain; flex: 1 1 auto; min-height: 0; }
 @media print { .py-result .py-controls, .py-result .py-code-area { display: none; } .py-result .py-result-out { display: block !important; border: none; } }
+
+/* Endlose Bewegung im Python-Bild: eingebettet mit ⏸ Einfrieren (python-run.js, frozenSvg) */
+.py-anim { position: relative; }
+.py-anim > svg.py-svg { display: block; max-width: 100%; height: auto; margin: 6px auto; }
+.py-anim > .py-freeze { position: absolute; right: 4px; top: 4px; opacity: 0.85; }

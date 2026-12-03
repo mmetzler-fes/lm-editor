@@ -212,6 +212,14 @@ export function outputView({ out, status, btnRun = null, btnStop = null, keep = 
       img.alt = 'Diagramm';
       // svg(): als Bild eingebunden – Bewegung (SMIL) läuft, Skripte nicht.
       img.src = `data:${mime === 'image/svg+xml' ? mime : 'image/png'};base64,${png}`;
+      // Endlose Bewegung (z. B. drehende Zeiger): eingefroren werden kann sie nur im Dokument selbst –
+      // dann bereinigt eingebettet, mit ⏸/▶ (Feedback 2026-12-03); das Bild bleibt verborgen für 📋/➕.
+      const anim = mime === 'image/svg+xml' ? frozenSvg(png) : null;
+      if (anim) {
+        img.style.display = 'none';
+        out.append(anim, img);
+        return;
+      }
       out.appendChild(img);
     },
     ask(prompt, answer) {
@@ -368,6 +376,44 @@ function mountBlock(pre, ns, storeKey) {
  * (Stift-Editor: Einfügen, Word/OneNote: Strg+V). Der Blob geht als Zusage hinein: Safari (iPad)
  * verlangt den Aufruf direkt im Klick. Ohne Zwischenablage (kein https) wird das Bild gespeichert.
  */
+/**
+ * SVG mit endloser Bewegung (repeatCount="indefinite") eingebettet, mit ⏸ Einfrieren / ▶ Weiter – sonst null.
+ * Bereinigt: keine Skripte, keine Ereignis-Attribute, kein foreignObject, keine javascript:-Verweise.
+ */
+function frozenSvg(b64) {
+  let text;
+  try { text = new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))); } catch (_) { return null; }
+  if (!/repeatCount\s*=\s*["']indefinite/.test(text)) return null;
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+  const svg = doc.documentElement;
+  if (!svg || svg.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) return null;
+  svg.querySelectorAll('script, foreignObject, iframe, object, embed').forEach((n) => n.remove());
+  for (const n of [svg, ...svg.querySelectorAll('*')]) {
+    for (const at of [...n.attributes]) {
+      if (/^on/i.test(at.name) || (/href$/i.test(at.name) && /^\s*javascript:/i.test(at.value))) n.removeAttribute(at.name);
+    }
+  }
+  const box = document.createElement('div');
+  box.className = 'py-anim';
+  const live = document.importNode(svg, true);
+  live.classList.add('py-img', 'py-svg');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn btn-secondary btn-sm py-freeze';
+  const show = () => {
+    const paused = live.animationsPaused?.();
+    btn.textContent = paused ? '▶ Weiter' : '⏸ Einfrieren';
+    btn.title = paused ? 'Bewegung weiterlaufen lassen' : 'Bewegung anhalten – in Ruhe ansehen';
+  };
+  btn.addEventListener('click', () => {
+    if (live.animationsPaused?.()) live.unpauseAnimations?.(); else live.pauseAnimations?.();
+    show();
+  });
+  show();
+  box.append(live, btn);
+  return box;
+}
+
 /** Das Bild als PNG – ein SVG (svg()) wird dafür im aktuellen Zustand auf eine Zeichenfläche gemalt. */
 async function figurePng(img) {
   if (img.src.startsWith('data:image/png')) return (await fetch(img.src)).blob();

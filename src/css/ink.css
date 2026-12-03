@@ -450,3 +450,6 @@ body.ink-open { overflow: hidden; }
 .ink-own-block { position: relative; }
 .ink-own-block::before { content: ''; position: absolute; left: -10px; top: 0; bottom: 0; border-left: 3px dotted #60a5fa; pointer-events: none; }
 @media print { .ink-own-block::before { display: none; } }
+
+/* Wer schreibt: Lehrkraft, Testschüler, anonym (Gastgeber gibt role mit) */
+.ink-role { flex: none; font-size: 0.75em; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #e0e7ff; color: #3730a3; white-space: nowrap; }

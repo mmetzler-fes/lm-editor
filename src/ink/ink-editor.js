@@ -295,7 +295,7 @@ export async function closeInkEditor() {
 /** Ist gerade ein Stift-Editor offen? */
 export const inkEditorOpen = () => !!currentClose;
 
-export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = null, solutions = false, variant = 'blatt', paper = null, store = null, actions = [], onClose = null, laser = solutions, side = null, noExport = false, fit = null }) {
+export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = null, solutions = false, variant = 'blatt', paper = null, store = null, actions = [], onClose = null, laser = solutions, side = null, noExport = false, fit = null, role = null }) {
   const storeKey = `ink:${key}`;
   const saved = store ? await store.load() : await dbGet(storeKey);
   const doc = saved?.v === 1 ? saved : { v: 1, bg: paper ? 'paper' : loadPdf ? 'pdf' : 'karo', pages: [{ items: [] }] };
@@ -389,6 +389,7 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
         ${btn('ink-zoom-in', 'zoomIn', 'Vergrößern')}
       </span>
       <span class="ink-status" aria-live="polite"></span>
+      ${role ? `<span class="ink-role" title="Angemeldet als ${esc(role)}">${esc(role)}</span>` : ''}
       <span class="ink-title">${esc(title)}</span>
       ${solutions && (loadPdf || paper) ? `<span class="ink-group ink-solution-group"><span class="ink-solution"></span></span>` : ''}
       ${typeof window.lmOpenFeedback === 'function' && !document.body.classList.contains('ws-on') ? btn('ink-feedback', 'chat', 'Feedback: Fehler oder Wunsch melden – mit Bildschirmfoto') : ''}
@@ -879,6 +880,8 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
 const LIVE_BLOCK = '.ds-quiz-live, .py-block, .lab-live';
 // Woran die Lehrkraft ein Labor mit dem Pfeil anfasst (wählen, ziehen, löschen).
 const LAB_HANDLE = '.lab-live > .lab-bar';
+// Ein Labor im Blatt: Schreibwerkzeuge (außer dem Leuchtstift) zeichnen dort nicht, sie bedienen es.
+const LAB_LIVE = '.lab-live';
 // Was der Stift auf einem Quiz greift, statt zu scrollen.
 const QUIZ_GRAB = 'input, textarea, select, button, a, label, [contenteditable="true"], canvas, .dnd-player-drag, .dnd-player-draggables, [draggable="true"]';
 const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-rich-edit, .ink-area-bar';
@@ -894,6 +897,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         // Eigene Knöpfe auf dem Blatt klickt er an; der Pfeil bedient Quizze samt ihrer Eingabefelder.
         if (t.closest?.(INK_CONTROL)) return;
         if (state.tool === 'select' && t.closest?.(LIVE_BLOCK) && !(t.closest(LAB_HANDLE) && !t.closest('button, input, select, a'))) return;
+        if (state.tool !== 'laser' && t.closest?.(LAB_LIVE)) return; // Labor: bedienen statt schreiben
         e.preventDefault();
         return;
       }
@@ -3861,6 +3865,9 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         return;
       }
       { const [lx, ly] = toPage(e); state.lastAt = { page: p.i, x: lx, y: ly }; }
+      // Labore (Simulationen) sind für Schreibwerkzeuge gesperrt: Stift, Textfeld, Formen … bedienen dort das Labor,
+      // nur der Leuchtstift zeigt darüber (Feedback 2026-12-03 – Schrift auf einer Simulation brachte sie durcheinander).
+      if (p.paper && !['select', 'laser'].includes(state.tool) && e.target.closest?.(LAB_LIVE)) return;
       const onQuiz = p.paper && !!e.target.closest?.(LIVE_BLOCK);
       // Ein Finger auf einem Quiz bedient es immer – zeichnen geht dort mit Stift oder Maus.
       if (onQuiz && e.pointerType === 'touch' && !touches.size) {

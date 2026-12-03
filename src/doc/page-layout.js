@@ -264,6 +264,9 @@ export function applyMeasuredStyles(sheet, measured) {
   if (measured?.karo?.betweenTextCm >= 0) sheet.style.setProperty('--lm-karo-gap', `${measured.karo.betweenTextCm / 2}cm`);
   // Neben einer Überschrift: was der Druck über deren Abstände hinaus lässt (gemessen zwischen zwei Überschriften
   // der Ebene 3) – je Seite die Hälfte. Grundvorlage: 0 (nur der größere Abstand), andere Vorlagen: beide.
+  // Satzbreite des Textes wie im Druck (Zeilenumbrüche): Die Vorlage kann schmaler setzen als Seite minus Rand.
+  sheet.style.removeProperty('--lm-text-width');
+  if (measured?.textWidthCm > 0) sheet.style.setProperty('--lm-text-width', `${measured.textWidthCm}cm`);
   sheet.style.removeProperty('--lm-karo-head-gap');
   const h3 = st?.h3;
   if (measured?.karo?.betweenHeadingsCm >= 0 && h3) {

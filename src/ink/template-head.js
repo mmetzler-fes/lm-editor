@@ -15,9 +15,19 @@ async function pdfLib() {
 
 /** Streifen aus dem PDF (ArrayBuffer): { src, cm } – Höhe in cm ab der Blattkante. */
 export async function headStripFromPdf(data) {
+  return (await headStripsFromPdf(data, 1))[0];
+}
+
+/** Streifen jeder Seite (höchstens `max`): [{ src, cm }] – etwa Kopfzeilen mit „Seite 2/5“. */
+export async function headStripsFromPdf(data, max = 99) {
   const lib = await pdfLib();
   const pdf = await lib.getDocument({ data: new Uint8Array(data) }).promise;
-  const page = await pdf.getPage(1);
+  const out = [];
+  for (let i = 1; i <= Math.min(pdf.numPages, max); i++) out.push(await stripOf(await pdf.getPage(i)));
+  return out;
+}
+
+async function stripOf(page) {
   const scale = 2;
   const vp = page.getViewport({ scale });
   const canvas = document.createElement('canvas');

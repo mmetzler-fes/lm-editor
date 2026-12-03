@@ -181,6 +181,8 @@
 .ds-surface, .ds-pm-surface { counter-reset: lm-pagebreak 1; }
 .ds-widget.ds-widget-pagebreak { counter-increment: lm-pagebreak; }
 .ds-widget.ds-widget-pagebreak .ds-widget-label::after { content: " · Seite " counter(lm-pagebreak); }
+/* Gezählt wie die Vorschau (page-breaks.js, auch berechnete Umbrüche): data-page setzt docspec-editor.js. */
+.ds-widget.ds-widget-pagebreak[data-page] .ds-widget-label::after { content: " · Seite " attr(data-page); }
 .ds-widget .ds-karo { position: relative; }
 .ds-pm-surface { padding: 0; }
 .ds-pm-surface .ProseMirror { min-height: 100%; padding: 10px 14px; outline: none; white-space: pre-wrap; white-space: break-spaces; word-wrap: break-word; font-variant-ligatures: none; }

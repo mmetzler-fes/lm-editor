@@ -8,14 +8,14 @@ import { svgEl, itemSvg, fieldSvg, shapeSvg, imageSvg, inkSvgFor, inkSvgBox, fie
 import { isRich, richHtml, richHasFormula, mergeParagraphs, PX_PT as RICH_PX_PT } from './ink-rich.js';
 import { pasteToSpec } from '../doc/paste.js';
 import { askTable } from '../editor/block-dialog.js';
-import { markPageBreaks } from '../doc/page-breaks.js';
+import { markPageBreaks, setPageHeads } from '../doc/page-breaks.js';
 import {
   FILL_COLORS, DASHES, SHAPE_WIDTHS, usesPoints, shapeCorners, rotateHandle, resizedShape, rotatedShape,
   normalizedAngle, toPolygon, shapeFromDrag, shapeCenter, shapeBox, isClosed, SHAPE_TEXT_SIZE, rotatePoint,
 } from './ink-shapes.js';
 import { showContextMenu, solutionSwitch, scrollAnchor } from '../util/dom.js';
 import { FONT_SIZES } from '../doc/docspec.js';
-import { headStripFromPdf } from './template-head.js';
+import { headStripFromPdf, headStripsFromPdf } from './template-head.js';
 import { safeInsertContent } from './ink-print.js';
 
 // ==================== STIFT-EDITOR ====================
@@ -1679,8 +1679,8 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   function measurePaper() {
     const page = pages[0];
     const v = paperView;
-    // Wo im Druck eine Seite endet (wie in der Vorschau des Dokument-Editors): Linien „Seite 2“ …
-    try { markPageBreaks(v.el, { landscape: !!paper.landscape, bodyCm: pageBodyCm(paper.page) }); } catch (_) { /* nur Anzeige */ }
+    // Seiten wie im Druck: an jedem Seitenwechsel Lücke und Kopfzeile der Vorlage (mit „Seite n/N“).
+    try { markPageBreaks(v.el, { landscape: !!paper.landscape, bodyCm: pageBodyCm(paper.page), pages: { src: pageHeadSrc } }); } catch (_) { /* nur Anzeige */ }
     page.w = v.el.offsetWidth * PX_PT;
     page.h = v.el.offsetHeight * PX_PT;
     for (const svg of [page.svg, page.top]) svg.setAttribute('viewBox', `0 0 ${page.w} ${page.h}`);
@@ -4477,11 +4477,36 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     return headCache;
   }
 
+  // Kopfzeilen je Seite: ein Blatt mit so vielen leeren Seiten wie das Dokument, je Seite ihr Streifen.
+  let pageHeads = { n: 0, list: null, want: 0 };
+  let pageHeadTimer = 0;
+  /** Bild der Kopfzeile von Seite i (bei n Seiten) – fehlt es noch, wird es geholt. */
+  function pageHeadSrc(i, n) {
+    if (!headOn || !paper?.headerPdf) return null;
+    if (pageHeads.n === n && pageHeads.list) return pageHeads.list[i]?.src || null;
+    if (pageHeads.want !== n) {
+      pageHeads.want = n;
+      clearTimeout(pageHeadTimer);
+      pageHeadTimer = setTimeout(() => void loadPageHeads(n), 400);
+    }
+    // Bis dahin: Seite 1 wie bisher, die übrigen ohne Bild.
+    return i === 0 ? headCache?.src || null : null;
+  }
+  async function loadPageHeads(n) {
+    try {
+      const list = await headStripsFromPdf(await paper.headerPdf(n), n);
+      if (pageHeads.want !== n) return;
+      pageHeads = { n, list, want: n };
+      if (paperView?.el?.isConnected) setPageHeads(paperView.el, (i) => list[i]?.src || null);
+    } catch (_) { /* nur Ansicht */ }
+  }
+
   /** Streifen oben ins Blatt setzen – über den oberen Rand, so breit wie das Papier. */
   function placeHead(sheet, strip) {
     const css = getComputedStyle(sheet);
     const box = document.createElement('div');
     box.className = 'ink-template-head';
+    box.dataset.headPage = '0';
     box.style.margin = `-${css.paddingTop} -${css.paddingRight} 0 -${css.paddingLeft}`;
     box.innerHTML = `<img src="${strip.src}" alt="Kopfzeile der Vorlage" style="display:block;width:100%;height:${strip.cm}cm">`;
     sheet.prepend(box);

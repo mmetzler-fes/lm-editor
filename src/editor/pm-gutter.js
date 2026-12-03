@@ -25,7 +25,7 @@ export function mountBlockGutter(scroller, pm, openMenu) {
   const grip = document.createElement('span');
   grip.className = 'ds-pm-grip';
   grip.textContent = '⠿';
-  grip.title = 'Ziehen: Baustein verschieben · Antippen: Baustein wählen · Strg+Klick: dazunehmen · Umschalt+Klick: alles bis hier';
+  grip.title = 'Ziehen: Baustein verschieben · Antippen: Baustein wählen · Strg+Klick: dazunehmen · Umschalt+Klick: alles bis hier (im Text: Strg+Umschalt+Klick)';
   grip.draggable = true;
   const plus = document.createElement('button');
   plus.type = 'button';

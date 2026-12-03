@@ -1,8 +1,9 @@
 // ==================== MEHRERE BAUSTEINE MARKIEREN ====================
 //
 // Strg+Klick (Mac: ⌘) auf einen Baustein der obersten Ebene – z. B. eine Tabelle, ein Bild, einen
-// Kasten – nimmt ihn zur Markierung dazu oder wieder heraus (schon der erste zeigt den Rahmen); Umschalt/Strg an ⠿ am Rand ebenso,
-// Umschalt+Klick an ⠿ markiert alles dazwischen. Die Markierung ist eine eigene Auswahl
+// Kasten – nimmt ihn zur Markierung dazu oder wieder heraus (schon der erste zeigt den Rahmen);
+// Strg+Umschalt+Klick markiert alles vom markierten bis hier (bei Bildern und anderen Bausteinen ohne
+// Text reicht Umschalt wie früher bei den Bildern). An ⠿ am Rand: Strg bzw. Umschalt. Die Markierung ist eine eigene Auswahl
 // (BlockSelection) mit einem Bereich je Baustein: Strg+C/X, Entf und Ziehen an ⠿ gelten damit für
 // alle zusammen (ProseMirror kopiert sel.content() und löscht über sel.replace()). Dazu Gruppieren:
 // nebeneinander in Spalten oder in einen Kasten – und eine Gruppe wieder auflösen.
@@ -165,8 +166,18 @@ export const BlockMarks = Extension.create({
       view: () => ({
         update(view) {
           const sel = view.state.selection;
-          view.dom.querySelectorAll('.lm-block-marked').forEach((el) => el.classList.remove('lm-block-marked'));
-          if (sel instanceof BlockSelection) for (const p of sel.positions) view.nodeDOM(p)?.classList?.add('lm-block-marked');
+          const old = view.dom.querySelectorAll('.lm-block-marked');
+          if (!old.length && !(sel instanceof BlockSelection)) return;
+          // Am Absatz o. Ä. sähe ProseMirror die Klasse als fremde Änderung, läse den Text neu ein und höbe
+          // dabei die Markierung auf – darum wie ProseMirror selbst: ohne Beobachtung ändern.
+          const obs = view.domObserver;
+          obs?.stop?.();
+          try {
+            old.forEach((el) => el.classList.remove('lm-block-marked'));
+            if (sel instanceof BlockSelection) for (const p of sel.positions) view.nodeDOM(p)?.classList?.add('lm-block-marked');
+          } finally {
+            obs?.start?.();
+          }
         },
       }),
       props: {
@@ -186,11 +197,15 @@ export const BlockMarks = Extension.create({
             const top = topBlockAt(doc, at.inside >= 0 ? at.inside : at.pos);
             if (top === null) return false;
             const node = doc.nodeAt(top);
-            if (event.ctrlKey || event.metaKey) {
-              if (event.shiftKey || event.altKey) return false;
+            const ctrl = event.ctrlKey || event.metaKey;
+            // Umschalt allein nur bei Bausteinen ohne Text (Bild, Formel, Schreibfeld …) – im Text und in
+            // Tabellen bleibt er die Text- bzw. Zellauswahl. Strg+Umschalt gilt überall.
+            const range = event.shiftKey && (ctrl || node.isAtom);
+            if (ctrl || range) {
+              if (event.altKey) return false;
               // Bild in Kasten/Spalten/Tabelle: das markiert die Bilder-Markierung (draw.io).
               if (at.inside >= 0 && at.inside !== top && doc.nodeAt(at.inside)?.type.name === 'image') return false;
-              const sel = toggleBlock(view.state, top);
+              const sel = range ? extendBlocks(view.state, top) : toggleBlock(view.state, top);
               if (!sel) return false;
               event.preventDefault();
               // Erst fokussieren: Der Fokus setzt sonst die Auswahl aus dem DOM (Schreibmarke) zurück.

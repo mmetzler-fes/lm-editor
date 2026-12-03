@@ -109,3 +109,20 @@ describe('Seitenrechnung: Vortext bleibt beim großen Baustein (wie der Druck)',
     expect(at(r)).toEqual(['h:0', 'feld:0']);
   });
 });
+
+describe('Druck übernimmt die Seitenkarte', async () => {
+  const { withPageBreaks, pdfPageCount } = await import('../src/doc/page-map.js');
+  const spec = { content: [{ id: 'a', type: 'text' }, { id: 'b', type: 'karo' }, { type: 'pagebreak' }, { id: 'c', type: 'text' }, { id: 'd', type: 'table' }] };
+  it('Umbruch nur vor ganz verschobenen Bausteinen, nicht doppelt nach einem eigenen', () => {
+    const out = withPageBreaks(spec, { pages: 4, breaks: [{ id: 'b', part: 0 }, { id: 'c', part: 0 }, { id: 'd', part: 3 }, { id: 'a', part: 2, para: 1 }] });
+    expect(out.content.map((x) => x.id || x.type)).toEqual(['a', 'pagebreak', 'b', 'pagebreak', 'c', 'd']);
+    expect(spec.content.length).toBe(5); // Original unverändert
+    // ohne feste ID: nach der Stelle
+    expect(withPageBreaks({ content: [{ type: 'text' }, { type: 'karo' }] }, { pages: 2, breaks: [{ id: 'p:1', part: 0 }] }).content.map((x) => x.type)).toEqual(['text', 'pagebreak', 'karo']);
+  });
+  it('Seiten im PDF zählen', () => {
+    const pdf = new TextEncoder().encode('1 0 obj <</Type /Pages /Kids [3 0 R 4 0 R] /Count 2>> endobj 3 0 obj <</Type /Page>>');
+    expect(pdfPageCount(pdf)).toBe(2);
+    expect(pdfPageCount(new TextEncoder().encode('<</Type/Page>> <</Type /Page /X 1>>'))).toBe(2);
+  });
+});

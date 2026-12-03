@@ -66,3 +66,30 @@ async function settle(sheet, ms) {
   ]);
   await Promise.race([wait, new Promise((res) => setTimeout(res, ms))]);
 }
+
+/**
+ * Druck übernimmt die Seitenkarte (Plan Seitenansicht, Stufe 4): Vor jeden Baustein, den die Rechnung ganz auf
+ * eine neue Seite schiebt, kommt ein Seitenumbruch – nur dort. Geteilte Bausteine (Absatz, Tabelle mitten drin)
+ * und Wechsel gleich nach einem eigenen Umbruch bleiben, wie sie sind. Gibt eine Kopie zurück.
+ */
+export function withPageBreaks(spec, map) {
+  if (!spec || !Array.isArray(spec.content) || !map?.breaks?.length) return spec;
+  const whole = new Set(map.breaks.filter((b) => !b.part && !b.para).map((b) => b.id));
+  const content = [];
+  spec.content.forEach((block, i) => {
+    const prev = content[content.length - 1];
+    // Baustein ohne feste ID: in der Rechnung „p:<Stelle>“ (docspec.js, data-bid)
+    const id = block?.id || `p:${i}`;
+    if (whole.has(id) && content.length && prev?.type !== 'pagebreak') content.push({ type: 'pagebreak' });
+    content.push(block);
+  });
+  return { ...spec, content };
+}
+
+/** Seitenzahl eines PDFs (Seitenobjekte /Type /Page) – für den Abgleich mit der Rechnung; 0, wenn unbekannt. */
+export function pdfPageCount(bytes) {
+  const text = new TextDecoder('latin1').decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+  const count = /\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)/.exec(text) || /\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages\b/.exec(text);
+  if (count) return Number(count[1]);
+  return (text.match(/\/Type\s*\/Page(?![s\w])/g) || []).length;
+}

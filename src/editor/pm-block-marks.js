@@ -1,7 +1,7 @@
 // ==================== MEHRERE BAUSTEINE MARKIEREN ====================
 //
 // Strg+Klick (Mac: ⌘) auf einen Baustein der obersten Ebene – z. B. eine Tabelle, ein Bild, einen
-// Kasten – nimmt ihn zur Markierung dazu oder wieder heraus; Umschalt/Strg an ⠿ am Rand ebenso,
+// Kasten – nimmt ihn zur Markierung dazu oder wieder heraus (schon der erste zeigt den Rahmen); Umschalt/Strg an ⠿ am Rand ebenso,
 // Umschalt+Klick an ⠿ markiert alles dazwischen. Die Markierung ist eine eigene Auswahl
 // (BlockSelection) mit einem Bereich je Baustein: Strg+C/X, Entf und Ziehen an ⠿ gelten damit für
 // alle zusammen (ProseMirror kopiert sel.content() und löscht über sel.replace()). Dazu Gruppieren:
@@ -39,7 +39,7 @@ export class BlockSelection extends Selection {
     this.positions = list;
   }
 
-  /** Nach einer Änderung: die Bausteine, die es noch gibt – einer allein wird eine gewöhnliche Auswahl. */
+  /** Nach einer Änderung: die Bausteine, die es noch gibt. */
   map(doc, mapping) {
     const ps = this.positions.map((p) => mapping.mapResult(p, 1)).filter((r) => !r.deleted).map((r) => r.pos).filter((p) => isTopBlock(doc, p));
     return blocksSelection(doc, ps) || TextSelection.near(doc.resolve(Math.min(mapping.map(this.from), doc.content.size)));
@@ -62,13 +62,10 @@ export class BlockSelection extends Selection {
 BlockSelection.prototype.visible = false;
 Selection.jsonID('lmBlocks', BlockSelection);
 
-/** Auswahl für diese Bausteine: keiner → null, einer → NodeSelection (bzw. Schreibmarke darin), mehrere → BlockSelection. */
+/** Markierung für diese Bausteine (auch nur einer – schon der erste Strg+Klick zeigt den Rahmen); keiner → null. */
 export function blocksSelection(doc, positions) {
-  const ps = [...new Set(positions)].filter((p) => isTopBlock(doc, p)).sort((a, b) => a - b);
-  if (!ps.length) return null;
-  if (ps.length > 1) return new BlockSelection(doc, ps);
-  const node = doc.nodeAt(ps[0]);
-  return NodeSelection.isSelectable(node) ? NodeSelection.create(doc, ps[0]) : TextSelection.near(doc.resolve(ps[0] + 1));
+  const ps = [...new Set(positions)].filter((p) => isTopBlock(doc, p));
+  return ps.length ? new BlockSelection(doc, ps) : null;
 }
 
 /** Bausteine der obersten Ebene, die gerade ausgewählt sind (BlockSelection oder ein gewählter Baustein). */
@@ -79,13 +76,8 @@ export function markedBlocks(state) {
   return [];
 }
 
-/** Ausgangspunkt fürs Dazunehmen: die Markierung, der gewählte Baustein oder der mit der Schreibmarke. */
-function basePositions(state) {
-  const marked = markedBlocks(state);
-  if (marked.length) return marked;
-  const top = topBlockAt(state.doc, state.selection.head);
-  return top === null ? [] : [top];
-}
+/** Ausgangspunkt fürs Dazunehmen: die Markierung bzw. der gewählte Baustein – nicht der mit der Schreibmarke. */
+const basePositions = (state) => markedBlocks(state);
 
 /** Strg+Klick: Baustein bei `pos` dazunehmen oder herausnehmen. */
 export function toggleBlock(state, pos) {

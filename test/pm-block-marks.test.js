@@ -5,7 +5,7 @@ import { describe, it, expect } from './expect.js';
 const { window, document } = parseHTML('<!doctype html><html><body></body></html>');
 globalThis.window ??= window;
 globalThis.document ??= document;
-const { Editor, PmNode, TextSelection } = await import('../src/vendor/tiptap/tiptap.mjs');
+const { Editor, PmNode, TextSelection, NodeSelection } = await import('../src/vendor/tiptap/tiptap.mjs');
 const { pmExtensions } = await import('../src/doc/pm-tiptap.js');
 const { specToPm, pmToSpec } = await import('../src/doc/pm-convert.js');
 const { BlockSelection, blocksSelection, toggleBlock, extendBlocks, groupTr, ungroupTr, markedBlocks, topBlockAt } = await import('../src/editor/pm-block-marks.js');
@@ -25,22 +25,26 @@ describe('Bausteine markieren', () => {
   const state = stateOf([table('A'), { type: 'text', text: 'Zwischen' }, table('B'), table('C')]);
   const [a, t, b, c] = tops(state);
 
-  it('Strg+Klick: gewählte Tabelle plus zweite → BlockSelection, nochmals → wieder heraus', () => {
-    const s1 = state.apply(state.tr.setSelection(blocksSelection(state.doc, [a])));
+  it('Strg+Klick: schon die erste Tabelle ist markiert, die zweite kommt dazu, nochmals → wieder heraus', () => {
+    const first = toggleBlock(state, a);
+    expect(first instanceof BlockSelection).toBe(true);
+    expect(first.positions).toEqual([a]);
+    const s1 = state.apply(state.tr.setSelection(first));
     const sel = toggleBlock(s1, b);
-    expect(sel instanceof BlockSelection).toBe(true);
     expect(sel.positions).toEqual([a, b]);
     const s2 = s1.apply(s1.tr.setSelection(sel));
     expect(markedBlocks(s2)).toEqual([a, b]);
-    const back = toggleBlock(s2, b);
-    expect(back instanceof BlockSelection).toBe(false);
-    expect(back.from).toBe(a);
+    expect(toggleBlock(s2, b).positions).toEqual([a]);
+    const s3 = s2.apply(s2.tr.setSelection(toggleBlock(s2, b)));
+    expect(toggleBlock(s3, a) instanceof BlockSelection).toBe(false);
   });
 
-  it('Schreibmarke im Text zählt als Ausgangspunkt', () => {
+  it('Schreibmarke im Text zählt nicht mit, ein gewählter Baustein (⠿) schon', () => {
     const s1 = state.apply(state.tr.setSelection(TextSelection.create(state.doc, t + 3)));
     expect(topBlockAt(s1.doc, s1.selection.head)).toBe(t);
-    expect(toggleBlock(s1, c).positions).toEqual([t, c]);
+    expect(toggleBlock(s1, c).positions).toEqual([c]);
+    const s2 = state.apply(state.tr.setSelection(NodeSelection.create(state.doc, a)));
+    expect(toggleBlock(s2, c).positions).toEqual([a, c]);
   });
 
   it('Umschalt an ⠿: alles dazwischen', () => {

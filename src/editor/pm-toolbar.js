@@ -645,11 +645,11 @@ export function mountTiptapSurface(box, host) {
     };
     const images = drawioAvailable() ? pm.imagesInSelection() : [];
     return [
-      { heading: `${n} Bausteine markiert` },
+      { heading: n === 1 ? '1 Baustein markiert' : `${n} Bausteine markiert` },
       { label: '⧉ Kopieren', hint: 'Strg+C', onClick: () => clip('copy') },
       { label: '✂ Ausschneiden', hint: 'Strg+X', onClick: () => clip('cut') },
       '-',
-      { label: '▥ Nebeneinander in 2 Spalten', onClick: () => pm.groupMarked('columns', 2) },
+      ...(n >= 2 ? [{ label: '▥ Nebeneinander in 2 Spalten', onClick: () => pm.groupMarked('columns', 2) }] : []),
       ...(n >= 3 ? [{ label: '▥ Nebeneinander in 3 Spalten', onClick: () => pm.groupMarked('columns', 3) }] : []),
       { label: '▭ In einen Kasten', onClick: () => pm.groupMarked('box') },
       ...(images.length > 1 ? [{
@@ -662,7 +662,7 @@ export function mountTiptapSurface(box, host) {
         },
       }] : []),
       '-',
-      { label: `🗑 ${n} Bausteine entfernen`, hint: 'Entf', danger: true, onClick: () => pm.deleteMarked() },
+      { label: n === 1 ? '🗑 Baustein entfernen' : `🗑 ${n} Bausteine entfernen`, hint: 'Entf', danger: true, onClick: () => pm.deleteMarked() },
     ];
   };
   el.addEventListener('contextmenu', (e) => {

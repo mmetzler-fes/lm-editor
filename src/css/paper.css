@@ -59,3 +59,4 @@
 /* Die Tabelle scrollt sonst seitlich und schnitte den Seitenwechsel auf ihre Breite zu. */
 .lm-paper .ds-table-wrap:has(.ds-pagehead-row) { overflow: visible; }
 .ink-print-sheet .ds-pagehead, .ink-print-sheet .ds-pagehead-row { display: none; }
+.lm-paper .ds-pagehead-note { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; color: #64748b; font: 9pt/1.4 system-ui, sans-serif; }

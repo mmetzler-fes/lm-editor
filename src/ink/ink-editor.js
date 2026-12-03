@@ -8,7 +8,7 @@ import { svgEl, itemSvg, fieldSvg, shapeSvg, imageSvg, inkSvgFor, inkSvgBox, fie
 import { isRich, richHtml, richHasFormula, mergeParagraphs, PX_PT as RICH_PX_PT } from './ink-rich.js';
 import { pasteToSpec } from '../doc/paste.js';
 import { askTable } from '../editor/block-dialog.js';
-import { markPageBreaks, setPageHeads } from '../doc/page-breaks.js';
+import { markPageBreaks, setPageHeads, setPageHeadNote } from '../doc/page-breaks.js';
 import {
   FILL_COLORS, DASHES, SHAPE_WIDTHS, usesPoints, shapeCorners, rotateHandle, resizedShape, rotatedShape,
   normalizedAngle, toPolygon, shapeFromDrag, shapeCenter, shapeBox, isClosed, SHAPE_TEXT_SIZE, rotatePoint,
@@ -1680,7 +1680,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     const page = pages[0];
     const v = paperView;
     // Seiten wie im Druck: an jedem Seitenwechsel Lücke und Kopfzeile der Vorlage (mit „Seite n/N“).
-    try { markPageBreaks(v.el, { landscape: !!paper.landscape, bodyCm: pageBodyCm(paper.page), pages: { src: pageHeadSrc } }); } catch (_) { /* nur Anzeige */ }
+    try { markPageBreaks(v.el, { landscape: !!paper.landscape, bodyCm: pageBodyCm(paper.page), pages: { src: pageHeadSrc, note: () => (headOn && paper?.headerPdf ? pageHeadNote : '') } }); } catch (_) { /* nur Anzeige */ }
     page.w = v.el.offsetWidth * PX_PT;
     page.h = v.el.offsetHeight * PX_PT;
     for (const svg of [page.svg, page.top]) svg.setAttribute('viewBox', `0 0 ${page.w} ${page.h}`);
@@ -4480,12 +4480,18 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   // Kopfzeilen je Seite: ein Blatt mit so vielen leeren Seiten wie das Dokument, je Seite ihr Streifen.
   let pageHeads = { n: 0, list: null, want: 0 };
   let pageHeadTimer = 0;
+  let pageHeadNote = 'Kopfzeile wird geladen …';
+  const notePageHeads = (text) => {
+    pageHeadNote = text;
+    if (paperView?.el?.isConnected) setPageHeadNote(paperView.el, text);
+  };
   /** Bild der Kopfzeile von Seite i (bei n Seiten) – fehlt es noch, wird es geholt. */
   function pageHeadSrc(i, n) {
     if (!headOn || !paper?.headerPdf) return null;
     if (pageHeads.n === n && pageHeads.list) return pageHeads.list[i]?.src || null;
     if (pageHeads.want !== n) {
       pageHeads.want = n;
+      pageHeadNote = 'Kopfzeile wird geladen …';
       clearTimeout(pageHeadTimer);
       pageHeadTimer = setTimeout(() => void loadPageHeads(n), 400);
     }
@@ -4498,10 +4504,10 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       if (pageHeads.want !== n) return;
       pageHeads = { n, list, want: n };
       if (paperView?.el?.isConnected) setPageHeads(paperView.el, (i) => list[i]?.src || null);
-      if (list.length < n) status(`Kopfzeilen: nur ${list.length} von ${n} Seiten erzeugt.`);
+      notePageHeads(list.length < n ? `Kopfzeile fehlt: Die Vorlage ergab nur ${list.length} von ${n} Seiten.` : '');
     } catch (err) {
-      // Nur Ansicht – aber sagen, warum die Kopfzeilen fehlen.
-      if (pageHeads.want === n) status(`Kopfzeilen der Seiten: ${err.message || err}`);
+      // Nur Ansicht – aber auf der Seite sagen, warum die Kopfzeile fehlt.
+      if (pageHeads.want === n) notePageHeads(`Kopfzeile fehlt: ${err.message || err}`);
     }
   }
 

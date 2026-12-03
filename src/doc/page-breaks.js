@@ -181,7 +181,18 @@ export function markPageBreaks(sheet, { landscape = false, bodyCm = 0, pages = n
   sheet.dataset.breakPages = [...docEl.querySelectorAll(MANUAL)].map((el) => pageOf.get(el) || '').join(',');
   const count = all.length + 1;
   if (pages?.src) setPageHeads(sheet, (i) => pages.src(i, count));
+  if (pages?.note) setPageHeadNote(sheet, pages.note());
   return count;
+}
+
+/** Hinweis im Kopfbereich der Seiten ohne Bild (z. B. „Kopfzeile wird geladen …“ oder warum sie fehlt); leer = keiner. */
+export function setPageHeadNote(sheet, text) {
+  sheet.querySelectorAll('.ds-pagehead-top').forEach((box) => {
+    let note = box.querySelector('.ds-pagehead-note');
+    if (!text || box.querySelector('img')) { note?.remove(); return; }
+    if (!note) { note = document.createElement('span'); note.className = 'ds-pagehead-note'; box.appendChild(note); }
+    note.textContent = text;
+  });
 }
 
 /** Bilder der Kopfzeilen setzen: `src(i)` für Seite i (0 = erste; ihr Kopf: ein Element mit data-head-page="0" oben im Blatt, falls vorhanden). */
@@ -190,6 +201,7 @@ export function setPageHeads(sheet, src) {
     const url = src(Number(box.dataset.headPage));
     let img = box.querySelector('img');
     if (!url) { img?.remove(); return; }
+    box.querySelector('.ds-pagehead-note')?.remove();
     if (!img) { img = document.createElement('img'); img.alt = ''; box.appendChild(img); }
     if (img.getAttribute('src') !== url) img.src = url;
   });

@@ -63,6 +63,7 @@ const CORE = [
   'src/apps/lm-bridge.js',
   'src/editor/pm-editor.js',
   'src/editor/pm-gutter.js',
+  'src/editor/pm-block-marks.js',
   'src/editor/pm-ids.js',
   'src/editor/pm-delete.js',
   'src/editor/table-split.js',

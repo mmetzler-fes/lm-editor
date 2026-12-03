@@ -634,9 +634,47 @@ export function mountTiptapSurface(box, host) {
       '-',
     ];
   };
+  /** Menü für mehrere markierte Bausteine (pm-block-marks.js): Zwischenablage, Gruppieren, Entfernen. */
+  const marksMenu = (n) => {
+    const clip = (kind) => {
+      pm.editor.view.focus();
+      // Kopiert über die Auswahl wie Strg+C/X; manche Browser lassen das aus dem Menü nicht zu.
+      let ok = false;
+      try { ok = document.execCommand(kind); } catch (_) { ok = false; }
+      if (!ok) host.status?.(`Bitte ${kind === 'copy' ? 'Strg+C' : 'Strg+X'} drücken – die Markierung bleibt.`);
+    };
+    const images = drawioAvailable() ? pm.imagesInSelection() : [];
+    return [
+      { heading: `${n} Bausteine markiert` },
+      { label: '⧉ Kopieren', hint: 'Strg+C', onClick: () => clip('copy') },
+      { label: '✂ Ausschneiden', hint: 'Strg+X', onClick: () => clip('cut') },
+      '-',
+      { label: '▥ Nebeneinander in 2 Spalten', onClick: () => pm.groupMarked('columns', 2) },
+      ...(n >= 3 ? [{ label: '▥ Nebeneinander in 3 Spalten', onClick: () => pm.groupMarked('columns', 3) }] : []),
+      { label: '▭ In einen Kasten', onClick: () => pm.groupMarked('box') },
+      ...(images.length > 1 ? [{
+        label: `📐 ${images.length} markierte Bilder in draw.io übereinanderlegen …`,
+        onClick: async () => {
+          const next = await drawioToBlock(images.map((i) => i.block), { page: drawioPage() });
+          if (!next) return;
+          const ok = pm.replaceImages(images, { type: 'image', ...next });
+          if (!ok) host.status?.('📐 Das Dokument hat sich inzwischen geändert – die Grafik bitte noch einmal übereinanderlegen.');
+        },
+      }] : []),
+      '-',
+      { label: `🗑 ${n} Bausteine entfernen`, hint: 'Entf', danger: true, onClick: () => pm.deleteMarked() },
+    ];
+  };
   el.addEventListener('contextmenu', (e) => {
     if (e.shiftKey) return; // Menü des Browsers
     e.preventDefault();
+    // Mehrere Bausteine markiert (Strg+Klick, ⠿) und in einen davon geklickt: eigenes Menü, Markierung bleibt.
+    const top = pm.blockAt(e.clientX, e.clientY);
+    const marked0 = pm.markedBlocks();
+    if (pm.multiMarked() && top && marked0.includes(top.pos)) {
+      showContextMenu(e.clientX, e.clientY, [...marksMenu(marked0.length), '-', ...insertMenu(host.insertEntries(pm))]);
+      return;
+    }
     const atom = e.target.closest?.('[data-pm-atom]');
     const head = !atom && e.target.closest?.('[data-pm="heading"]');
     // Markierung über mehrere Bilder (mit der Maus aufgezogen): bleibt, auch beim Rechtsklick auf ein Bild darin.
@@ -683,6 +721,10 @@ export function mountTiptapSurface(box, host) {
         { label: `¶ Absatz nach ${innerName === 'Baustein' ? 'dem Baustein' : `„${innerName}“`}`, onClick: () => pm.paragraphBeside(inner, true) },
         { label: `🗑 ${innerName} entfernen`, danger: true, onClick: () => pm.removeBlock(inner) },
       ] : []),
+      ...(under && ['box', 'columns'].includes(under.node.type.name) ? [{
+        label: under.node.type.name === 'box' ? '⊟ Kasten auflösen' : '⊟ Spalten auflösen',
+        onClick: () => pm.ungroup(under.pos),
+      }] : []),
       ...(under ? [{ label: `🗑 ${BLOCK_NAMES[under.node.type.name] || 'Baustein'} entfernen`, danger: true, onClick: () => pm.removeBlock(under) }] : []),
       '-', ...insertMenu(host.insertEntries(pm)),
     ];

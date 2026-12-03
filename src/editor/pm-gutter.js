@@ -7,6 +7,7 @@
 // Schreibmarke mit ➕ in der Leiste.
 
 import { NodeSelection } from '../vendor/tiptap/tiptap.mjs';
+import { BlockSelection, toggleBlock, extendBlocks } from './pm-block-marks.js';
 
 const GUTTER_PX = 46; // Abstand der Leiste links vom Text
 
@@ -24,7 +25,7 @@ export function mountBlockGutter(scroller, pm, openMenu) {
   const grip = document.createElement('span');
   grip.className = 'ds-pm-grip';
   grip.textContent = '⠿';
-  grip.title = 'Ziehen: Baustein verschieben · Antippen: Baustein wählen';
+  grip.title = 'Ziehen: Baustein verschieben · Antippen: Baustein wählen · Strg+Klick: dazunehmen · Umschalt+Klick: alles bis hier';
   grip.draggable = true;
   const plus = document.createElement('button');
   plus.type = 'button';
@@ -111,16 +112,26 @@ export function mountBlockGutter(scroller, pm, openMenu) {
   });
 
   grip.addEventListener('mousedown', (e) => e.stopPropagation());
-  grip.addEventListener('click', () => {
-    if (!cur || !NodeSelection.isSelectable(cur.node)) return;
+  grip.addEventListener('click', (e) => {
+    if (!cur) return;
+    // Strg (Mac: ⌘): dazunehmen/herausnehmen, Umschalt: alles vom ersten markierten bis hier (pm-block-marks.js).
+    const multi = e.ctrlKey || e.metaKey ? toggleBlock(view.state, cur.pos) : e.shiftKey ? extendBlocks(view.state, cur.pos) : null;
+    if (multi) {
+      view.dispatch(view.state.tr.setSelection(multi));
+      view.focus();
+      return;
+    }
+    if (!NodeSelection.isSelectable(cur.node)) return;
     view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, cur.pos)));
     view.focus();
   });
   // Ziehen wie bei einem gewählten Baustein: ProseMirror verschiebt beim Loslassen (drop).
   grip.addEventListener('dragstart', (e) => {
     if (!cur || !NodeSelection.isSelectable(cur.node)) { e.preventDefault(); return; }
-    const sel = NodeSelection.create(view.state.doc, cur.pos);
-    view.dispatch(view.state.tr.setSelection(sel));
+    // Gehört der Baustein zu einer Markierung aus mehreren: alle zusammen ziehen (beim Ablegen löscht sel.replace sie).
+    const old = view.state.selection;
+    const sel = old instanceof BlockSelection && old.positions.includes(cur.pos) ? old : NodeSelection.create(view.state.doc, cur.pos);
+    if (sel !== old) view.dispatch(view.state.tr.setSelection(sel));
     const slice = view.state.selection.content();
     dragging = true;
     e.dataTransfer.clearData();

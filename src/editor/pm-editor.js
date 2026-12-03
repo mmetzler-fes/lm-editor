@@ -21,6 +21,7 @@ import { deleteInLine } from './pm-delete.js';
 import { splitTableCell } from './table-split.js';
 import { linkPlan } from './pm-link.js';
 import { penSelects } from '../util/dom.js';
+import { BlockMarks, BlockSelection, groupTr, ungroupTr, markedBlocks } from './pm-block-marks.js';
 
 const ATOMS = ['image', 'group', 'formula', 'karo', 'spacer', 'pagebreak', 'toc', 'quiz', 'lab', 'rawBlock'];
 const BAR = [['up', '↑', 'Nach oben'], ['down', '↓', 'Nach unten'], ['dup', '⧉', 'Verdoppeln'], ['edit', '✏️', 'Bearbeiten'], ['del', '✕', 'Entfernen']];
@@ -174,7 +175,8 @@ const ImageMarks = Extension.create({
             const marks = markKey.getState(view.state) || [];
             const multi = event.shiftKey || event.ctrlKey || event.metaKey;
             const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
-            const nodePos = at && at.inside >= 0 && isImage(view.state.doc, at.inside) ? at.inside : null;
+            // Bilder der obersten Ebene markiert BlockMarks (pm-block-marks.js) – zusammen mit Tabellen usw.
+            const nodePos = at && at.inside >= 0 && isImage(view.state.doc, at.inside) && view.state.doc.resolve(at.inside).depth > 0 ? at.inside : null;
             if (!multi || nodePos === null) {
               if (marks.length && !multi) view.dispatch(view.state.tr.setMeta(markKey, []));
               return false;
@@ -208,7 +210,8 @@ const imageMarks = (state) => markKey.getState(state) || [];
 const Basics = Extension.create({
   name: 'basics',
   addProseMirrorPlugins() {
-    return [history(), gapCursor(), dropCursor({ color: 'var(--accent, #2563eb)' }), tableEditing()];
+    // allowTableNodeSelection: ⠿ bzw. ein Klick auf den Rand wählt die Tabelle als Ganzes (Rahmen, Entf löscht sie) – sonst würde daraus eine Zellauswahl.
+    return [history(), gapCursor(), dropCursor({ color: 'var(--accent, #2563eb)' }), tableEditing({ allowTableNodeSelection: true })];
   },
   addKeyboardShortcuts() {
     const mark = (name) => () => this.editor.commands.toggleMark(name);
@@ -1046,6 +1049,7 @@ export function createPmEditor(element, spec, host = {}) {
       BlockIds,
       Basics,
       HeadingNumbers,
+      BlockMarks.configure({ onMark: (tr) => tr.setMeta(markKey, []) }),
       ImageMarks,
     ],
     editorProps: {
@@ -1470,7 +1474,7 @@ export function createPmEditor(element, spec, host = {}) {
     placeAt(x, y) {
       const { view, state } = editor;
       const at = view.posAtCoords({ left: x, top: y });
-      if (!at || (at.pos >= state.selection.from && at.pos <= state.selection.to && !state.selection.empty)) return;
+      if (!at || (at.pos >= state.selection.from && at.pos <= state.selection.to && !state.selection.empty && !(state.selection instanceof BlockSelection))) return;
       view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(at.pos))));
     },
     /** Rechtsklick auf eine Überschrift: Schreibmarke an die Maus, wenn sie im Titel landet, sonst an dessen Ende. */
@@ -1602,6 +1606,10 @@ export function createPmEditor(element, spec, host = {}) {
       // Mit Umschalt/Strg+Klick markierte Bilder gehen vor.
       const marks = imageMarks(editor.state);
       if (marks.length) return marks.map((pos) => ({ pos, size: doc.nodeAt(pos).nodeSize, block: blockOfNode(doc.nodeAt(pos)) }));
+      if (selection instanceof BlockSelection) {
+        return selection.positions.filter((pos) => doc.nodeAt(pos).type.name === 'image')
+          .map((pos) => ({ pos, size: doc.nodeAt(pos).nodeSize, block: blockOfNode(doc.nodeAt(pos)) }));
+      }
       if (selection.empty || selection instanceof NodeSelection) return [];
       const out = [];
       doc.nodesBetween(selection.from, selection.to, (node, pos) => {
@@ -1615,6 +1623,7 @@ export function createPmEditor(element, spec, host = {}) {
     inSelection(pos) {
       const { selection } = editor.state;
       if (imageMarks(editor.state).includes(pos)) return true;
+      if (selection instanceof BlockSelection) return selection.ranges.some((r) => pos >= r.$from.pos && pos < r.$to.pos);
       return !selection.empty && !(selection instanceof NodeSelection) && pos >= selection.from && pos < selection.to;
     },
     /** Mehrere Bilder (aus imagesInSelection) durch einen Baustein an der Stelle des ersten ersetzen, die übrigen entfernen. */
@@ -1677,6 +1686,34 @@ export function createPmEditor(element, spec, host = {}) {
       if (!(selection instanceof NodeSelection) || selection.node.isInline) return null;
       const pos = selection.from;
       return { block: blockOfNode(selection.node), apply: applyAt(editor, () => pos) };
+    },
+    /** Markierte Bausteine der obersten Ebene (Strg+Klick, ⠿): Stellen, aufsteigend – auch ein einzeln gewählter. */
+    markedBlocks: () => markedBlocks(editor.state),
+    /** Mehrere markiert (BlockSelection)? */
+    multiMarked: () => editor.state.selection instanceof BlockSelection,
+    /** Markierte Bausteine nebeneinander in Spalten (kind 'columns', cols) oder in einen Kasten ('box'). */
+    groupMarked(kind, cols = 2) {
+      const tr = groupTr(editor.state, markedBlocks(editor.state), kind, cols);
+      if (!tr) return false;
+      editor.view.dispatch(tr.scrollIntoView());
+      editor.view.focus();
+      return true;
+    },
+    /** Kasten bzw. Spalten bei `pos` auflösen. */
+    ungroup(pos) {
+      const tr = ungroupTr(editor.state, pos);
+      if (!tr) return false;
+      editor.view.dispatch(tr.scrollIntoView());
+      editor.view.focus();
+      return true;
+    },
+    /** Markierte Bausteine löschen. */
+    deleteMarked() {
+      const { state, view } = editor;
+      if (!markedBlocks(state).length) return false;
+      view.dispatch(state.tr.deleteSelection().scrollIntoView());
+      view.focus();
+      return true;
     },
     move: (dir) => moveBlock(editor, dir),
     duplicate: () => duplicate(editor),

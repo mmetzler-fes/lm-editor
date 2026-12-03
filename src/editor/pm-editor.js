@@ -486,7 +486,7 @@ function atomView(host) {
         dom.classList.remove('ds-widget-selected');
         bar?.remove();
         bar = null;
-        dom.querySelectorAll('.ds-karo-grip').forEach((g) => g.remove());
+        dom.querySelectorAll('.ds-karo-grip, .ds-img-grips').forEach((g) => g.remove());
       },
       // Im laufenden Quiz bedient man das Quiz – ProseMirror wählt und zieht dort nicht.
       stopEvent: (e) => !!e.target.closest?.('.ds-wbar, .ds-karo-grip, .ds-quiz-slot, .ds-quiz-tools, .ds-quiz-size'),
@@ -498,6 +498,7 @@ function atomView(host) {
 
 /** Schreibfeld ziehen: rechter Rand = Breite, unterer Rand = Höhe, im 0,5-cm-Raster. */
 function addGrips(dom, node, editor, getPos, host) {
+  if (node.type.name === 'image') { addImageGrips(dom, node, editor, getPos, host); return; }
   const karo = dom.querySelector('.ds-karo');
   if (node.type.name !== 'karo' || !karo || dom.querySelector('.ds-karo-grip')) return;
   for (const [dir, title] of [['e', 'Breite ziehen'], ['s', 'Höhe ziehen'], ['se', 'Breite und Höhe ziehen']]) {
@@ -539,6 +540,77 @@ function addGrips(dom, node, editor, getPos, host) {
         // Bis zum rechten Rand gezogen heißt „ganze Breite“: Das Feld folgt der Vorlage.
         const full = host.fullWidthCm?.() ?? 16.5;
         const attrs = { ...node.attrs, lines: Math.max(1, Math.min(60, Math.round(height * 2))), width: width && width < full ? `${width}cm` : null };
+        const pos = getPos();
+        editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, null, attrs));
+        editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)));
+      };
+      grip.addEventListener('pointermove', move);
+      grip.addEventListener('pointerup', up);
+      grip.addEventListener('pointercancel', up);
+    });
+  }
+}
+
+/**
+ * Gewähltes Bild: Anfasser an den vier Ecken – Ziehen ändert die Größe im Seitenverhältnis (Breite in cm,
+ * auf 0,1 cm gerundet). So lässt sich ein Bild kleiner setzen, etwa damit eine Seite weniger nötig ist.
+ */
+function addImageGrips(dom, node, editor, getPos, host) {
+  const img = dom.querySelector('img');
+  if (!img || dom.querySelector('.ds-img-grips')) return;
+  const box = document.createElement('div');
+  box.className = 'ds-img-grips';
+  box.contentEditable = 'false';
+  dom.appendChild(box);
+  const place = () => {
+    const d = dom.getBoundingClientRect();
+    const r = img.getBoundingClientRect();
+    const z = d.width / (dom.offsetWidth || 1) || 1; // Zoom der Fläche
+    Object.assign(box.style, { left: `${(r.left - d.left) / z}px`, top: `${(r.top - d.top) / z}px`, width: `${r.width / z}px`, height: `${r.height / z}px` });
+  };
+  if (img.complete) place(); else img.addEventListener('load', place, { once: true });
+  const size = Object.assign(document.createElement('span'), { className: 'ds-img-size' });
+  for (const dir of ['nw', 'ne', 'sw', 'se']) {
+    const grip = document.createElement('span');
+    grip.className = `ds-img-grip ds-img-grip-${dir}`;
+    grip.title = 'Ziehen: Bild größer oder kleiner (Seitenverhältnis bleibt)';
+    box.appendChild(grip);
+    grip.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      place();
+      const r0 = img.getBoundingClientRect();
+      const pxPerCm = r0.width / ((img.offsetWidth || 1) / (96 / 2.54)); // Bildschirm-px je cm, mit Zoom
+      const w0 = r0.width / pxPerCm;
+      const ratio = r0.height / (r0.width || 1);
+      const full = host.fullWidthCm?.() ?? 16.5;
+      const sx = dir.includes('e') ? 1 : -1;
+      const sy = dir.includes('s') ? 1 : -1;
+      let w = w0;
+      const show = () => { size.textContent = `${String(w.toFixed(1)).replace('.', ',')} × ${String((w * ratio).toFixed(1)).replace('.', ',')} cm`; };
+      box.appendChild(size);
+      show();
+      grip.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        const byX = sx * (ev.clientX - e.clientX) / pxPerCm;
+        const byY = sy * (ev.clientY - e.clientY) / pxPerCm / (ratio || 1);
+        const d = Math.abs(byX) >= Math.abs(byY) ? byX : byY;
+        w = Math.max(1, Math.min(full, Math.round((w0 + d) * 10) / 10));
+        img.style.width = `${w}cm`;
+        img.style.height = 'auto';
+        place();
+        show();
+      };
+      const up = () => {
+        grip.removeEventListener('pointermove', move);
+        grip.removeEventListener('pointerup', up);
+        grip.removeEventListener('pointercancel', up);
+        size.remove();
+        if (Math.abs(w - w0) < 0.05) return;
+        const attrs = { ...node.attrs, width: `${w}cm` };
+        // Feste Höhe (zugeschnitten oder verzerrt): im selben Verhältnis mit
+        const h = /^([\d.]+)cm$/.exec(String(node.attrs.height || ''));
+        if (h) attrs.height = `${Math.round(Number(h[1]) * (w / w0) * 10) / 10}cm`;
         const pos = getPos();
         editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, null, attrs));
         editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)));

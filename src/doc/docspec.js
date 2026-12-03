@@ -1197,7 +1197,10 @@ export function tableRowAttr(block, r) {
 }
 
 function cellHtml(tag, c, ctx = null) {
-  if (isText(c)) return `<${tag}>${richText(c)}</${tag}>`;
+  if (isText(c)) {
+    const u = uniformSize(c); // ganze Zelle in einer Größe: Zeilenhöhe wie im Druck (siehe paragraphs)
+    return u ? `<${tag} style="font-size:${u.size}pt">${richText(u.text)}</${tag}>` : `<${tag}>${richText(c)}</${tag}>`;
+  }
   const cellCss = [CELL_ALIGNS.includes(c?.align) ? `text-align:${c.align}` : '', CELL_VALIGNS.includes(c?.valign) ? `vertical-align:${c.valign}` : '', CELL_BACKGROUNDS[c?.background] ? `background:${CELL_BACKGROUNDS[c.background]}` : ''].filter(Boolean).join(';');
   const alignAttr = cellCss ? ` style="${cellCss}"` : '';
   const span = (name, v) => (Number.isInteger(v) && v > 1 && v <= 20 ? ` ${name}="${v}"` : '');
@@ -1317,7 +1320,71 @@ export function headingNumber(type, c) {
 }
 
 function paragraphs(text, cls = 'ds-text') {
-  return String(text).split('\n\n').map((p) => `<p class="${cls}">${richText(p.trim())}</p>`).join('');
+  return String(text).split('\n\n').map((p) => {
+    const u = uniformSize(p.trim());
+    return u ? `<p class="${cls}" style="font-size:${u.size}pt">${richText(u.text)}</p>` : `<p class="${cls}">${richText(p.trim())}</p>`;
+  }).join('');
+}
+
+/**
+ * Steht der ganze Absatz in einer Schriftgröße (`[…]{8pt} […]{8pt}`), gehört die Größe an den Absatz:
+ * Der Browser hält sonst die Zeilenhöhe der Grundschrift ein (11 pt), LibreOffice richtet sie nach der
+ * Schrift im Absatz – Tabellen mit kleiner Schrift würden am Bildschirm deutlich höher als im Druck.
+ * Ergebnis: { size, text } mit dem Text ohne die Größenangaben, sonst null.
+ */
+/**
+ * Höhe eines Schreibfelds wie im Druck (make_worksheet.py karo_table): Karo und leere Felder je Zeile
+ * 0,5 cm; Linien in Zeilen zu 1 cm, deren Zahl wie in Python gerundet wird (2,5 → 2, 3,5 → 4).
+ */
+export function karoHeightCm(lines, pattern) {
+  if (pattern !== 'linien') return lines * 0.5;
+  const x = lines / 2;
+  const f = Math.floor(x);
+  const rows = x - f === 0.5 ? (f % 2 === 0 ? f : f + 1) : Math.round(x);
+  return Math.max(1, rows) * 1;
+}
+
+export function uniformSize(text) {
+  const src = String(text ?? '');
+  let i = 0;
+  let size = 0;
+  let out = '';
+  const skipSpace = () => {
+    const start = i;
+    while (i < src.length) {
+      if (/\s/.test(src[i])) i++;
+      else if (src[i] === '\\' && src[i + 1] === '\n') i += 2;
+      else break;
+    }
+    out += src.slice(start, i);
+  };
+  skipSpace();
+  if (i >= src.length) return null;
+  while (i < src.length) {
+    if (src[i] !== '[') return null;
+    let depth = 0;
+    let j = i;
+    for (; j < src.length; j++) {
+      if (src[j] === '\\') { j++; continue; }
+      if (src[j] === '[') depth++;
+      else if (src[j] === ']' && --depth === 0) break;
+    }
+    if (j >= src.length || src[j + 1] !== '{') return null;
+    const close = src.indexOf('}', j + 2);
+    if (close < 0) return null;
+    const content = src.slice(i + 1, j);
+    const spec = src.slice(j + 2, close);
+    const parts = spec.split(',');
+    const pt = parts.find((x) => /^\d{1,2}pt$/.test(x));
+    const n = pt ? Number(pt.slice(0, -2)) : 0;
+    if (!n || !FONT_SIZES.includes(n) || (size && n !== size)) return null;
+    size = n;
+    const rest = parts.filter((x) => x !== pt).join(',');
+    out += rest ? `[${content}]{${rest}}` : content;
+    i = close + 1;
+    skipSpace();
+  }
+  return size ? { size, text: out } : null;
 }
 
 function renderBlockHtml(block, ctx) {
@@ -1440,7 +1507,7 @@ function renderBlockHtml(block, ctx) {
       // Klassen ds-karo-linien, ds-karo-leer, ds-karo-frei (ausgeschrieben, damit tools/extract-css.mjs sie findet)
       const pattern = KARO_PATTERNS.includes(block.pattern) && block.pattern !== 'karo' ? ` ds-karo-${block.pattern}` : '';
       // Mit Breite auch über 16,5 cm (Querformat) – aber nie breiter als das Blatt, auf dem es steht.
-      return `<div class="ds-karo${pattern}" style="height:${lines * 0.5}cm${width ? `;width:${width}cm;max-width:100%` : ''}" aria-hidden="true"></div>`;
+      return `<div class="ds-karo${pattern}" style="height:${karoHeightCm(lines, block.pattern)}cm${width ? `;width:${width}cm;max-width:100%` : ''}" aria-hidden="true"></div>`;
     }
     case 'toc':
       return tocHtml(block, ctx.spec);

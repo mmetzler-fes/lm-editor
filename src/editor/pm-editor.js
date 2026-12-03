@@ -9,7 +9,7 @@ import {
   history, undo, redo, gapCursor, dropCursor, tableEditing, goToNextCell, isInTable,
   addRowBefore, addRowAfter, addColumnBefore, addColumnAfter, deleteRow, deleteColumn, deleteTable, mergeCells, splitCell, TableMap, CellSelection,
 } from '../vendor/tiptap/tiptap.mjs';
-import { KARO_MAX_WIDTH_CM, INLINE_MATH_SOURCE, latexToMathml, tableLineStyle, TEXT_WIDTH_CM, equalWidths, parseSlashCommand, parseUnicodeEscape, headingNumber, tocHtml } from '../doc/docspec.js';
+import { KARO_MAX_WIDTH_CM, karoHeightCm, INLINE_MATH_SOURCE, latexToMathml, tableLineStyle, TEXT_WIDTH_CM, equalWidths, parseSlashCommand, parseUnicodeEscape, headingNumber, tocHtml } from '../doc/docspec.js';
 import { widgetHtml } from '../doc/docspec-html.js';
 import { isInlinePaste, pasteToSpec } from '../doc/paste.js';
 import { LOCAL_IMG, replaceLocalImages, drawWmf } from '../doc/rtf-images.js';
@@ -510,7 +510,7 @@ function addGrips(dom, node, editor, getPos, host) {
       e.stopPropagation();
       const lines = Number.isInteger(node.attrs.lines) ? node.attrs.lines : 4;
       const box = karo.getBoundingClientRect();
-      const pxPerCm = box.height / (lines * 0.5);
+      const pxPerCm = box.height / karoHeightCm(lines, node.attrs.pattern);
       const step = (px) => Math.round((px / pxPerCm) * 2) / 2;
       let width = node.attrs.width ? step(box.width) : null;
       let height = lines * 0.5;

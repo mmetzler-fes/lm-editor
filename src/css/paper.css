@@ -48,3 +48,19 @@
 .ds-pm-gplus:hover { background: #2563eb; border-color: #2563eb; color: #fff; }
 .ds-pm-gline { position: absolute; z-index: 4; height: 0; border-top: 2px solid #2563eb; pointer-events: none; margin-top: -1px; }
 @media print { .ds-pm-gutter, .ds-pm-gline { display: none !important; } }
+
+/* Blatt wie im Druck (page-layout.js applyMeasuredStyles): Text und Überschriften mit den am Probeblatt
+   der Vorlage gemessenen Maßen; Abstände als Innenabstand, damit sie sich wie in LibreOffice addieren. */
+.lm-paper.lm-measured .docspec p.ds-text { font-size: var(--lm-text-pt); line-height: var(--lm-text-line); margin: 0; padding: var(--lm-text-above) 0 var(--lm-text-below); }
+.lm-paper.lm-measured .docspec .ds-section, .lm-paper.lm-measured .docspec h2.ds-plain { font-size: var(--lm-h1-pt); line-height: var(--lm-h1-line); font-weight: var(--lm-h1-weight); margin: 0; padding: var(--lm-h1-above) 0 var(--lm-h1-below); }
+.lm-paper.lm-measured .docspec .ds-task, .lm-paper.lm-measured .docspec h3.ds-plain { font-size: var(--lm-h2-pt); line-height: var(--lm-h2-line); font-weight: var(--lm-h2-weight); margin: 0; padding: var(--lm-h2-above) 0 var(--lm-h2-below); }
+.lm-paper.lm-measured .docspec .ds-subtask, .lm-paper.lm-measured .docspec h4.ds-plain { font-size: var(--lm-h3-pt); line-height: var(--lm-h3-line); font-weight: var(--lm-h3-weight); margin: 0; padding: var(--lm-h3-above) 0 var(--lm-h3-below); }
+/* Schreibfelder: Abstand wie die Tabelle im Druck (gemessen, --lm-karo-gap je Seite). Neben einer Überschrift
+   zählt im Druck nur der größere der beiden Abstände – darum dort nur, was über den der Überschrift hinausgeht. */
+.lm-paper.lm-measured .docspec .ds-karo { margin: var(--lm-karo-gap, 0.2cm) 0; }
+.lm-paper.lm-measured .docspec .ds-b:has(> h2.ds-heading) + .ds-b > .ds-karo:first-child { margin-top: max(0cm, calc(var(--lm-karo-gap, 0.2cm) - var(--lm-h1-below))); }
+.lm-paper.lm-measured .docspec .ds-b:has(> h3.ds-heading) + .ds-b > .ds-karo:first-child { margin-top: max(0cm, calc(var(--lm-karo-gap, 0.2cm) - var(--lm-h2-below))); }
+.lm-paper.lm-measured .docspec .ds-b:has(> h4.ds-heading) + .ds-b > .ds-karo:first-child { margin-top: max(0cm, calc(var(--lm-karo-gap, 0.2cm) - var(--lm-h3-below))); }
+.lm-paper.lm-measured .docspec .ds-b:has(+ .ds-b > h2.ds-heading) > .ds-karo:last-child { margin-bottom: max(0cm, calc(var(--lm-karo-gap, 0.2cm) - var(--lm-h1-above))); }
+.lm-paper.lm-measured .docspec .ds-b:has(+ .ds-b > h3.ds-heading) > .ds-karo:last-child { margin-bottom: max(0cm, calc(var(--lm-karo-gap, 0.2cm) - var(--lm-h2-above))); }
+.lm-paper.lm-measured .docspec .ds-b:has(+ .ds-b > h4.ds-heading) > .ds-karo:last-child { margin-bottom: max(0cm, calc(var(--lm-karo-gap, 0.2cm) - var(--lm-h3-above))); }

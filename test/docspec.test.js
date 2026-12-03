@@ -500,3 +500,19 @@ describe('Inhaltsverzeichnis (toc)', () => {
     expect(ds.validateDocSpec({ content: [{ type: 'toc', levels: 3, title: '' }] })).toEqual([]);
   });
 });
+
+describe('Wie im Druck: Schriftgröße am Absatz, Höhe der Schreibfelder', async () => {
+  const { uniformSize, karoHeightCm, renderDocSpecHtml } = await import('../src/doc/docspec.js');
+  it('ganzer Absatz in einer Größe → Größe am Absatz, sonst nicht', () => {
+    expect(uniformSize('[a b]{8pt} [c]{8pt}')).toEqual({ size: 8, text: 'a b c' });
+    expect(uniformSize('[x]{blau,12pt}')).toEqual({ size: 12, text: '[x]{blau}' });
+    expect(uniformSize('[a]{8pt} b')).toBe(null);
+    expect(uniformSize('[a]{8pt} [b]{9pt}')).toBe(null);
+    expect(renderDocSpecHtml({ content: [{ type: 'text', text: '[klein]{8pt}' }] })).toContain('<p class="ds-text" style="font-size:8pt">klein</p>');
+  });
+  it('Linien in Zeilen zu 1 cm, gerundet wie Python (2,5 → 2, 3,5 → 4); Karo je Zeile 0,5 cm', () => {
+    expect([3, 4, 5, 7, 8, 1].map((n) => karoHeightCm(n, 'linien'))).toEqual([2, 2, 2, 4, 4, 1]);
+    expect(karoHeightCm(3, 'karo')).toBe(1.5);
+    expect(karoHeightCm(3)).toBe(1.5);
+  });
+});

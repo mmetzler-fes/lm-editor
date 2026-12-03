@@ -14,7 +14,7 @@ import {
   normalizedAngle, toPolygon, shapeFromDrag, shapeCenter, shapeBox, isClosed, SHAPE_TEXT_SIZE, rotatePoint,
 } from './ink-shapes.js';
 import { showContextMenu, solutionSwitch, scrollAnchor } from '../util/dom.js';
-import { FONT_SIZES } from '../doc/docspec.js';
+import { FONT_SIZES, karoHeightCm } from '../doc/docspec.js';
 import { headStripFromPdf } from './template-head.js';
 import { safeInsertContent } from './ink-print.js';
 
@@ -1781,7 +1781,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
 
   /** Ein Schreibfeld zeichnen: Höhe mindestens wie im Dokument, Breite und Muster wie gewählt. */
   function paintField(karo, { lines, width, pattern }) {
-    karo.style.height = `${lines * 0.5}cm`;
+    karo.style.height = `${karoHeightCm(lines, pattern)}cm`;
     if (width && width < FIELD_MAX_CM) karo.style.width = `${width}cm`; else karo.style.removeProperty('width');
     karo.classList.toggle('ds-karo-linien', pattern === 'linien');
     karo.classList.toggle('ds-karo-leer', pattern === 'leer');
@@ -1953,7 +1953,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         const minLines = paper.setField || el.dataset.inserted ? 1 : base.lines;
         const start = fieldNow(el, karo);
         const r0 = karo.getBoundingClientRect();
-        const pxPerCm = r0.height / (start.lines * 0.5); // Bildschirmpixel je cm
+        const pxPerCm = r0.height / karoHeightCm(start.lines, start.pattern); // Bildschirmpixel je cm
         // Nicht kürzer als die Schrift im Feld: Sonst stünde sie über dem nächsten Abschnitt, hinge beim
         // nächsten Messen an dessen Baustein und wanderte beim Vergrößern mit ihm weg (Feedback 2026-12-03).
         const inkLines = Math.ceil((inkBottomPx(el) - r0.top) / (pxPerCm / 2) - 0.25);

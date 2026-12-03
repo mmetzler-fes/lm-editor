@@ -103,7 +103,7 @@ export function layoutPages(blocks, bodyPx, { afterBreakPx = 0 } = {}) {
       continue;
     }
     if (b.bottom <= end) { i++; continue; }
-    const parts = splittable(b) ? b.parts : null;
+    const parts = splittable(b, bodyPx) ? b.parts : null;
     if (!parts) {
       if (!atTop(i)) { i = b.big ? keepWith(i) : breakBefore(i); continue; }
       // Oben stehen nur Überschriften, der Baustein passt aber für sich auf eine Seite: wie im Druck
@@ -140,8 +140,11 @@ export function layoutPages(blocks, bodyPx, { afterBreakPx = 0 } = {}) {
   return { pages: page, breaks };
 }
 
-function splittable(b) {
-  return ['text', 'list', 'table', 'container'].includes(b.kind) && Array.isArray(b.parts) && b.parts.length > 1;
+function splittable(b, bodyPx) {
+  if (!Array.isArray(b.parts) || b.parts.length < 2) return false;
+  // Schreibfeld: nur geteilt, wenn es größer als eine Seite ist (sonst rückt es ganz weiter) – wie im Druck.
+  if (b.kind === 'karo') return b.bottom - b.top > bodyPx;
+  return ['text', 'list', 'table', 'container'].includes(b.kind);
 }
 
 /** Index der ersten Datenzeile (nach der Kopfzeile) einer Tabelle. */
@@ -198,6 +201,16 @@ export function collectBlocks(sheet) {
       b.parts = table ? [...table.rows].map((tr) => box(tr.getBoundingClientRect())) : [];
       const head = table?.tHead;
       if (head) b.headerBottom = box(head.getBoundingClientRect()).bottom;
+    } else if (type === 'karo') {
+      // Schreibfeld: Zeilen zu 0,5 cm (Linien: 1 cm, leer: am Stück) – geteilt nur, wenn größer als eine Seite.
+      const field = el.querySelector('.ds-karo');
+      b.kind = 'karo';
+      if (field && !field.classList.contains('ds-karo-leer') && !field.classList.contains('ds-karo-frei')) {
+        const f = box(field.getBoundingClientRect());
+        const row = (field.classList.contains('ds-karo-linien') ? 1 : 0.5) * PX_PER_CM;
+        const n = Math.max(1, Math.round((f.bottom - f.top) / row));
+        b.parts = Array.from({ length: n }, (_, k) => ({ top: f.top + k * row, bottom: k === n - 1 ? f.bottom : f.top + (k + 1) * row }));
+      }
     } else if (type === 'box' || type === 'solution') {
       const inner = el.querySelector('.ds-box, .ds-solution') || first;
       b.kind = 'container';

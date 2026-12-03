@@ -126,3 +126,16 @@ describe('Druck übernimmt die Seitenkarte', async () => {
     expect(pdfPageCount(new TextEncoder().encode('<</Type/Page>> <</Type /Page /X 1>>'))).toBe(2);
   });
 });
+
+describe('Schreibfeld größer als eine Seite', () => {
+  it('wird an der Seitengrenze geteilt, die Überschrift bleibt davor', () => {
+    // a 30, Überschrift 10, Feld 12 Zeilen à 10 = 120 > 100: Seite 1 bis 100 → 6 Zeilen, Rest auf Seite 2
+    const r = layoutPages(flow([['a', 'atom', 3], ['h', 'heading'], ['feld', 'karo', 12, { big: true }]]), 100);
+    expect(at(r)).toEqual(['feld:6']);
+    expect(r.pages).toBe(2);
+  });
+  it('passt es auf eine Seite, rückt es ganz weiter (mit Überschrift)', () => {
+    const r = layoutPages(flow([['a', 'atom', 5], ['h', 'heading'], ['feld', 'karo', 8, { big: true }]]), 100);
+    expect(at(r)).toEqual(['h:0']);
+  });
+});

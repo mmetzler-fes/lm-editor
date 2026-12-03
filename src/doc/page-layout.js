@@ -262,6 +262,14 @@ export function applyMeasuredStyles(sheet, measured) {
   // Abstand um ein Schreibfeld (je Seite); zu Überschriften gilt im Druck der größere von beiden.
   sheet.style.removeProperty('--lm-karo-gap');
   if (measured?.karo?.betweenTextCm >= 0) sheet.style.setProperty('--lm-karo-gap', `${measured.karo.betweenTextCm / 2}cm`);
+  // Neben einer Überschrift: was der Druck über deren Abstände hinaus lässt (gemessen zwischen zwei Überschriften
+  // der Ebene 3) – je Seite die Hälfte. Grundvorlage: 0 (nur der größere Abstand), andere Vorlagen: beide.
+  sheet.style.removeProperty('--lm-karo-head-gap');
+  const h3 = st?.h3;
+  if (measured?.karo?.betweenHeadingsCm >= 0 && h3) {
+    const extra = Math.max(0, measured.karo.betweenHeadingsCm - h3.aboveCm - h3.belowCm);
+    sheet.style.setProperty('--lm-karo-head-gap', `${(extra / 2).toFixed(3)}cm`);
+  }
 }
 
 /** Nach einem manuellen Seitenumbruch beginnt der Text im Druck so viel tiefer (px). */

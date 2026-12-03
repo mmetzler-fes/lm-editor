@@ -15,7 +15,7 @@ import {
 } from './ink-shapes.js';
 import { showContextMenu, solutionSwitch, scrollAnchor } from '../util/dom.js';
 import { FONT_SIZES } from '../doc/docspec.js';
-import { headStripFromPdf, headStripsFromPdf } from './template-head.js';
+import { headStripsFromPdf } from './template-head.js';
 import { safeInsertContent } from './ink-print.js';
 
 // ==================== STIFT-EDITOR ====================
@@ -1686,7 +1686,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     const page = pages[0];
     const v = paperView;
     // Seiten wie im Druck: an jedem Seitenwechsel Lücke und Kopfzeile der Vorlage (mit „Seite n/N“).
-    try { markPageBreaks(v.el, { landscape: !!paper.landscape, bodyCm: pageBodyCm(paper.page), pages: { src: pageHeadSrc, note: () => (headOn && paper?.headerPdf ? pageHeadNote : '') } }); } catch (_) { /* nur Anzeige */ }
+    try { markPageBreaks(v.el, { landscape: !!paper.landscape, bodyCm: sheetBodyCm(), pages: { src: pageHeadSrc, note: () => (headOn && paper?.headerPdf ? pageHeadNote : '') } }); } catch (_) { /* nur Anzeige */ }
     page.w = v.el.offsetWidth * PX_PT;
     page.h = v.el.offsetHeight * PX_PT;
     for (const svg of [page.svg, page.top]) svg.setAttribute('viewBox', `0 0 ${page.w} ${page.h}`);
@@ -4479,13 +4479,31 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   /** Streifen der Kopfzeile: { src, cm } – Höhe in cm ab der Blattkante. */
   async function headStrip() {
     if (headCache) return headCache;
-    headCache = await headStripFromPdf(await paper.headerPdf());
+    const list = await headStripsFromPdf(await paper.headerPdf(1), 1);
+    headCache = { ...list[0], bodyTopCm: list.bodyTopCm || 0 };
+    if (headCache.bodyTopCm > 0) bodyTop = headCache.bodyTopCm;
     return headCache;
   }
 
   // Kopfzeilen je Seite: ein Blatt mit so vielen leeren Seiten wie das Dokument, je Seite ihr Streifen.
   let pageHeads = { n: 0, list: null, want: 0 };
   let pageHeadTimer = 0;
+  // Wo der Text einer Seite beginnt (cm ab Blattkante), gemessen im PDF der Kopfzeile (template-head.js):
+  // Die Kopfzeile wächst in LibreOffice mit ihrem Inhalt über die Mindesthöhe der Vorlage hinaus.
+  let bodyTop = 0;
+  /** Satzhöhe einer Seite: mit gemessenem Beginn des Textes, sonst aus der Vorlage. */
+  function sheetBodyCm() {
+    const pg = paper?.page;
+    if (bodyTop > 0 && pg?.height && pg.margin) return pg.height - bodyTop - pg.margin.bottom - (pg.footer || 0);
+    return pageBodyCm(pg);
+  }
+  /** Oberer Rand des Blatts = Beginn des Textes; der Streifen der ersten Seite füllt ihn. */
+  function applyBodyTop(sheet) {
+    if (!(bodyTop > 0) || !sheet) return;
+    sheet.style.paddingTop = `${bodyTop}cm`;
+    const head = sheet.querySelector(':scope > .ink-template-head');
+    if (head) head.style.height = `${bodyTop}cm`;
+  }
   let pageHeadNote = 'Kopfzeile wird geladen …';
   const notePageHeads = (text) => {
     pageHeadNote = text;
@@ -4509,6 +4527,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       const list = await headStripsFromPdf(await paper.headerPdf(n), n);
       if (pageHeads.want !== n) return;
       pageHeads = { n, list, want: n };
+      if (list.bodyTopCm > 0 && Math.abs(list.bodyTopCm - bodyTop) > 0.05) {
+        bodyTop = list.bodyTopCm;
+        applyBodyTop(paperView?.el);
+        reflowPaper();
+      }
       if (paperView?.el?.isConnected) setPageHeads(paperView.el, (i) => list[i]?.src || null);
       notePageHeads(list.length < n ? `Kopfzeile fehlt: Die Vorlage ergab nur ${list.length} von ${n} Seiten.` : '');
     } catch (err) {
@@ -4526,6 +4549,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     box.dataset.headPage = '0';
     // Ohne Seite der Vorlage: Rand so hoch wie der Streifen, sonst läge er über dem Text.
     if (!paper.page?.margin && parseFloat(css.paddingTop) < strip.cm * 96 / 2.54) sheet.style.paddingTop = `${strip.cm}cm`;
+    if (strip.bodyTopCm > 0) sheet.style.paddingTop = `${strip.bodyTopCm}cm`;
     box.style.cssText = `top:0;left:0;width:100%;height:${getComputedStyle(sheet).paddingTop}`;
     box.innerHTML = `<img src="${strip.src}" alt="Kopfzeile der Vorlage">`;
     sheet.prepend(box);

@@ -1687,6 +1687,50 @@ export function createPmEditor(element, spec, host = {}) {
       const pos = selection.from;
       return { block: blockOfNode(selection.node), apply: applyAt(editor, () => pos) };
     },
+    /**
+     * Seitenwechsel aus der Seitenrechnung (page-map.js) einzeichnen: am Baustein `data-page-start="n"`, mitten
+     * im Baustein zusätzlich `--lm-page-at`. Bei Text der Absatz `para` (jeder Absatz ist ein Knoten mit derselben ID).
+     * Nur Anzeige – ohne Beobachtung durch ProseMirror gesetzt (sonst läse es den Text neu ein).
+     */
+    markPageStarts(map) {
+      const { view } = editor;
+      const want = new Map();
+      for (const b of map?.breaks || []) {
+        const key = `${b.id}#${b.para || 0}`;
+        if (!want.has(key)) want.set(key, b);
+      }
+      view.domObserver?.stop?.();
+      try {
+        view.dom.querySelectorAll('[data-page-start]').forEach((el) => { el.removeAttribute('data-page-start'); el.style.removeProperty('--lm-page-at'); });
+        view.dom.querySelectorAll('[data-page]').forEach((el) => el.removeAttribute('data-page'));
+        const count = new Map();
+        let prev = null;
+        view.state.doc.forEach((node, pos) => {
+          const before = prev;
+          prev = { node, pos };
+          const id = node.attrs?.id;
+          if (!id) return;
+          const k = count.get(id) || 0;
+          count.set(id, k + 1);
+          const b = want.get(`${id}#${k}`);
+          if (!b) return;
+          // Nach einem Seitenumbruch: die Seitenzahl gehört an den Umbruch („Seitenumbruch · Seite n“).
+          if (before?.node.type.name === 'pagebreak' && !(b.at > 0)) {
+            // an der Beschriftung (CSS attr() liest das Element des ::after)
+            const pb = view.nodeDOM(before.pos);
+            pb?.setAttribute?.('data-page', String(b.page));
+            pb?.querySelector?.('.ds-widget-label')?.setAttribute('data-page', String(b.page));
+            return;
+          }
+          const el = view.nodeDOM(pos);
+          if (!el?.setAttribute) return;
+          el.setAttribute('data-page-start', String(b.page));
+          if (b.at > 0) el.style.setProperty('--lm-page-at', `${(b.at * 100).toFixed(2)}%`);
+        });
+      } finally {
+        view.domObserver?.start?.();
+      }
+    },
     /** Markierte Bausteine der obersten Ebene (Strg+Klick, ⠿): Stellen, aufsteigend – auch ein einzeln gewählter. */
     markedBlocks: () => markedBlocks(editor.state),
     /** Mehrere markiert (BlockSelection)? */

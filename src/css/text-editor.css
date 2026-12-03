@@ -307,3 +307,14 @@
 
 .ds-pm-surface img.ds-inline-img { cursor: pointer; }
 .ds-pm-surface img.ds-inline-img.ProseMirror-selectednode { outline: 2px solid #2563eb; outline-offset: 1px; }
+
+/* Seitenwechsel aus der Seitenrechnung (page-map.js, pm markPageStarts): Linie „Seite n“ vor dem Baustein bzw.
+   mitten in ihm (--lm-page-at); nach einem Seitenumbruch steht die Zahl am Umbruch selbst. Nur Anzeige. */
+.ds-widget.ds-widget-pagebreak .ds-widget-label[data-page]::after { content: " · Seite " attr(data-page); }
+.ds-pm-surface [data-page-start] { position: relative; }
+.ds-pm-surface [data-page-start]::after {
+  content: "Seite " attr(data-page-start); position: absolute; left: -0.3em; right: -0.3em; top: var(--lm-page-at, -0.45em);
+  height: 0; border-top: 1px dashed #94a3b8; pointer-events: none; z-index: 2;
+  font: 600 0.65rem/1 system-ui, sans-serif; color: #64748b; text-align: right; text-indent: 0; letter-spacing: 0;
+}
+.ds-pm-surface [data-page-start]::after { padding-top: 2px; }

@@ -172,6 +172,7 @@ export function mountPlant(host, ctx) {
       placeholder = null;
     }
     el.classList.toggle('sps-full', on);
+    if (!on) el.classList.remove('sps-fs-touch');
     document.documentElement.classList.toggle('sps-full-open', on);
     renderZoom();
     ctx.onFull?.(on); // Leiste des Labors: Knopf zeigt „✕ Vollbild“
@@ -190,7 +191,12 @@ export function mountPlant(host, ctx) {
     const req = el.requestFullscreen || el.webkitRequestFullscreen;
     try { const r = req?.call(el); r?.catch?.(() => {}); } catch (_) { /* Fenster füllen reicht */ }
   }
-  const onFsChange = () => { if (!(document.fullscreenElement || document.webkitFullscreenElement) && isFull()) setFull(false); };
+  const onFsChange = () => {
+    const fs = document.fullscreenElement || document.webkitFullscreenElement;
+    // iPad: Safari legt im Vollbild sein ✕ oben links über die Seite – dort Platz lassen (Feedback 2026-12-03).
+    ctx.fullEl?.classList.toggle('sps-fs-touch', !!fs && fs === ctx.fullEl && navigator.maxTouchPoints > 1);
+    if (!fs && isFull()) setFull(false);
+  };
   document.addEventListener('fullscreenchange', onFsChange);
   document.addEventListener('webkitfullscreenchange', onFsChange);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isFull()) setFull(false); });

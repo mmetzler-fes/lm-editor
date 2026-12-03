@@ -251,3 +251,11 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .sps-full.sps-root .plant-svg { max-height: 100%; }
 .sps-full.sps-root > .pro-vsplit { display: block; height: 10px; cursor: row-resize; touch-action: none; position: relative; flex: none; }
 .sps-full.sps-root > .sps-lower { overflow: auto; }
+/* Kette | Anlage im Vollbild: senkrechte Trennlinie zum Ziehen (sonst ausgeblendet) */
+.sps-hsplit { display: none; }
+/* iPad im echten Vollbild: Safaris ✕ liegt oben links – die Leiste rückt daneben */
+.sps-full.sps-fs-touch > .lab-tools:first-child { padding-left: 64px; }
+.sps-full.sps-root > .sps-main { gap: 0; }
+.sps-full.sps-root > .sps-main > .sps-hsplit { display: block; flex: 0 0 14px; align-self: stretch; }
+.sps-full.sps-root > .sps-main > .sps-hsplit::after { left: 6px; }
+.sps-full.sps-root > .sps-main > .sps-hsplit:hover::after, .sps-full.sps-root > .sps-main > .sps-hsplit.pro-split-drag::after { left: 5px; }

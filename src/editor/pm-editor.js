@@ -226,8 +226,12 @@ const Basics = Extension.create({
       // Wie in Word: Text unter einer leeren Überschrift rückt in deren Zeile – die Überschrift
       // (z. B. „1.1“ einer Aufgabe) bleibt, statt gelöscht zu werden.
       // Eine Auswahl bis ans Zeilenende (auch über „(6 P)“) löscht nur in der Zeile.
-      Backspace: () => deleteInLine(this.editor) || joinIntoEmptyHeading(this.editor, -1),
+      Backspace: () => emptyCodeToParagraph(this.editor) || deleteInLine(this.editor) || joinIntoEmptyHeading(this.editor, -1),
       Delete: () => deleteInLine(this.editor) || joinIntoEmptyHeading(this.editor, 1),
+      // Aus einem Code-Block heraus (z. B. allein in einer Tabellenzelle): ↓ am Ende bzw. ↑ am Anfang
+      // legt dahinter/davor einen Absatz an, wenn dort keiner ist; Rücktaste im leeren Code macht ihn zum Absatz.
+      ArrowDown: () => leaveCode(this.editor, 1),
+      ArrowUp: () => leaveCode(this.editor, -1),
       'Alt-ArrowUp': () => moveBlock(this.editor, -1),
       'Alt-ArrowDown': () => moveBlock(this.editor, 1),
     };
@@ -273,6 +277,41 @@ function currentBlock(state, { cells = false } = {}) {
     if (holders.includes(parent)) return { pos: $p.before(d), node: $p.node(d) };
   }
   return doc.childCount ? { pos: 0, node: doc.child(0) } : null;
+}
+
+/**
+ * Schreibmarke ganz am Ende (dir 1) bzw. Anfang (dir -1) eines Code-Blocks, der der letzte bzw. erste in
+ * seinem Behälter ist: Absatz dahinter/davor anlegen – sonst käme man nie heraus (Code allein in einer Zelle).
+ */
+function leaveCode(editor, dir) {
+  const { state, view } = editor;
+  const { selection } = state;
+  if (!selection.empty) return false;
+  const $c = selection.$from;
+  const code = $c.parent;
+  if (code.type.name !== 'codeBlock' || $c.depth < 1) return false;
+  if (dir > 0 ? $c.parentOffset !== code.content.size : $c.parentOffset !== 0) return false;
+  const holder = $c.node($c.depth - 1);
+  const index = $c.index($c.depth - 1);
+  if (dir > 0 ? index !== holder.childCount - 1 : index !== 0) return false;
+  // Nur in Behältern für Bausteine – sonst entscheidet ProseMirror selbst.
+  if (!['doc', 'tableCell', 'tableHeader', 'box', 'solution', 'column'].includes(holder.type.name)) return false;
+  const at = dir > 0 ? $c.after() : $c.before();
+  const para = state.schema.nodes.paragraph.create();
+  if (!holder.canReplaceWith(dir > 0 ? index + 1 : index, dir > 0 ? index + 1 : index, para.type)) return false;
+  const tr = state.tr.insert(at, para);
+  tr.setSelection(TextSelection.create(tr.doc, at + 1));
+  view.dispatch(tr.scrollIntoView());
+  return true;
+}
+
+/** Rücktaste in einem leeren Code-Block: wird ein leerer Absatz (Tabellenzelle bleibt gültig). */
+function emptyCodeToParagraph(editor) {
+  const { state, view } = editor;
+  const $c = state.selection.$from;
+  if (!state.selection.empty || $c.parent.type.name !== 'codeBlock' || $c.parent.content.size) return false;
+  view.dispatch(state.tr.setBlockType($c.before(), $c.after(), state.schema.nodes.paragraph));
+  return true;
 }
 
 /** Baustein an der Auswahl um eins nach oben oder unten, innerhalb seines Behälters. */
@@ -1386,11 +1425,45 @@ export function createPmEditor(element, spec, host = {}) {
       const node = state.doc.nodeAt(p);
       return node ? { pos: p, node } : null;
     },
-    /** Baustein an `pos` entfernen (nur wenn dort noch `node` steht). */
+    /**
+     * Innerster Baustein unter der Maus, der kein Text ist (Code, Kasten, Liste … – auch in Tabellenzellen
+     * und Spalten); Absätze, Überschriften, Zellen und Zeilen zählen nicht. → { pos, node } oder null.
+     */
+    innerBlockAt(x, y) {
+      const { view, state } = editor;
+      const at = view.posAtCoords({ left: x, top: y });
+      if (!at) return null;
+      const p = at.inside >= 0 ? at.inside : at.pos;
+      const $p = state.doc.resolve(Math.max(0, Math.min(p, state.doc.content.size)));
+      const skip = ['paragraph', 'heading', 'listItem', 'tableRow', 'tableCell', 'tableHeader', 'column'];
+      for (let d = $p.depth; d >= 1; d--) {
+        const node = $p.node(d);
+        if (node.isBlock && !skip.includes(node.type.name)) return { pos: $p.before(d), node };
+      }
+      const node = state.doc.nodeAt(p);
+      return node?.isBlock && !skip.includes(node.type.name) ? { pos: p, node } : null;
+    },
+    /** Baustein an `pos` entfernen (nur wenn dort noch `node` steht). Einziger Inhalt einer Zelle o. Ä.: leerer Absatz statt dessen. */
     removeBlock({ pos, node }) {
       const { state, view } = editor;
       if (state.doc.nodeAt(pos) !== node) return false;
-      view.dispatch(state.tr.delete(pos, pos + node.nodeSize).scrollIntoView());
+      const $pos = state.doc.resolve(pos);
+      const tr = $pos.parent.childCount === 1 && $pos.depth > 0
+        ? state.tr.replaceWith(pos, pos + node.nodeSize, state.schema.nodes.paragraph.create())
+        : state.tr.delete(pos, pos + node.nodeSize);
+      if ($pos.parent.childCount === 1 && $pos.depth > 0) tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 1)));
+      view.dispatch(tr.scrollIntoView());
+      view.focus();
+      return true;
+    },
+    /** Leeren Absatz vor bzw. hinter den Baustein `{ pos, node }` setzen, Schreibmarke hinein. */
+    paragraphBeside({ pos, node }, after = true) {
+      const { state, view } = editor;
+      if (state.doc.nodeAt(pos) !== node) return false;
+      const at = after ? pos + node.nodeSize : pos;
+      const tr = state.tr.insert(at, state.schema.nodes.paragraph.create());
+      tr.setSelection(TextSelection.create(tr.doc, at + 1));
+      view.dispatch(tr.scrollIntoView());
       view.focus();
       return true;
     },

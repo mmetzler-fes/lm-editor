@@ -1902,6 +1902,22 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     return entries;
   }
 
+  /** Unterkante (Bildschirm-y) der Schrift, die am Baustein `el` hängt – -Infinity, wenn dort nichts steht. */
+  function inkBottomPx(el) {
+    const page = pages[0];
+    const items = doc.pages[0]?.items || [];
+    if (!page?.el || !page.h || !items.length) return -Infinity;
+    const r = page.el.getBoundingClientRect();
+    const k = r.height / page.h; // Bildschirmpixel je pt
+    let bottom = -Infinity;
+    for (const it of items) {
+      if (blockAt(anchorY(it))?.el !== el) continue;
+      if (it.points) for (const pt of it.points) bottom = Math.max(bottom, pt[1] + (it.width || 0) / 2);
+      else if (Number.isFinite(it.y)) bottom = Math.max(bottom, it.y + (Number(it.h) || 0));
+    }
+    return bottom === -Infinity ? bottom : r.top + bottom * k;
+  }
+
   /**
    * Anfasser am Schreibfeld: unten die Höhe (immer – auch beim Schreiben),
    * mit „Auswählen“ dazu rechts die Breite, an der Ecke beides. Das Muster steht
@@ -1934,9 +1950,13 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         const start = fieldNow(el, karo);
         const r0 = karo.getBoundingClientRect();
         const pxPerCm = r0.height / (start.lines * 0.5); // Bildschirmpixel je cm
+        // Nicht kürzer als die Schrift im Feld: Sonst stünde sie über dem nächsten Abschnitt, hinge beim
+        // nächsten Messen an dessen Baustein und wanderte beim Vergrößern mit ihm weg (Feedback 2026-12-03).
+        const inkLines = Math.ceil((inkBottomPx(el) - r0.top) / (pxPerCm / 2) - 0.25);
+        const minY = Math.min(KARO_MAX, Math.max(minLines, Number.isFinite(inkLines) ? inkLines : 0));
         const next = { ...start };
         const move = (ev) => {
-          if (y) next.lines = Math.max(minLines, Math.min(KARO_MAX, Math.round((ev.clientY - r0.top) / (pxPerCm / 2))));
+          if (y) next.lines = Math.max(minY, Math.min(KARO_MAX, Math.round((ev.clientY - r0.top) / (pxPerCm / 2))));
           if (x) next.width = Math.max(FIELD_MIN_CM, Math.min(FIELD_MAX_CM, Math.round(((ev.clientX - r0.left) / pxPerCm) * 2) / 2));
           paintField(karo, next);
         };
@@ -2310,7 +2330,24 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     const ay = at ? at.y - r.top : 0;
     const cx = scroller.scrollLeft + ax;
     const cy = scroller.scrollTop + ay;
+    // Fixpunkt als Stelle auf einer Seite (in Seiteneinheiten): Rand oben, Abstände zwischen den Seiten
+    // und das Zentrieren schmaler Seiten wachsen nicht mit – nur so bleibt die Stelle genau stehen
+    // (Feedback 2026-12-03: beim Zoomen sprang die Mitte).
+    const pi = pages.findIndex((p) => { const b = p.el?.getBoundingClientRect(); return b && at.y >= b.top && at.y <= b.bottom; });
+    const near = pi >= 0 ? pi : pages.reduce((best, p, i) => {
+      const b = p.el?.getBoundingClientRect();
+      const d = b ? Math.min(Math.abs(at.y - b.top), Math.abs(at.y - b.bottom)) : Infinity;
+      return d < best.d ? { i, d } : best;
+    }, { i: -1, d: Infinity }).i;
+    const pr = pages[near]?.el?.getBoundingClientRect();
+    const fix = pr ? { i: near, x: (at.x - pr.left) / before, y: (at.y - pr.top) / before } : null;
     const place = () => {
+      const nr = fix && pages[fix.i]?.el?.getBoundingClientRect();
+      if (nr) {
+        scroller.scrollLeft += nr.left + fix.x * state.zoom - at.x;
+        scroller.scrollTop += nr.top + fix.y * state.zoom - at.y;
+        return;
+      }
       const f = state.zoom / before;
       scroller.scrollLeft = cx * f - ax;
       scroller.scrollTop = cy * f - ay;

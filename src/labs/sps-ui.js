@@ -73,7 +73,39 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   // Vollbild: oben Kette und Anlage, unten Statuszeile und Tabelle (scrollt); die waagrechte Trennlinie lässt
   // sich ziehen – st.vsplit = Anteil oben (gespeichert, Doppelklick = Standard). Wie im SPS-Labor Pro.
   const VSPLIT0 = 0.62;
-  const mainBox = h('div', { class: 'sps-main' }, canvas, plantHost);
+  // Kette | Anlage: im Vollbild senkrechte Trennlinie zum Ziehen – st.hsplit = Anteil der Kette (gespeichert, Doppelklick = Standard).
+  const HSPLIT0 = 0.34;
+  const hsplit = h('div', { class: 'pro-split sps-hsplit', role: 'separator', 'aria-orientation': 'vertical', title: 'Ziehen: Kette und Anlage breiter/schmaler – Doppelklick: Standard' });
+  const mainBox = h('div', { class: 'sps-main' }, canvas, hsplit, plantHost);
+  const applyHsplit = (f = st.hsplit) => {
+    const k = Math.min(0.8, Math.max(0.15, Number(f) || HSPLIT0));
+    canvas.style.flexBasis = isFull() ? `${Math.round(k * 1000) / 10}%` : '';
+  };
+  hsplit.addEventListener('pointerdown', (e) => {
+    if (!isFull()) return;
+    e.preventDefault();
+    try { hsplit.setPointerCapture(e.pointerId); } catch (_) { /* ohne Zeiger */ }
+    hsplit.classList.add('pro-split-drag');
+    let f = st.hsplit ?? HSPLIT0;
+    const move = (ev) => {
+      const r = mainBox.getBoundingClientRect();
+      if (!r.width) return;
+      f = Math.round(Math.min(0.8, Math.max(0.15, (ev.clientX - r.left) / r.width)) * 1000) / 1000;
+      applyHsplit(f);
+    };
+    const up = () => {
+      hsplit.removeEventListener('pointermove', move);
+      hsplit.removeEventListener('pointerup', up);
+      hsplit.removeEventListener('pointercancel', up);
+      hsplit.classList.remove('pro-split-drag');
+      st.hsplit = f;
+      onChange(canon()); // nur merken – die Simulation läuft weiter
+    };
+    hsplit.addEventListener('pointermove', move);
+    hsplit.addEventListener('pointerup', up);
+    hsplit.addEventListener('pointercancel', up);
+  });
+  hsplit.addEventListener('dblclick', () => { delete st.hsplit; applyHsplit(); onChange(canon()); });
   const vsplit = h('div', { class: 'pro-vsplit sps-vsplit', role: 'separator', 'aria-orientation': 'horizontal', title: 'Ziehen: oben Kette und Anlage, unten Tabelle größer/kleiner – Doppelklick: Standard' });
   const lower = h('div', { class: 'sps-lower' }, status, panel);
   el.classList.add('sps-root');
@@ -82,6 +114,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   /** Höhe für beide Bereiche im Vollbild (ohne Leisten, Trennlinie, Rand). */
   const avail = () => Math.max(160, el.clientHeight - mainBox.offsetTop - vsplit.offsetHeight - 10);
   function layoutFull(f = st.vsplit) {
+    applyHsplit();
     if (!isFull()) {
       mainBox.style.height = '';
       lower.style.height = '';

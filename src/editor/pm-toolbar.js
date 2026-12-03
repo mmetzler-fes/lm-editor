@@ -651,6 +651,10 @@ export function mountTiptapSurface(box, host) {
     // Nicht bei Absätzen/Überschriften (Tastatur) und Bausteinen am Stück (eigenes Menü) – sonst Kasten, Hinweis, Spalten, Tabelle, Liste, Code ….
     const hit = images0.length ? null : pm.blockAt(e.clientX, e.clientY);
     const under = hit && !['paragraph', 'heading'].includes(hit.node.type.name) && !hit.node.isAtom ? hit : null;
+    // Darin (z. B. Code in einer Tabellenzelle): der innerste Baustein – entfernen, Absatz davor/danach.
+    const innerHit = images0.length ? null : pm.innerBlockAt(e.clientX, e.clientY);
+    const inner = innerHit && !innerHit.node.isAtom && innerHit.pos !== under?.pos ? innerHit : null;
+    const innerName = inner && (BLOCK_NAMES[inner.node.type.name] || 'Baustein');
     const images = drawioAvailable() ? pm.imagesInSelection() : [];
     const entries = [
       ...(images.length ? [{
@@ -674,6 +678,11 @@ export function mountTiptapSurface(box, host) {
       { label: '↑ Nach oben', onClick: () => pm.move(-1) },
       { label: '↓ Nach unten', onClick: () => pm.move(1) },
       { label: '⧉ Verdoppeln', onClick: () => pm.duplicate() },
+      ...(inner ? [
+        { label: `¶ Absatz vor ${innerName === 'Baustein' ? 'dem Baustein' : `„${innerName}“`}`, onClick: () => pm.paragraphBeside(inner, false) },
+        { label: `¶ Absatz nach ${innerName === 'Baustein' ? 'dem Baustein' : `„${innerName}“`}`, onClick: () => pm.paragraphBeside(inner, true) },
+        { label: `🗑 ${innerName} entfernen`, danger: true, onClick: () => pm.removeBlock(inner) },
+      ] : []),
       ...(under ? [{ label: `🗑 ${BLOCK_NAMES[under.node.type.name] || 'Baustein'} entfernen`, danger: true, onClick: () => pm.removeBlock(under) }] : []),
       '-', ...insertMenu(host.insertEntries(pm)),
     ];

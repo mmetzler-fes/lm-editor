@@ -48,15 +48,3 @@
 .ds-pm-gplus:hover { background: #2563eb; border-color: #2563eb; color: #fff; }
 .ds-pm-gline { position: absolute; z-index: 4; height: 0; border-top: 2px solid #2563eb; pointer-events: none; margin-top: -1px; }
 @media print { .ds-pm-gutter, .ds-pm-gline { display: none !important; } }
-
-/* Seiten wie auf Papier (page-breaks.js, Option pages): Rest der Seite, Lücke zwischen den Blättern,
-   oben auf der neuen Seite die Kopfzeile der Vorlage. Nur zur Ansicht. */
-.lm-paper .ds-pagehead { position: relative; margin: 0; padding: 0; border: 0; pointer-events: none; user-select: none; }
-.lm-paper .ds-pagehead-gap { position: absolute; background: var(--lm-paper-gap, #cbd5e1); box-shadow: inset 0 4px 4px -3px rgba(15, 23, 42, 0.25), inset 0 -4px 4px -3px rgba(15, 23, 42, 0.25); }
-.lm-paper .ds-pagehead-top { position: absolute; overflow: hidden; background: #fff; }
-.lm-paper .ds-pagehead-top img { display: block; width: 100%; height: auto; }
-.lm-paper tr.ds-pagehead-row, .lm-paper tr.ds-pagehead-row > td { border: 0 !important; padding: 0 !important; background: none !important; }
-/* Die Tabelle scrollt sonst seitlich und schnitte den Seitenwechsel auf ihre Breite zu. */
-.lm-paper .ds-table-wrap:has(.ds-pagehead-row) { overflow: visible; }
-.ink-print-sheet .ds-pagehead, .ink-print-sheet .ds-pagehead-row { display: none; }
-.lm-paper .ds-pagehead-note { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; color: #64748b; font: 9pt/1.4 system-ui, sans-serif; }

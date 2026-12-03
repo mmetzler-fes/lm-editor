@@ -8,14 +8,14 @@ import { svgEl, itemSvg, fieldSvg, shapeSvg, imageSvg, inkSvgFor, inkSvgBox, fie
 import { isRich, richHtml, richHasFormula, mergeParagraphs, PX_PT as RICH_PX_PT } from './ink-rich.js';
 import { pasteToSpec } from '../doc/paste.js';
 import { askTable } from '../editor/block-dialog.js';
-import { markPageBreaks, setPageHeads, setPageHeadNote } from '../doc/page-breaks.js';
+import { markPageBreaks } from '../doc/page-breaks.js';
 import {
   FILL_COLORS, DASHES, SHAPE_WIDTHS, usesPoints, shapeCorners, rotateHandle, resizedShape, rotatedShape,
   normalizedAngle, toPolygon, shapeFromDrag, shapeCenter, shapeBox, isClosed, SHAPE_TEXT_SIZE, rotatePoint,
 } from './ink-shapes.js';
 import { showContextMenu, solutionSwitch, scrollAnchor } from '../util/dom.js';
 import { FONT_SIZES } from '../doc/docspec.js';
-import { headStripsFromPdf } from './template-head.js';
+import { headStripFromPdf } from './template-head.js';
 import { safeInsertContent } from './ink-print.js';
 
 // ==================== STIFT-EDITOR ====================
@@ -1634,12 +1634,6 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       sheet.addEventListener('input', changed);
       sheet.addEventListener('change', changed);
     }
-    // Ränder der Vorlage wie in der Vorschau des Modul-Editors: oben Rand + Kopfzeile – so beginnt jede Seite
-    // (auch hinter einem Seitenwechsel) an derselben Stelle wie im Druck.
-    if (paper.page?.margin) {
-      const pg = paper.page;
-      sheet.style.padding = `${pg.margin.top + (pg.header || 0)}cm ${pg.margin.right}cm ${pg.margin.bottom + (pg.footer || 0)}cm ${pg.margin.left}cm`;
-    }
     if (headOn && paper.headerPdf) {
       try { placeHead(sheet, await headStrip()); } catch (err) { status(`Kopfzeile: ${err.message}`); }
     }
@@ -1685,8 +1679,8 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   function measurePaper() {
     const page = pages[0];
     const v = paperView;
-    // Seiten wie im Druck: an jedem Seitenwechsel Lücke und Kopfzeile der Vorlage (mit „Seite n/N“).
-    try { markPageBreaks(v.el, { landscape: !!paper.landscape, bodyCm: sheetBodyCm(), pages: { src: pageHeadSrc, note: () => (headOn && paper?.headerPdf ? pageHeadNote : '') } }); } catch (_) { /* nur Anzeige */ }
+    // Wo im Druck eine Seite endet (wie in der Vorschau des Dokument-Editors): Linien „Seite 2“ …
+    try { markPageBreaks(v.el, { landscape: !!paper.landscape, bodyCm: pageBodyCm(paper.page) }); } catch (_) { /* nur Anzeige */ }
     page.w = v.el.offsetWidth * PX_PT;
     page.h = v.el.offsetHeight * PX_PT;
     for (const svg of [page.svg, page.top]) svg.setAttribute('viewBox', `0 0 ${page.w} ${page.h}`);
@@ -4479,79 +4473,17 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   /** Streifen der Kopfzeile: { src, cm } – Höhe in cm ab der Blattkante. */
   async function headStrip() {
     if (headCache) return headCache;
-    const list = await headStripsFromPdf(await paper.headerPdf(1), 1);
-    headCache = { ...list[0], bodyTopCm: list.bodyTopCm || 0 };
-    if (headCache.bodyTopCm > 0) bodyTop = headCache.bodyTopCm;
+    headCache = await headStripFromPdf(await paper.headerPdf());
     return headCache;
-  }
-
-  // Kopfzeilen je Seite: ein Blatt mit so vielen leeren Seiten wie das Dokument, je Seite ihr Streifen.
-  let pageHeads = { n: 0, list: null, want: 0 };
-  let pageHeadTimer = 0;
-  // Wo der Text einer Seite beginnt (cm ab Blattkante), gemessen im PDF der Kopfzeile (template-head.js):
-  // Die Kopfzeile wächst in LibreOffice mit ihrem Inhalt über die Mindesthöhe der Vorlage hinaus.
-  let bodyTop = 0;
-  /** Satzhöhe einer Seite: mit gemessenem Beginn des Textes, sonst aus der Vorlage. */
-  function sheetBodyCm() {
-    const pg = paper?.page;
-    if (bodyTop > 0 && pg?.height && pg.margin) return pg.height - bodyTop - pg.margin.bottom - (pg.footer || 0);
-    return pageBodyCm(pg);
-  }
-  /** Oberer Rand des Blatts = Beginn des Textes; der Streifen der ersten Seite füllt ihn. */
-  function applyBodyTop(sheet) {
-    if (!(bodyTop > 0) || !sheet) return;
-    sheet.style.paddingTop = `${bodyTop}cm`;
-    const head = sheet.querySelector(':scope > .ink-template-head');
-    if (head) head.style.height = `${bodyTop}cm`;
-  }
-  let pageHeadNote = 'Kopfzeile wird geladen …';
-  const notePageHeads = (text) => {
-    pageHeadNote = text;
-    if (paperView?.el?.isConnected) setPageHeadNote(paperView.el, text);
-  };
-  /** Bild der Kopfzeile von Seite i (bei n Seiten) – fehlt es noch, wird es geholt. */
-  function pageHeadSrc(i, n) {
-    if (!headOn || !paper?.headerPdf) return null;
-    if (pageHeads.n === n && pageHeads.list) return pageHeads.list[i]?.src || null;
-    if (pageHeads.want !== n) {
-      pageHeads.want = n;
-      pageHeadNote = 'Kopfzeile wird geladen …';
-      clearTimeout(pageHeadTimer);
-      pageHeadTimer = setTimeout(() => void loadPageHeads(n), 400);
-    }
-    // Bis dahin: Seite 1 wie bisher, die übrigen ohne Bild.
-    return i === 0 ? headCache?.src || null : null;
-  }
-  async function loadPageHeads(n) {
-    try {
-      const list = await headStripsFromPdf(await paper.headerPdf(n), n);
-      if (pageHeads.want !== n) return;
-      pageHeads = { n, list, want: n };
-      if (list.bodyTopCm > 0 && Math.abs(list.bodyTopCm - bodyTop) > 0.05) {
-        bodyTop = list.bodyTopCm;
-        applyBodyTop(paperView?.el);
-        reflowPaper();
-      }
-      if (paperView?.el?.isConnected) setPageHeads(paperView.el, (i) => list[i]?.src || null);
-      notePageHeads(list.length < n ? `Kopfzeile fehlt: Die Vorlage ergab nur ${list.length} von ${n} Seiten.` : '');
-    } catch (err) {
-      // Nur Ansicht – aber auf der Seite sagen, warum die Kopfzeile fehlt.
-      if (pageHeads.want === n) notePageHeads(`Kopfzeile fehlt: ${err.message || err}`);
-    }
   }
 
   /** Streifen oben ins Blatt setzen – über den oberen Rand, so breit wie das Papier. */
   function placeHead(sheet, strip) {
     const css = getComputedStyle(sheet);
     const box = document.createElement('div');
-    // Im oberen Rand, nicht im Textfluss (wie die Kopfzeilen hinter jedem Seitenwechsel, page-breaks.js).
-    box.className = 'ink-template-head ds-pagehead-top';
-    box.dataset.headPage = '0';
-    // Ohne Seite der Vorlage: Rand so hoch wie der Streifen, sonst läge er über dem Text.
-    if (!paper.page?.margin && parseFloat(css.paddingTop) < strip.cm * 96 / 2.54) sheet.style.paddingTop = `${strip.cm}cm`;
-    if (strip.bodyTopCm > 0) sheet.style.paddingTop = `${strip.bodyTopCm}cm`;
-    box.style.cssText = `top:0;left:0;width:100%;height:${getComputedStyle(sheet).paddingTop}`;
-    box.innerHTML = `<img src="${strip.src}" alt="Kopfzeile der Vorlage">`;
+    box.className = 'ink-template-head';
+    box.style.margin = `-${css.paddingTop} -${css.paddingRight} 0 -${css.paddingLeft}`;
+    box.innerHTML = `<img src="${strip.src}" alt="Kopfzeile der Vorlage" style="display:block;width:100%;height:${strip.cm}cm">`;
     sheet.prepend(box);
   }
 

@@ -1687,27 +1687,6 @@ export function createPmEditor(element, spec, host = {}) {
       const pos = selection.from;
       return { block: blockOfNode(selection.node), apply: applyAt(editor, () => pos) };
     },
-    /**
-     * Berechnete Seitenwechsel einzeichnen (aus der Vorschau, page-breaks.js): [{ bid, page }] – vor dem Baustein
-     * mit dieser ID eine Linie „Seite n“. Nur Anzeige (ohne Beobachtung durch ProseMirror gesetzt).
-     */
-    markPageStarts(list) {
-      const { view } = editor;
-      const by = new Map((list || []).map((x) => [x.bid, x.page]));
-      view.domObserver?.stop?.();
-      try {
-        view.dom.querySelectorAll('[data-page-start]').forEach((el) => { delete el.dataset.pageStart; });
-        view.state.doc.forEach((node, pos) => {
-          const page = node.attrs?.id && by.get(node.attrs.id);
-          if (!page) return;
-          by.delete(node.attrs.id); // ein Text aus mehreren Absätzen: nur vor dem ersten
-          const el = view.nodeDOM(pos);
-          if (el?.dataset) el.dataset.pageStart = String(page);
-        });
-      } finally {
-        view.domObserver?.start?.();
-      }
-    },
     /** Markierte Bausteine der obersten Ebene (Strg+Klick, ⠿): Stellen, aufsteigend – auch ein einzeln gewählter. */
     markedBlocks: () => markedBlocks(editor.state),
     /** Mehrere markiert (BlockSelection)? */

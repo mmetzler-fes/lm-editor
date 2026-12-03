@@ -36,6 +36,15 @@ function measure(sheet, docEl, H) {
   const breaks = [];
   let pageEnd = H;
 
+  const HEADINGS = 'h1, h2, h3, h4, h5, h6';
+  const isHeading = (e) => !!e && (e.matches(HEADINGS) || (e.matches('.ds-b') && e.children.length === 1 && e.firstElementChild.matches(HEADINGS)));
+  // Überschriften direkt davor (nicht schon oben auf der Seite) gehören mit auf die neue Seite.
+  const withHeading = (el, pageTop) => {
+    let at = el;
+    let unit = el.parentElement?.matches('.ds-b') && el.parentElement.firstElementChild === el ? el.parentElement : el;
+    for (let prev = unit.previousElementSibling; isHeading(prev) && top(prev) > pageTop; prev = prev.previousElementSibling) { at = prev; unit = prev; }
+    return at;
+  };
   const visit = (el) => {
     if (!el.offsetHeight || el.matches(SKIP)) return;
     const t = top(el);
@@ -67,8 +76,10 @@ function measure(sheet, docEl, H) {
     while (b > pageEnd + 0.5) {
       // Passt der Baustein auf eine Seite, rutscht er ganz hinüber – sonst wird er geteilt.
       const whole = t > pageEnd - H + 1 && b - t <= H;
-      const y = whole ? t : pageEnd;
-      breaks.push({ y, el: whole ? el : null, pageEnd });
+      // Wie im Druck: Eine Überschrift (Aufgabe, Teilaufgabe) davor geht mit hinüber.
+      const at = whole ? withHeading(el, pageEnd - H + 1) : null;
+      const y = whole ? top(at) : pageEnd;
+      breaks.push({ y, el: at, pageEnd });
       pageEnd = y + H;
     }
   };
@@ -179,6 +190,19 @@ export function markPageBreaks(sheet, { landscape = false, bodyCm = 0, pages = n
     sheet.appendChild(mark);
   });
   sheet.dataset.breakPages = [...docEl.querySelectorAll(MANUAL)].map((el) => pageOf.get(el) || '').join(',');
+  // Berechnete Seitenwechsel vor einem ganzen Baustein (mit blockIds: .ds-b[data-bid]): welche Seite dort beginnt –
+  // der Modul-Editor zeichnet sie im Bearbeitungsfeld ein. Mitten in einem Baustein (Tabellenzeile, Absatz): nicht.
+  const startsAt = [];
+  for (const [el, no] of pageOf) {
+    if (!el.matches(HEAD)) continue;
+    const prev = el.previousElementSibling;
+    if (prev?.matches(MANUAL) || prev?.querySelector?.(':scope > .ds-pagebreak, :scope > .ds-pagebreak-mark')) continue;
+    let block = null;
+    if (el.parentElement === docEl) block = el.nextElementSibling;
+    else if (el.parentElement?.matches('.ds-b') && el.parentElement.parentElement === docEl && !prev) block = el.parentElement;
+    if (block?.dataset?.bid) startsAt.push({ bid: block.dataset.bid, page: no });
+  }
+  sheet.dataset.pageStarts = JSON.stringify(startsAt);
   const count = all.length + 1;
   if (pages?.src) setPageHeads(sheet, (i) => pages.src(i, count));
   if (pages?.note) setPageHeadNote(sheet, pages.note());

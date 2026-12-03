@@ -1634,6 +1634,12 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       sheet.addEventListener('input', changed);
       sheet.addEventListener('change', changed);
     }
+    // Ränder der Vorlage wie in der Vorschau des Modul-Editors: oben Rand + Kopfzeile – so beginnt jede Seite
+    // (auch hinter einem Seitenwechsel) an derselben Stelle wie im Druck.
+    if (paper.page?.margin) {
+      const pg = paper.page;
+      sheet.style.padding = `${pg.margin.top + (pg.header || 0)}cm ${pg.margin.right}cm ${pg.margin.bottom + (pg.footer || 0)}cm ${pg.margin.left}cm`;
+    }
     if (headOn && paper.headerPdf) {
       try { placeHead(sheet, await headStrip()); } catch (err) { status(`Kopfzeile: ${err.message}`); }
     }
@@ -4515,10 +4521,13 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   function placeHead(sheet, strip) {
     const css = getComputedStyle(sheet);
     const box = document.createElement('div');
-    box.className = 'ink-template-head';
+    // Im oberen Rand, nicht im Textfluss (wie die Kopfzeilen hinter jedem Seitenwechsel, page-breaks.js).
+    box.className = 'ink-template-head ds-pagehead-top';
     box.dataset.headPage = '0';
-    box.style.margin = `-${css.paddingTop} -${css.paddingRight} 0 -${css.paddingLeft}`;
-    box.innerHTML = `<img src="${strip.src}" alt="Kopfzeile der Vorlage" style="display:block;width:100%;height:${strip.cm}cm">`;
+    // Ohne Seite der Vorlage: Rand so hoch wie der Streifen, sonst läge er über dem Text.
+    if (!paper.page?.margin && parseFloat(css.paddingTop) < strip.cm * 96 / 2.54) sheet.style.paddingTop = `${strip.cm}cm`;
+    box.style.cssText = `top:0;left:0;width:100%;height:${getComputedStyle(sheet).paddingTop}`;
+    box.innerHTML = `<img src="${strip.src}" alt="Kopfzeile der Vorlage">`;
     sheet.prepend(box);
   }
 

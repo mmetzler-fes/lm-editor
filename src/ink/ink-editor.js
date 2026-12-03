@@ -9,6 +9,7 @@ import { isRich, richHtml, richHasFormula, mergeParagraphs, PX_PT as RICH_PX_PT 
 import { pasteToSpec } from '../doc/paste.js';
 import { askTable } from '../editor/block-dialog.js';
 import { markPageBreaks } from '../doc/page-breaks.js';
+import { markPageMap } from '../doc/page-map.js';
 import {
   FILL_COLORS, DASHES, SHAPE_WIDTHS, usesPoints, shapeCorners, rotateHandle, resizedShape, rotatedShape,
   normalizedAngle, toPolygon, shapeFromDrag, shapeCenter, shapeBox, isClosed, SHAPE_TEXT_SIZE, rotatePoint,
@@ -1671,6 +1672,18 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       raf = requestAnimationFrame(() => reflowPaper());
     });
     paperView.observer.observe(sheet);
+    // Seitenkarte rechnet der Gastgeber im Hintergrund – sobald sie da ist, die Linien danach.
+    paper.pageMapReady?.then(async () => {
+      if (!paperView) return;
+      reflowPaper();
+      // Kopfzeile „(1/N)“: mit der Seitenzahl der Karte neu holen.
+      const box = paperView.el.querySelector('.ink-template-head img');
+      if (box && headOn && paper.headerPdf && (paper.pageMap?.pages || 1) > 1) {
+        headCache = null;
+        const strip = await headStrip();
+        if (box.isConnected) box.src = strip.src;
+      }
+    }).catch(() => {});
     status('');
     paintToolbar();
   }
@@ -1680,7 +1693,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     const page = pages[0];
     const v = paperView;
     // Wo im Druck eine Seite endet (wie in der Vorschau des Dokument-Editors): Linien „Seite 2“ …
-    try { markPageBreaks(v.el, { landscape: !!paper.landscape, bodyCm: pageBodyCm(paper.page) }); } catch (_) { /* nur Anzeige */ }
+    // Gemessene Vorlage: die Seitenkarte wie Modul-Editor und Druck (paper.pageMap, page-map.js); sonst die Schätzung.
+    try {
+      if (paper.pageMap) markPageMap(v.el, paper.pageMap);
+      else markPageBreaks(v.el, { landscape: !!paper.landscape, bodyCm: pageBodyCm(paper.page) });
+    } catch (_) { /* nur Anzeige */ }
     page.w = v.el.offsetWidth * PX_PT;
     page.h = v.el.offsetHeight * PX_PT;
     for (const svg of [page.svg, page.top]) svg.setAttribute('viewBox', `0 0 ${page.w} ${page.h}`);

@@ -93,3 +93,48 @@ export function pdfPageCount(bytes) {
   if (count) return Number(count[1]);
   return (text.match(/\/Type\s*\/Page(?![s\w])/g) || []).length;
 }
+
+/**
+ * Seitenwechsel der Karte auf einem Blatt einzeichnen wie markPageBreaks (page-breaks.js): Linien
+ * `.ds-autobreak` „Seite n“ über dem Blatt, die Zahl an eingefügten Seitenumbrüchen. Für ein Blatt, das
+ * anders gesetzt ist als der Druck (Stift-Editor): Die Linie steht am Baustein bzw. Absatz, an dem die Seite
+ * im Druck beginnt. Liefert die Zahl der Seiten.
+ */
+export function markPageMap(sheet, map) {
+  sheet.querySelectorAll(':scope > .ds-autobreak').forEach((m) => m.remove());
+  const docEl = sheet.querySelector('.docspec');
+  if (!docEl || !map) return 1;
+  const z = sheet.getBoundingClientRect().width / (sheet.offsetWidth || 1) || 1;
+  const sheetTop = sheet.getBoundingClientRect().top;
+  const y = (px) => (px - sheetTop) / z;
+  const marks = [];
+  const seen = new Set();
+  for (const b of map.breaks || []) {
+    const key = `${b.id}#${b.para || 0}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const wrap = docEl.querySelector(`.ds-b[data-bid="${CSS.escape(b.id)}"]`);
+    if (!wrap?.getClientRects().length) continue;
+    // Gleich nach einem eingefügten Umbruch: Der trägt die Zahl selbst.
+    if (!(b.at > 0) && wrap.previousElementSibling?.dataset?.btype === 'pagebreak') {
+      marks.push({ y: y(wrap.previousElementSibling.getBoundingClientRect().top), page: b.page, manual: wrap.previousElementSibling });
+      continue;
+    }
+    const el = b.para !== undefined ? (wrap.querySelectorAll('p')[b.para] || wrap) : wrap;
+    const r = el.getBoundingClientRect();
+    marks.push({ y: y(r.top + (b.at > 0 ? b.at * r.height : 0)), page: b.page });
+  }
+  for (const m of marks) {
+    if (m.manual) {
+      const span = m.manual.querySelector('.ds-pagebreak span, .ds-pagebreak-mark span');
+      if (span) span.textContent = `Seitenumbruch · Seite ${m.page}`;
+      continue;
+    }
+    const mark = document.createElement('div');
+    mark.className = 'ds-autobreak';
+    mark.style.top = `${m.y}px`;
+    mark.innerHTML = `<span>Seite ${m.page}</span>`;
+    sheet.appendChild(mark);
+  }
+  return map.pages || 1;
+}

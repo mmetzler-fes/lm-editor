@@ -16,6 +16,11 @@ import { openCropDialog, dataUrlFile } from './image-crop.js';
 import { drawioAvailable, drawioToBlock, drawioGroupToBlock } from './drawio.js';
 
 const BLOCK_NAMES = { box: 'Kasten', note: 'Hinweis', solution: 'Lösung', columns: 'Spalten', table: 'Tabelle', bulletList: 'Liste', orderedList: 'Liste', codeBlock: 'Code', blockquote: 'Zitat' };
+/** Name eines Bausteins am Stück im Menü („🗑 Linien entfernen“). */
+function atomName(b) {
+  if (b.type === 'karo') return { linien: 'Linien', leer: 'Leeres Feld', frei: 'Freies Feld' }[b.pattern] || 'Karo';
+  return { image: 'Bild', group: 'Zeichenrahmen', quiz: 'Quiz', formula: 'Formel', spacer: 'Abstand', pagebreak: 'Seitenumbruch', toc: 'Inhaltsverzeichnis', lab: 'Labor' }[b.type] || 'Baustein';
+}
 /** Einfügen im Kontextmenü: „¶ Text“ direkt, der Rest im Untermenü – sonst wird das Menü höher als das Fenster. */
 function insertMenu(entries) {
   const list = entries.filter((x, i, a) => !(x === '-' && (i === 0 || a[i - 1] === '-')));
@@ -666,6 +671,8 @@ export function mountTiptapSurface(box, host) {
         if (next) sel.apply(next);
       } }] : []),
       ...(sel.block.type === 'group' ? [{ label: '⊟ Gruppierung lösen', onClick: () => sel.apply(ungroup(sel.block)) }] : []),
+      // Entfernen ohne Tastatur (Entf geht auch) – z. B. am iPad.
+      { label: `🗑 ${atomName(sel.block)} entfernen`, hint: 'Entf', danger: true, onClick: () => pm.removeBlock(sel) },
       '-',
     ];
   };

@@ -1786,7 +1786,7 @@ export function createPmEditor(element, spec, host = {}) {
       const { selection } = editor.state;
       if (!(selection instanceof NodeSelection) || selection.node.isInline) return null;
       const pos = selection.from;
-      return { block: blockOfNode(selection.node), apply: applyAt(editor, () => pos) };
+      return { block: blockOfNode(selection.node), apply: applyAt(editor, () => pos), pos, node: selection.node };
     },
     /**
      * Seitenwechsel aus der Seitenrechnung (page-map.js) einzeichnen: am Baustein `data-page-start="n"`, mitten

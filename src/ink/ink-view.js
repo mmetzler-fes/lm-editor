@@ -225,14 +225,38 @@ export function mergeStands(base, top) {
 }
 
 /**
+ * Bereich hoch/quer im anderen Format (Baustein orientation) auf dem Blatt: Maße für paper.css setzen
+ * (Breite der gedrehten Seite, Ränder wie das Blatt) und Klasse lm-has-turned. true, wenn es einen gibt.
+ */
+export function prepareTurned(sheet, { landscape = false, page = null } = {}) {
+  const turned = !!sheet.querySelector(landscape ? '.ds-orientation-portrait' : '.ds-orientation-landscape');
+  sheet.classList.toggle('lm-has-turned', turned);
+  if (!turned) return false;
+  const cs = getComputedStyle(sheet);
+  sheet.style.setProperty('--lm-ml', cs.paddingLeft);
+  sheet.style.setProperty('--lm-mr', cs.paddingRight);
+  sheet.style.setProperty('--lm-area-w', `${page?.height || (landscape ? 21 : 29.7)}cm`);
+  return true;
+}
+
+/** Breite des Blatts in CSS-Pixeln (ohne Zoom) – samt Bereichen, die rechts darüber hinausragen. */
+export function sheetWidth(sheet) {
+  const r = sheet.getBoundingClientRect();
+  const k = r.width ? sheet.offsetWidth / r.width : 1;
+  let right = r.right;
+  for (const a of sheet.querySelectorAll('.ds-orientation')) right = Math.max(right, a.getBoundingClientRect().right);
+  return (right - r.left) * k;
+}
+
+/**
  * Striche einer Ebene (nur zum Ansehen) in ein gerendertes Blatt zeichnen –
  * je Baustein ein SVG (`.ink-print-layer`). `sheet`: das .lm-paper-Element.
  */
 export function drawLayer(sheet, layer, { className = '' } = {}) {
   const docEl = sheet.querySelector('.docspec') || sheet;
   const r = sheet.getBoundingClientRect();
-  const pageW = sheet.offsetWidth * PX_PT;
-  const k = r.width ? pageW / r.width : PX_PT;
+  const pageW = sheetWidth(sheet) * PX_PT;
+  const k = r.width ? (sheet.offsetWidth * PX_PT) / r.width : PX_PT;
   const padLeft = parseFloat(getComputedStyle(sheet).paddingLeft) * PX_PT;
   for (const [bid, entry] of Object.entries(layer?.blocks || {})) {
     const items = entry.items || [];
@@ -331,10 +355,12 @@ export async function showInkView(view, stand, { landscape = false } = {}) {
 
   // Messen in natürlicher Größe, dann verkleinern.
   wrap.style.zoom = '1';
+  prepareTurned(sheet, { landscape });
   drawLayer(sheet, layer);
+  const full = sheetWidth(sheet);
   const fit = () => {
     const room = view.clientWidth;
-    if (room > 0) wrap.style.zoom = String(Math.min(1, room / sheet.offsetWidth));
+    if (room > 0) wrap.style.zoom = String(Math.min(1, room / full));
   };
   fit();
   wrap._observer = new ResizeObserver(fit);

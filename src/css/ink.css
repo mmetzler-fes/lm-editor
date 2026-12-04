@@ -287,6 +287,11 @@ body.ink-open { overflow: hidden; }
 .ink-paper-host .lm-paper { position: relative; }
 /* Was breiter ist als das Blatt (Leiste einer HTML-App, vergrößertes Quiz), schiebt das Blatt nicht seitlich hin und her. */
 .ink-paper-host .lm-paper { overflow-x: clip; }
+/* Bereich im anderen Format (orientation) ragt rechts über das Blatt: nicht abschneiden; die Seite
+   (Zeichenfläche, so breit wie er) ist daneben durchsichtig – weiß sind nur Blatt und Bereich. */
+.ink-paper-host .lm-paper.lm-has-turned { overflow-x: visible; }
+.ink-page.ink-has-turned { background: transparent; box-shadow: none; }
+.ink-page.ink-has-turned .lm-paper { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
 /* Beschriftung der Lehrkraft unter der eigenen (Schüler, nur zum Ansehen) hängt an ihrem Baustein. */
 .ink-paper-host .ds-b { position: relative; }
 .ink-teacher-layer { pointer-events: none; }

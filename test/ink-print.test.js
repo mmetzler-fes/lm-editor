@@ -59,3 +59,14 @@ describe('Eigene Bausteine (layer.inserts mit content)', () => {
   });
 });
 
+
+describe('Bereich hoch/quer: volle Breite eines Felds', () => {
+  it('im Querformat-Bereich die der Querseite', () => {
+    const spec = { content: [{ type: 'karo', lines: 2 }, { type: 'orientation', orientation: 'landscape', blocks: [{ type: 'karo', lines: 2 }] }] };
+    const out = applyInkToSpec(spec, { karo: [{ path: '0', width: 16.5 }, { path: '1.0', width: 16.5 }] }, { fullCm: 16.5, turnedCm: 25 });
+    expect(out.content[0].width).toBe(undefined); // volle Breite hoch
+    expect(out.content[1].blocks[0].width).toBe('16.5cm'); // quer schmaler als die Zeile
+    const full = applyInkToSpec(spec, { karo: [{ path: '1.0', width: 25 }] }, { fullCm: 16.5, turnedCm: 25 });
+    expect(full.content[1].blocks[0].width).toBe(undefined);
+  });
+});

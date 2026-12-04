@@ -93,12 +93,19 @@ export function safeInsertContent(content) {
  *   oder mit `content` (DocSpec-Bausteine, safeInsertContent) eingefügte Textblöcke, Tabellen, Bilder.
  * Das Original bleibt unverändert.
  */
-export function applyInkToSpec(spec, { karo = [], overlays = [], inserts = [] } = {}, { fullCm = spec?.orientation === 'landscape' ? 25 : 16.5 } = {}) {
+export function applyInkToSpec(spec, { karo = [], overlays = [], inserts = [] } = {},
+  { fullCm = spec?.orientation === 'landscape' ? 25 : 16.5, turnedCm = spec?.orientation === 'landscape' ? 16.5 : 25 } = {}) {
   const out = structuredClone(spec && typeof spec === 'object' ? spec : { content: [] });
   if (!Array.isArray(out.content)) out.content = [];
+  // Volle Breite eines Felds: im Bereich im anderen Format (orientation) die der gedrehten Seite.
+  const sheet = spec?.orientation === 'landscape' ? 'landscape' : 'portrait';
+  const fullAt = (path) => {
+    const top = out.content[Number(String(path ?? '').split('.')[0])];
+    return top?.type === 'orientation' && (top.orientation === 'portrait' ? 'portrait' : 'landscape') !== sheet ? turnedCm : fullCm;
+  };
   for (const k of karo) {
     const b = blockAt(out.content, k.path);
-    if (b?.type === 'karo') applyField(b, k, fullCm);
+    if (b?.type === 'karo') applyField(b, k, fullAt(k.path));
   }
   for (const o of overlays) {
     if (o.insert) continue;
@@ -114,7 +121,7 @@ export function applyInkToSpec(spec, { karo = [], overlays = [], inserts = [] } 
       if (!blocks) return null;
     } else {
       const block = { type: 'karo', lines: 1 };
-      applyField(block, ins, fullCm);
+      applyField(block, ins, typeof ins.after === 'string' && ins.after !== 'end' ? fullAt(ins.after) : fullCm);
       blocks = [block];
     }
     // Striche auf dem Eingefügten hängen am ersten Baustein (y ab seiner Oberkante).

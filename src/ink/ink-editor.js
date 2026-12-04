@@ -4,7 +4,7 @@ import {
   isBox, resizedBox, resizedKeepingRatio, corners, MM, textBox as textFrame, isScribble, scribbleTargets,
 } from './ink-geometry.js';
 import { rulerSvg, rulerHandles } from './ink-ruler.js';
-import { svgEl, itemSvg, fieldSvg, shapeSvg, imageSvg, inkSvgFor, inkSvgBox, fieldMaxCm, pageBodyCm } from './ink-view.js';
+import { svgEl, itemSvg, fieldSvg, shapeSvg, imageSvg, inkSvgFor, inkSvgBox, fieldMaxCm, pageBodyCm, prepareTurned, sheetWidth } from './ink-view.js';
 import { isRich, richHtml, richHasFormula, mergeParagraphs, PX_PT as RICH_PX_PT } from './ink-rich.js';
 import { pasteToSpec } from '../doc/paste.js';
 import { askTable } from '../editor/block-dialog.js';
@@ -1638,6 +1638,8 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     if (headOn && paper.headerPdf) {
       try { placeHead(sheet, await headStrip()); } catch (err) { status(`Kopfzeile: ${err.message}`); }
     }
+    // Bereich im anderen Format: ragt rechts über das Blatt hinaus, die Zeichenfläche wächst mit.
+    el.classList.toggle('ink-has-turned', prepareTurned(sheet, { landscape: !!paper.landscape, page: paper.page }));
     // Erst mit den richtigen Schriften stimmen die Zeilenumbrüche.
     try { await document.fonts?.ready; } catch (_) { /* ohne */ }
     paperView = { el: sheet, host, blocks: [], pending: false };
@@ -1698,11 +1700,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       if (paper.pageMap) markPageMap(v.el, paper.pageMap);
       else markPageBreaks(v.el, { landscape: !!paper.landscape, bodyCm: pageBodyCm(paper.page) });
     } catch (_) { /* nur Anzeige */ }
-    page.w = v.el.offsetWidth * PX_PT;
+    page.w = sheetWidth(v.el) * PX_PT;
     page.h = v.el.offsetHeight * PX_PT;
     for (const svg of [page.svg, page.top]) svg.setAttribute('viewBox', `0 0 ${page.w} ${page.h}`);
     const r = v.el.getBoundingClientRect();
-    const k = r.width ? page.w / r.width : 1;
+    const k = r.width ? (v.el.offsetWidth * PX_PT) / r.width : 1;
     // Ausgeblendete Bausteine (z. B. Lösungen) haben keine Lage – an ihnen hängt nichts.
     v.blocks = [...v.el.querySelectorAll('[data-bid]')].filter((el) => el.getClientRects().length).map((el) => {
       const b = el.getBoundingClientRect();
@@ -1783,6 +1785,12 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   const BLOCK_PATTERNS = { karo: '▦ Karo', linien: '☰ Linien', leer: '▢ Leer', frei: '◌ Unsichtbar' };
   const FIELD_MIN_CM = 2;
   const FIELD_MAX_CM = fieldMaxCm(!!paper?.landscape, paper?.page);
+  // Im Bereich im anderen Format (orientation): Satzbreite der gedrehten Seite.
+  const FIELD_MAX_TURNED_CM = fieldMaxCm(!paper?.landscape, paper?.page ? { ...paper.page, width: paper.page.height, height: paper.page.width } : null);
+  const fieldMax = (el) => {
+    const area = el?.closest?.('.ds-orientation');
+    return area && area.dataset.orientation !== (paper?.landscape ? 'landscape' : 'portrait') ? FIELD_MAX_TURNED_CM : FIELD_MAX_CM;
+  };
 
   /** Maße eines Schreibfelds im Dokument (beim ersten Mal am Element abgelegt). */
   function fieldBase(karo) {
@@ -1799,7 +1807,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   /** Ein Schreibfeld zeichnen: Höhe mindestens wie im Dokument, Breite und Muster wie gewählt. */
   function paintField(karo, { lines, width, pattern }) {
     karo.style.height = `${karoHeightCm(lines, pattern)}cm`;
-    if (width && width < FIELD_MAX_CM) karo.style.width = `${width}cm`; else karo.style.removeProperty('width');
+    if (width && width < fieldMax(karo)) karo.style.width = `${width}cm`; else karo.style.removeProperty('width');
     karo.classList.toggle('ds-karo-linien', pattern === 'linien');
     karo.classList.toggle('ds-karo-leer', pattern === 'leer');
     karo.classList.toggle('ds-karo-frei', pattern === 'frei');
@@ -1863,7 +1871,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     if (paper.setField && !el.dataset.inserted) {
       const bid = el.dataset.bid;
       status('…');
-      Promise.resolve(paper.setField(bid, { lines: next.lines, width: next.width && next.width < FIELD_MAX_CM ? next.width : null, pattern: next.pattern }))
+      Promise.resolve(paper.setField(bid, { lines: next.lines, width: next.width && next.width < fieldMax(el) ? next.width : null, pattern: next.pattern }))
         .then(() => { delete karoMap[bid]; delete karoMap[`p:${el.dataset.bpath}`]; return layoutPaper(); })
         .then(() => status('💾 Im Dokument gespeichert'))
         .catch((err) => status(`⚠️ ${err?.message || err}`));
@@ -1873,8 +1881,9 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     const entry = {};
     if (next.lines !== base.lines) entry.lines = next.lines;
     // Breite: null = Satzbreite; 16,5 in der Ebene heißt „volle Breite“ (bei schmalerem Feld im Dokument).
-    const norm = (w) => (w && w < FIELD_MAX_CM ? w : null);
-    if (norm(next.width) !== norm(base.width)) entry.width = norm(next.width) || FIELD_MAX_CM;
+    const max = fieldMax(el);
+    const norm = (w) => (w && w < max ? w : null);
+    if (norm(next.width) !== norm(base.width)) entry.width = norm(next.width) || max;
     if (next.pattern !== base.pattern) entry.pattern = next.pattern;
     const old = JSON.stringify(fieldOf(el));
     if (old === JSON.stringify(entry)) return;
@@ -1978,7 +1987,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         const next = { ...start };
         const move = (ev) => {
           if (y) next.lines = Math.max(minY, Math.min(KARO_MAX, Math.round((ev.clientY - r0.top) / (pxPerCm / 2))));
-          if (x) next.width = Math.max(FIELD_MIN_CM, Math.min(FIELD_MAX_CM, Math.round(((ev.clientX - r0.left) / pxPerCm) * 2) / 2));
+          if (x) next.width = Math.max(FIELD_MIN_CM, Math.min(fieldMax(el), Math.round(((ev.clientX - r0.left) / pxPerCm) * 2) / 2));
           paintField(karo, next);
         };
         const up = () => {

@@ -184,8 +184,16 @@ export function markPageMap(sheet, map) {
     }
     const el = b.para !== undefined ? (wrap.querySelectorAll('p')[b.para] || wrap) : wrap;
     const r = el.getBoundingClientRect();
-    marks.push({ y: y(r.top + (b.at > 0 ? b.at * r.height : 0)), page: b.page });
+    // Im Bereich hoch/quer: die Linie so breit wie er.
+    const area = wrap.closest('.ds-orientation');
+    marks.push({ y: y(r.top + (b.at > 0 ? b.at * r.height : 0)), page: b.page, width: area ? area.offsetWidth : 0 });
   }
+  // Bereiche hoch/quer: ihre Seiten an der Beschriftung.
+  docEl.querySelectorAll(':scope > .ds-b[data-btype="orientation"]').forEach((w) => {
+    const label = areaPagesLabel(map, w.dataset.bid);
+    const area = w.querySelector('.ds-orientation');
+    if (label) area?.setAttribute('data-pages', label); else area?.removeAttribute('data-pages');
+  });
   for (const m of marks) {
     if (m.manual) {
       const span = m.manual.querySelector('.ds-pagebreak span, .ds-pagebreak-mark span');
@@ -195,6 +203,7 @@ export function markPageMap(sheet, map) {
     const mark = document.createElement('div');
     mark.className = 'ds-autobreak';
     mark.style.top = `${m.y}px`;
+    if (m.width) { mark.style.right = 'auto'; mark.style.width = `${m.width}px`; }
     mark.innerHTML = `<span>Seite ${m.page}</span>`;
     sheet.appendChild(mark);
   }

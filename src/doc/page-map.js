@@ -4,7 +4,9 @@
 // (page.measured, siehe page-layout.js) – und rechnet daraus die Seitenwechsel. Unabhängig davon,
 // ob eine Vorschau sichtbar ist: Modul-Editor, Vorschau und Stift-Editor zeigen dasselbe Ergebnis.
 
-import { renderDocSpecHtml } from './docspec.js';
+import { renderDocSpecHtml, areaPagesLabel } from './docspec.js';
+
+export { areaPagesLabel };
 import { layoutSegments, collectBlocks, bodyPxOf, applyMeasuredStyles, afterBreakPxOf } from './page-layout.js';
 
 /**
@@ -84,7 +86,7 @@ const areaOrientation = (b) => (b?.orientation === 'portrait' ? 'portrait' : 'la
 /** Messblatt: Breite und Ränder der Seite, Schrift und Abstände wie im Druck gemessen. */
 function measureSheet(host, page, measured, html) {
   const sheet = document.createElement('div');
-  sheet.className = `lm-paper${page.width > page.height ? ' lm-landscape' : ''}`;
+  sheet.className = `lm-paper lm-measure${page.width > page.height ? ' lm-landscape' : ''}`;
   sheet.style.cssText = `width:${page.width}cm;min-height:0;padding:0 ${page.margin.right}cm 0 ${page.margin.left}cm;zoom:1`;
   sheet.innerHTML = html;
   applyMeasuredStyles(sheet, measured);
@@ -101,6 +103,14 @@ export function rotatedMeasure(page, measured) {
   if (!measured) return null;
   const textWidthCm = measured.textWidthCm > 0 ? Math.max(1, page.height - page.margin.left - page.margin.right) : measured.textWidthCm;
   return { ...measured, bodyBottomCm: page.width - (page.height - measured.bodyBottomCm), textWidthCm };
+}
+
+/** Maße eines Bereichs im anderen Format am Blatt (paper.css): Breite der gedrehten Seite, Ränder. */
+export function areaVars(el, page) {
+  if (!el || !page) return;
+  el.style.setProperty('--lm-area-w', `${page.height}cm`);
+  el.style.setProperty('--lm-ml', `${page.margin.left}cm`);
+  el.style.setProperty('--lm-mr', `${page.margin.right}cm`);
 }
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));

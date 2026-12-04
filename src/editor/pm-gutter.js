@@ -45,6 +45,14 @@ export function mountBlockGutter(scroller, pm, openMenu) {
     view.state.doc.forEach((node, pos) => {
       const dom = view.nodeDOM(pos);
       if (dom?.getBoundingClientRect) out.push({ pos, node, dom });
+      // Bereich hoch/quer: auch seine Bausteine (sie liegen dahinter in der Liste und gehen bei Gleichstand vor).
+      if (node.type.name === 'orientation') {
+        node.forEach((child, off) => {
+          const at = pos + 1 + off;
+          const cdom = view.nodeDOM(at);
+          if (cdom?.getBoundingClientRect) out.push({ pos: at, node: child, dom: cdom });
+        });
+      }
     });
     return out;
   };
@@ -56,7 +64,7 @@ export function mountBlockGutter(scroller, pm, openMenu) {
       const r = b.dom.getBoundingClientRect();
       if (!r.height) continue;
       const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
-      if (d < bd) { bd = d; best = { ...b, r }; }
+      if (d < bd || (d === 0 && bd === 0)) { bd = d; best = { ...b, r }; }
     }
     return bd < 24 ? best : null;
   };

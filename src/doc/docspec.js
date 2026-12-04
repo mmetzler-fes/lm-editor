@@ -16,6 +16,13 @@ export const DOC_BLOCK_TYPES = ['section', 'task', 'subtask', 'heading', 'text',
 /** Bereich hoch/quer (`orientation`): eigene Seiten im anderen Format, gleiche Kopf-/Fußzeile – nur in der obersten Ebene. */
 export const ORIENTATIONS = ['landscape', 'portrait'];
 export const ORIENTATION_NAMES = { landscape: 'Querformat-Bereich', portrait: 'Hochformat-Bereich' };
+/** Seiten eines Bereichs hoch/quer für seine Beschriftung: „ · Seite 2–3“ (leer, wenn unbekannt). */
+export function areaPagesLabel(map, id) {
+  const g = id ? (map?.segments || []).find((x) => x.area === id) : null;
+  if (!g) return '';
+  return g.pages > 1 ? ` · Seite ${g.firstPage}–${g.firstPage + g.pages - 1}` : ` · Seite ${g.firstPage}`;
+}
+
 
 const HEADING_TYPES = ['section', 'task', 'subtask'];
 const WITH_BLOCKS = ['section', 'task', 'subtask', 'solution', 'box', 'columns', 'column', 'orientation'];

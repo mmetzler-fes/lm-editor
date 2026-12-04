@@ -7,24 +7,35 @@
 // (BlockSelection) mit einem Bereich je Baustein: Strg+C/X, Entf und Ziehen an ⠿ gelten damit für
 // alle zusammen (ProseMirror kopiert sel.content() und löscht über sel.replace()). Dazu Gruppieren:
 // nebeneinander in Spalten oder in einen Kasten – und eine Gruppe wieder auflösen.
-// Bausteine in Kästen, Spalten und Tabellen: nur einzeln (ein Klick), nicht mehrfach.
+// Bausteine in Kästen, Spalten und Tabellen: nur einzeln (ein Klick), nicht mehrfach. Ein Bereich hoch/quer
+// (orientation) ist eine eigene oberste Ebene: Darin markiert man wie im Dokument, nur nicht über seinen Rand.
 
 import { Extension, Fragment, NodeSelection, Plugin, PluginKey, Slice, TextSelection } from '../vendor/tiptap/tiptap.mjs';
 
 // ProseMirror exportiert die Basisklasse nicht – sie ist die Oberklasse von TextSelection.
 const Selection = Object.getPrototypeOf(TextSelection);
 
-/** Liegt bei `pos` ein Baustein der obersten Ebene? */
+/** Liegt bei `pos` ein Baustein der obersten Ebene (direkt im Dokument oder direkt in einem Bereich hoch/quer)? */
 export function isTopBlock(doc, pos) {
   if (!(pos >= 0) || pos >= doc.content.size) return false;
   const node = doc.nodeAt(pos);
-  return !!node && node.isBlock && doc.resolve(pos).depth === 0;
+  if (!node || !node.isBlock) return false;
+  const $p = doc.resolve(pos);
+  return $p.depth === 0 || ($p.depth === 1 && $p.parent.type.name === 'orientation');
 }
 
-/** Stelle des Bausteins der obersten Ebene, in dem `pos` liegt (oder der bei `pos` beginnt). */
+/** Ebene eines solchen Bausteins: 0 = Dokument, sonst die Stelle des Bereichs. */
+const levelOf = (doc, pos) => { const $p = doc.resolve(pos); return $p.depth === 0 ? 0 : $p.before(1) + 1; };
+
+/** Stelle des Bausteins der obersten Ebene, in dem `pos` liegt (oder der bei `pos` beginnt) – in einem Bereich der darin. */
 export function topBlockAt(doc, pos) {
   if (pos < 0 || pos > doc.content.size) return null;
   const $p = doc.resolve(pos);
+  if ($p.depth >= 1 && $p.node(1).type.name === 'orientation') {
+    if ($p.depth >= 2) return $p.before(2);
+    if (isTopBlock(doc, pos)) return pos;
+    return $p.before(1);
+  }
   if ($p.depth >= 1) return $p.before(1);
   return isTopBlock(doc, pos) ? pos : null;
 }
@@ -63,9 +74,13 @@ export class BlockSelection extends Selection {
 BlockSelection.prototype.visible = false;
 Selection.jsonID('lmBlocks', BlockSelection);
 
-/** Markierung für diese Bausteine (auch nur einer – schon der erste Strg+Klick zeigt den Rahmen); keiner → null. */
+/**
+ * Markierung für diese Bausteine (auch nur einer – schon der erste Strg+Klick zeigt den Rahmen); keiner → null.
+ * Alle auf einer Ebene: die des letzten (zuletzt angeklickten).
+ */
 export function blocksSelection(doc, positions) {
-  const ps = [...new Set(positions)].filter((p) => isTopBlock(doc, p));
+  let ps = [...new Set(positions)].filter((p) => isTopBlock(doc, p));
+  if (ps.length) { const level = levelOf(doc, positions.filter((p) => ps.includes(p)).at(-1)); ps = ps.filter((p) => levelOf(doc, p) === level); }
   return ps.length ? new BlockSelection(doc, ps) : null;
 }
 
@@ -92,12 +107,15 @@ export function toggleBlock(state, pos) {
 export function extendBlocks(state, pos) {
   if (!isTopBlock(state.doc, pos)) return null;
   const base = basePositions(state);
-  if (!base.length) return blocksSelection(state.doc, [pos]);
-  const from = Math.min(base[0], pos);
-  const to = Math.max(base[base.length - 1], pos);
+  const level = levelOf(state.doc, pos);
+  const same = base.filter((p) => levelOf(state.doc, p) === level);
+  if (!same.length) return blocksSelection(state.doc, [pos]);
+  const from = Math.min(same[0], pos);
+  const to = Math.max(same[same.length - 1], pos);
   const ps = [];
-  state.doc.forEach((_n, p) => { if (p >= from && p <= to) ps.push(p); });
-  return blocksSelection(state.doc, ps);
+  const parent = level ? state.doc.nodeAt(level - 1) : state.doc;
+  parent.forEach((_n, off) => { const p = level + off; if (p >= from && p <= to) ps.push(p); });
+  return blocksSelection(state.doc, [...ps.filter((p) => p !== pos), pos]);
 }
 
 /**
@@ -111,7 +129,7 @@ export function groupTr(state, positions, kind, cols = 2) {
   const nodes = ps.map((p) => doc.nodeAt(p));
   let group;
   if (kind === 'landscape' || kind === 'portrait') {
-    if (nodes.some((n) => n.type.name === 'orientation')) return null;
+    if (nodes.some((n) => n.type.name === 'orientation') || levelOf(doc, ps[0]) !== 0) return null;
     group = schema.nodes.orientation.create({ orientation: kind }, Fragment.from(nodes));
   } else if (kind === 'columns') {
     const k = Math.max(1, Math.min(cols, nodes.length));

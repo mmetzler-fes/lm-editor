@@ -68,3 +68,23 @@
 .lm-paper.lm-measured .docspec .ds-b:has(+ .ds-b > h2.ds-heading) > .ds-karo:last-child { margin-bottom: var(--lm-karo-head-gap, max(0cm, calc(var(--lm-karo-gap, 0.2cm) - var(--lm-h1-above)))); }
 .lm-paper.lm-measured .docspec .ds-b:has(+ .ds-b > h3.ds-heading) > .ds-karo:last-child { margin-bottom: var(--lm-karo-head-gap, max(0cm, calc(var(--lm-karo-gap, 0.2cm) - var(--lm-h2-above)))); }
 .lm-paper.lm-measured .docspec .ds-b:has(+ .ds-b > h4.ds-heading) > .ds-karo:last-child { margin-bottom: var(--lm-karo-head-gap, max(0cm, calc(var(--lm-karo-gap, 0.2cm) - var(--lm-h3-above)))); }
+
+/* ===== Bereich hoch/quer (Baustein orientation): eigene Seiten im anderen Format =====
+   Auf dem Blatt so breit wie seine gedrehte Seite – das Blatt wird dort breiter (bzw. schmaler).
+   Maße setzt der Gastgeber am Blatt: --lm-area-w (Breite der gedrehten Seite), --lm-ml / --lm-mr (Ränder). */
+.ds-pm-surface .ds-pm-orientation, .docspec .ds-orientation { border-top: 2px dashed #94a3b8; border-bottom: 2px dashed #94a3b8; padding: 4px 0; margin: 10px 0; }
+.ds-pm-surface .ds-pm-orientation::before, .docspec .ds-orientation::before { display: block; font-size: 0.8em; color: #64748b; user-select: none; content: '⟲ Querformat-Bereich – eigene Seiten im Querformat' attr(data-pages); }
+.ds-pm-surface .ds-pm-orientation-portrait::before, .docspec .ds-orientation-portrait::before { content: '⟲ Hochformat-Bereich – eigene Seiten im Hochformat' attr(data-pages); }
+:is(.ds-pm-paper:not(.lm-landscape) .ds-pm-orientation-landscape, .ds-pm-paper.lm-landscape .ds-pm-orientation-portrait,
+  .lm-paper:not(.lm-landscape) .docspec .ds-orientation-landscape, .lm-paper.lm-landscape .docspec .ds-orientation-portrait) {
+  box-sizing: border-box; width: var(--lm-area-w, 29.7cm); margin-left: calc(-1 * var(--lm-ml, 2.5cm));
+  padding-left: var(--lm-ml, 2.5cm); padding-right: var(--lm-mr, 2cm);
+  background: #fff; box-shadow: 0 1px 6px rgba(15, 23, 42, 0.18);
+}
+/* Darin nutzen Schreibfelder, Tabellen und Bilder in „ganzer Breite“ die Zeile des Bereichs (wie im Druck). */
+:is(.ds-pm-orientation, .docspec .ds-orientation) .ds-karo { max-width: 100%; }
+:is(.ds-pm-orientation-landscape, .docspec .ds-orientation-landscape) :is(.ds-image-full > img, .ds-group-full > .ds-group-box) { width: 100% !important; }
+.docspec .ds-orientation-landscape .ds-table:not([style*="width"]) { width: 100%; }
+/* Messblatt der Seitenrechnung (page-map.js): ohne Rahmen und Beschriftung – sie stehen nicht im Druck. */
+.lm-paper.lm-measure .docspec .ds-orientation { border: 0; padding: 0; margin: 0; box-shadow: none; width: auto; }
+.lm-paper.lm-measure .docspec .ds-orientation::before { content: none; }

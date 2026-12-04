@@ -9,7 +9,7 @@ import {
   history, undo, redo, gapCursor, dropCursor, tableEditing, goToNextCell, isInTable,
   addRowBefore, addRowAfter, addColumnBefore, addColumnAfter, deleteRow, deleteColumn, deleteTable, mergeCells, splitCell, TableMap, CellSelection,
 } from '../vendor/tiptap/tiptap.mjs';
-import { KARO_MAX_WIDTH_CM, karoHeightCm, INLINE_MATH_SOURCE, latexToMathml, tableLineStyle, TEXT_WIDTH_CM, equalWidths, parseSlashCommand, parseUnicodeEscape, headingNumber, tocHtml } from '../doc/docspec.js';
+import { KARO_MAX_WIDTH_CM, karoHeightCm, INLINE_MATH_SOURCE, latexToMathml, tableLineStyle, TEXT_WIDTH_CM, equalWidths, parseSlashCommand, parseUnicodeEscape, headingNumber, tocHtml, areaPagesLabel } from '../doc/docspec.js';
 import { widgetHtml } from '../doc/docspec-html.js';
 import { isInlinePaste, pasteToSpec } from '../doc/paste.js';
 import { LOCAL_IMG, replaceLocalImages, drawWmf } from '../doc/rtf-images.js';
@@ -1825,10 +1825,25 @@ export function createPmEditor(element, spec, host = {}) {
         view.dom.querySelectorAll('[data-page-start]').forEach((el) => { el.removeAttribute('data-page-start'); el.style.removeProperty('--lm-page-at'); });
         view.dom.querySelectorAll('[data-page]').forEach((el) => el.removeAttribute('data-page'));
         const count = new Map();
-        let prev = null;
-        view.state.doc.forEach((node, pos) => {
-          const before = prev;
-          prev = { node, pos };
+        // Auch in einem Bereich hoch/quer: Seiten beginnen dort bei seinen Bausteinen.
+        const visit = (parent, base) => {
+          let prev = null;
+          parent.forEach((node, off) => {
+            const pos = base + off;
+            const before = prev;
+            prev = { node, pos };
+            if (node.type.name === 'orientation') {
+              // Seiten des Bereichs an seiner Beschriftung („· Seite 2–3“).
+              const label = areaPagesLabel(map, node.attrs?.id);
+              const dom = view.nodeDOM(pos);
+              if (label && dom?.setAttribute) dom.setAttribute('data-pages', label);
+              else dom?.removeAttribute?.('data-pages');
+              visit(node, pos + 1);
+            }
+            mark(node, pos, before);
+          });
+        };
+        const mark = (node, pos, before) => {
           const id = node.attrs?.id;
           if (!id) return;
           const k = count.get(id) || 0;
@@ -1847,7 +1862,8 @@ export function createPmEditor(element, spec, host = {}) {
           if (!el?.setAttribute) return;
           el.setAttribute('data-page-start', String(b.page));
           if (b.at > 0) el.style.setProperty('--lm-page-at', `${(b.at * 100).toFixed(2)}%`);
-        });
+        };
+        visit(view.state.doc, 0);
       } finally {
         view.domObserver?.start?.();
       }

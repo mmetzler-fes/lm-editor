@@ -124,6 +124,23 @@ describe('Gruppieren', () => {
     expect(ungroupTr(state, 0)).toBe(null);
   });
 
+  it('im Bereich markieren wie im Dokument, aber nicht über seinen Rand', () => {
+    const state = stateOf([table('A'), { type: 'orientation', orientation: 'landscape', blocks: [table('B'), table('C'), table('D')] }]);
+    const [a, q] = tops(state);
+    const [b, c, d] = [q + 1, q + 1 + state.doc.nodeAt(q + 1).nodeSize, 0];
+    const dPos = c + state.doc.nodeAt(c).nodeSize;
+    expect(topBlockAt(state.doc, c + 3)).toBe(c);
+    const s1 = state.apply(state.tr.setSelection(toggleBlock(state, b)));
+    expect(extendBlocks(s1, dPos).positions).toEqual([b, c, dPos]);
+    // Klick außerhalb: neue Markierung dort, nicht gemischt
+    expect(toggleBlock(s1, a).positions).toEqual([a]);
+    const s2 = s1.apply(s1.tr.setSelection(extendBlocks(s1, dPos)));
+    const out = specOf(s2.apply(groupTr(s2, s2.selection.positions, 'box')));
+    expect(out[1].blocks.map((x) => x.type)).toEqual(['box']);
+    expect(groupTr(s2, s2.selection.positions, 'landscape')).toBe(null);
+    void d;
+  });
+
   it('Im Querformat setzen und wieder auflösen; kein Bereich im Bereich', () => {
     const state = stateOf([{ type: 'text', text: 'Vor' }, table('A'), table('B')]);
     const [, a, b] = tops(state);

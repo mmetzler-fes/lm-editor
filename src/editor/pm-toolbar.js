@@ -15,7 +15,7 @@ import { openLinkDialog } from './link-dialog.js';
 import { openCropDialog, dataUrlFile } from './image-crop.js';
 import { drawioAvailable, drawioToBlock, drawioGroupToBlock } from './drawio.js';
 
-const BLOCK_NAMES = { box: 'Kasten', note: 'Hinweis', solution: 'Lösung', columns: 'Spalten', table: 'Tabelle', bulletList: 'Liste', orderedList: 'Liste', codeBlock: 'Code', blockquote: 'Zitat' };
+const BLOCK_NAMES = { orientation: 'Bereich', box: 'Kasten', note: 'Hinweis', solution: 'Lösung', columns: 'Spalten', table: 'Tabelle', bulletList: 'Liste', orderedList: 'Liste', codeBlock: 'Code', blockquote: 'Zitat' };
 /** Name eines Bausteins am Stück im Menü („🗑 Linien entfernen“). */
 function atomName(b) {
   if (b.type === 'karo') return { linien: 'Linien', leer: 'Leeres Feld', frei: 'Freies Feld' }[b.pattern] || 'Karo';
@@ -636,6 +636,9 @@ export function mountTiptapSurface(box, host) {
   };
   /** Seite in draw.io: quer, wenn das Dokument quer ist (Textbreite über 20 cm). */
   const drawioPage = () => ({ landscape: Number(host.fullWidthCm?.()) > 20 });
+  // Bereich im anderen Seitenformat: im Hochformat-Blatt quer, im Querformat-Blatt hoch.
+  const areaKind = () => (drawioPage().landscape ? 'portrait' : 'landscape');
+  const areaWord = () => (areaKind() === 'landscape' ? 'Querformat' : 'Hochformat');
   /** Menüeinträge für den gewählten Baustein am Stück. */
   const atomEntries = () => {
     const sel = pm.selectedBlock();
@@ -694,6 +697,7 @@ export function mountTiptapSurface(box, host) {
       ...(n >= 2 ? [{ label: '▥ Nebeneinander in 2 Spalten', onClick: () => pm.groupMarked('columns', 2) }] : []),
       ...(n >= 3 ? [{ label: '▥ Nebeneinander in 3 Spalten', onClick: () => pm.groupMarked('columns', 3) }] : []),
       { label: '▭ In einen Kasten', onClick: () => pm.groupMarked('box') },
+      { label: `⟲ Im ${areaWord()} setzen`, title: 'Eigene Seiten im anderen Format, gleiche Kopf- und Fußzeile', onClick: () => { if (!pm.groupMarked(areaKind())) host.status?.('⟲ Nur Bausteine der obersten Ebene, und kein Bereich im Bereich.'); } },
       ...(images.length > 1 ? [{
         label: `📐 ${images.length} markierte Bilder in draw.io übereinanderlegen …`,
         onClick: async () => {
@@ -734,6 +738,8 @@ export function mountTiptapSurface(box, host) {
     // Darin (z. B. Code in einer Tabellenzelle): der innerste Baustein – entfernen, Absatz davor/danach.
     const innerHit = images0.length ? null : pm.innerBlockAt(e.clientX, e.clientY);
     const inner = innerHit && !innerHit.node.isAtom && innerHit.pos !== under?.pos ? innerHit : null;
+    const areaAt = under?.node.type.name === 'orientation' ? under : pm.enclosing('orientation');
+    const area = () => areaAt;
     const innerName = inner && (BLOCK_NAMES[inner.node.type.name] || 'Baustein');
     const images = drawioAvailable() ? pm.imagesInSelection() : [];
     const entries = [
@@ -771,6 +777,12 @@ export function mountTiptapSurface(box, host) {
       ...(under && ['box', 'columns'].includes(under.node.type.name) ? [{
         label: under.node.type.name === 'box' ? '⊟ Kasten auflösen' : '⊟ Spalten auflösen',
         onClick: () => pm.ungroup(under.pos),
+      }] : []),
+      // Hoch-/Querformat-Bereich um die Stelle: auflösen (Inhalt bleibt) – auch aus einem Absatz darin heraus.
+      ...(area() ? [{
+        label: `⊟ ${area().node.attrs.orientation === 'portrait' ? 'Hochformat' : 'Querformat'}-Bereich auflösen`,
+        title: 'Die Bausteine bleiben, sie stehen wieder im Format des Blatts',
+        onClick: () => pm.ungroup(area().pos),
       }] : []),
       ...(under ? [{ label: `🗑 ${BLOCK_NAMES[under.node.type.name] || 'Baustein'} entfernen`, danger: true, onClick: () => pm.removeBlock(under) }] : []),
       // Alles zum Einfügen als Untermenü – das Menü bleibt kurz (➕ in der Leiste und (+) am Rand zeigen die Liste direkt).

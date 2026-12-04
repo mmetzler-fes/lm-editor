@@ -30,6 +30,7 @@ const VIEW = {
   codeBlock: (a) => ['pre', { spellcheck: 'false', class: a.run ? 'ds-code-run' : null, 'data-run': a.run ? 'python' : null, 'data-view': a.run && a.view ? a.view : null }, ['code', {}, 0]],
   box: (a) => ['div', { class: 'ws-box', 'data-title': a.title || null }, 0],
   solution: () => ['div', { class: 'ds-pm-solution' }, 0],
+  orientation: (a) => ['div', { class: `ds-pm-orientation ds-pm-orientation-${a.orientation === 'portrait' ? 'portrait' : 'landscape'}` }, 0],
   columns: () => ['div', { class: 'ds-pm-columns' }, 0],
   column: (a) => ['div', { class: 'ds-pm-column', style: a.width ? `flex:0 0 ${a.width}` : null }, 0],
   table: () => ['table', {}, ['tbody', {}, 0]],
@@ -70,7 +71,7 @@ const MARK_VIEW = {
 
 // Für prosemirror-tables: Rolle im Tabellenaufbau; Zellen sind nach außen abgeschlossen.
 const TABLE_ROLES = { table: 'table', tableRow: 'row', tableCell: 'cell', tableHeader: 'header_cell' };
-const ISOLATING = ['table', 'tableCell', 'tableHeader', 'box', 'solution', 'column'];
+const ISOLATING = ['table', 'tableCell', 'tableHeader', 'box', 'solution', 'column', 'orientation'];
 
 // Felder werden nicht einzeln in HTML geschrieben, sondern gesammelt (data-pm-attrs).
 const attrSpec = (name, names) => () => Object.fromEntries(names.map((n) => [n, {

@@ -11,10 +11,14 @@
 // `n_S` mit tiefgestelltem S, Lösungen zunächst ausgeblendet.
 
 export const DOC_BLOCK_TYPES = ['section', 'task', 'subtask', 'heading', 'text', 'list', 'code', 'image', 'group', 'table',
-  'formula', 'note', 'solution', 'box', 'karo', 'spacer', 'pagebreak', 'quiz', 'columns', 'column', 'lab', 'toc'];
+  'formula', 'note', 'solution', 'box', 'karo', 'spacer', 'pagebreak', 'quiz', 'columns', 'column', 'lab', 'toc', 'orientation'];
+
+/** Bereich hoch/quer (`orientation`): eigene Seiten im anderen Format, gleiche Kopf-/Fußzeile – nur in der obersten Ebene. */
+export const ORIENTATIONS = ['landscape', 'portrait'];
+export const ORIENTATION_NAMES = { landscape: 'Querformat-Bereich', portrait: 'Hochformat-Bereich' };
 
 const HEADING_TYPES = ['section', 'task', 'subtask'];
-const WITH_BLOCKS = ['section', 'task', 'subtask', 'solution', 'box', 'columns', 'column'];
+const WITH_BLOCKS = ['section', 'task', 'subtask', 'solution', 'box', 'columns', 'column', 'orientation'];
 const ALIGNS = ['left', 'center', 'right', 'justify'];
 // Absätze: Einzug in cm (1–6), Zeilenabstand; Listen: Zeichen bzw. Nummerierung.
 export const LINE_HEIGHTS = [1, 1.15, 1.5, 2];
@@ -105,6 +109,8 @@ export const SLASH_COMMANDS = {
   box: { what: 'box', build: (args) => ({ type: 'box', title: args.trim() || 'Merke', blocks: [{ type: 'text', text: '…' }] }) },
   columns: { what: 'columns', build: () => ({ type: 'columns', blocks: [{ type: 'column', blocks: [{ type: 'text', text: 'links …' }] }, { type: 'column', blocks: [{ type: 'text', text: 'rechts …' }] }] }) },
   break: { what: 'pagebreak', build: () => ({ type: 'pagebreak' }) },
+  quer: { what: 'orientation', build: () => ({ type: 'orientation', orientation: 'landscape', blocks: [{ type: 'text', text: '…' }] }) },
+  hoch: { what: 'orientation', build: () => ({ type: 'orientation', orientation: 'portrait', blocks: [{ type: 'text', text: '…' }] }) },
   toc: { what: 'toc', build: () => ({ type: 'toc' }) },
   frame: { what: 'frame', build: () => ({ type: 'group', width: '12cm', ratio: 0.25, items: [{ text: 'Text', size: 11, x: 0, y: 0, w: 50, h: 30 }] }) },
   solution: { what: 'solution', build: () => ({ type: 'solution', blocks: [{ type: 'text', text: 'Musterlösung' }] }) },
@@ -310,6 +316,12 @@ function checkBlock(block, path, errors, inSolution, parent = '') {
       break;
     case 'box':
       need(Array.isArray(block.blocks) || isText(block.text), 'blocks oder text fehlt.');
+      break;
+    case 'orientation':
+      need(ORIENTATIONS.includes(block.orientation), 'orientation: "landscape" (quer) oder "portrait" (hoch).');
+      need(Array.isArray(block.blocks), 'blocks: Liste der Bausteine des Bereichs fehlt.');
+      need(parent === '' && !inSolution, 'Ein Hoch-/Querformat-Bereich steht nur in der obersten Ebene des Dokuments.');
+      if (Array.isArray(block.blocks)) need(!block.blocks.some((b) => b && typeof b === 'object' && b.type === 'orientation'), 'Bereiche lassen sich nicht ineinander setzen.');
       break;
     case 'columns':
       // Nebeneinander: 2–4 Spalten (type: column), je mit eigenen Bausteinen.
@@ -1425,6 +1437,8 @@ function renderBlockHtml(block, ctx) {
       }).join('')}</div>`;
     case 'column':
       return renderBlocksHtml(block.blocks, ctx);
+    case 'orientation':
+      return `<div class="ds-orientation ds-orientation-${block.orientation === 'portrait' ? 'portrait' : 'landscape'}" data-orientation="${block.orientation === 'portrait' ? 'portrait' : 'landscape'}">${renderBlocksHtml(block.blocks, ctx)}</div>`;
     case 'box': {
       const title = isText(block.title) ? `<p class="ds-box-title"><strong>${richText(block.title)}</strong></p>` : '';
       return `<div class="ds-box${block.shaded ? ' ds-box-shaded' : ''}">${title}${isText(block.text) ? paragraphs(block.text) : ''}${renderBlocksHtml(block.blocks, ctx)}</div>`;

@@ -249,6 +249,8 @@ function blockToPm(b) {
       const attrs = attrsOf('codeBlock', b, ['code']);
       return [node('codeBlock', attrs, b.code ? [{ type: 'text', text: String(b.code) }] : null)];
     }
+    case 'orientation':
+      return [node('orientation', attrsOf('orientation', b, ['blocks']), blocksToPm(b.blocks))];
     case 'box':
     case 'solution':
       return [node(type, attrsOf(type, b, ['text', 'blocks']), [...(isText(b.text) ? paragraphNodes(b.text) : []), ...blocksToPm(b.blocks)])];
@@ -323,6 +325,7 @@ function pmBlock(n) {
       return { type: 'code', ...fieldsOf(n), ...(n.attrs?.file && !n.content ? {} : { code: n.content?.[0]?.text ?? '' }) };
     case 'box':
     case 'solution':
+    case 'orientation':
       return { type: n.type, ...fieldsOf(n), blocks: pmToBlocks(n.content) };
     case 'columns':
       return { type: 'columns', ...fieldsOf(n), blocks: (n.content || []).map((c) => ({ type: 'column', ...fieldsOf(c), blocks: pmToBlocks(c.content) })) };

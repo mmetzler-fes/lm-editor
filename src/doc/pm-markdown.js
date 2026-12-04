@@ -499,6 +499,7 @@ class Reader {
     switch (type) {
       case 'box':
       case 'solution':
+      case 'orientation':
         return [node(type, toAttrs(type, fields), kids)];
       case 'note': {
         const inline = [];
@@ -573,7 +574,7 @@ const DIV_CLASS = {
   box: 'box', solution: 'loesung', note: 'hinweis', columns: 'spalten', column: 'spalte', list: 'liste',
   table: 'tabelle', tableRow: 'zeile', tableCell: 'zelle', tableHeader: 'kopfzelle',
   image: 'bild', group: 'zeichenrahmen', formula: 'formel', karo: 'karo', spacer: 'abstand',
-  pagebreak: 'seitenumbruch', toc: 'inhaltsverzeichnis', quiz: 'quiz', rawBlock: 'roh',
+  pagebreak: 'seitenumbruch', toc: 'inhaltsverzeichnis', quiz: 'quiz', rawBlock: 'roh', orientation: 'bereich',
 };
 const DIV_TYPES = Object.fromEntries(Object.entries(DIV_CLASS).flatMap(([type, cls]) => [[type, type], [cls, type]]));
 
@@ -633,7 +634,7 @@ export function fillEmptyHeadings(list) {
       i++;
       continue;
     }
-    out.push(['box', 'solution', 'column', 'columns'].includes(n?.type) && Array.isArray(n.content) ? { ...n, content: fillEmptyHeadings(n.content) } : n);
+    out.push(['box', 'solution', 'column', 'columns', 'orientation'].includes(n?.type) && Array.isArray(n.content) ? { ...n, content: fillEmptyHeadings(n.content) } : n);
   }
   return out;
 }

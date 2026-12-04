@@ -5,7 +5,7 @@
 
 import { isBlockId, newBlockId } from '../doc/ids.js';
 
-const WITH_IDS = new Set(['doc', 'box', 'solution', 'columns', 'column']);
+const WITH_IDS = new Set(['doc', 'box', 'solution', 'columns', 'column', 'orientation']);
 
 /**
  * Fehlende und doppelte IDs finden. `doc` braucht nur descendants() wie ein

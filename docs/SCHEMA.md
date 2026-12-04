@@ -54,6 +54,7 @@ beim Einlesen ausgepackt: Überschrift, Text als Absatz, dann die Bausteine.
 | `codeBlock` | `code` | `id`, `caption`, `size`, `file`, `run` (Python ausführbar), `view` (`result`: nur Ergebnis, Code versteckt) | Text ohne Auszeichnung |
 | `box` | `box` | `id`, `title`, `shaded` | Blöcke |
 | `solution` | `solution` | `id`, `title` | Blöcke |
+| `orientation` (Gruppe `area`) | `orientation` | `id`, `orientation` (`landscape`, `portrait`) – Seiten im anderen Format; nur direkt im Dokument | Blöcke |
 | `columns`, `column` | `columns`, `column` | `id`; `width` bei `column` | `column` bzw. Blöcke |
 | `table` | `table` | `id`, `caption`, `widths`, `heights`, `lineWidth`, `lineStyle`, `lineColor`, `width`, `position`, `spaceBefore`, `spaceAfter`, `padding`, `align`, `valign`, `border` | `tableRow` |
 | `tableRow` | Zeile | `header` (Kopfzeile) | `tableCell` oder `tableHeader` |

@@ -1036,6 +1036,10 @@ body {
 .docspec .ds-float .ds-image { margin: 0; flex: 0 0 auto; max-width: 50%; }
 .docspec .ds-float-text { flex: 1 1 auto; min-width: 0; }
 .docspec .ds-box { border: 1px solid var(--text-secondary); border-radius: 2px; padding: 8px 12px; margin: 0.6em 0; }
+/* Hoch-/Querformat-Bereich: eigene Seiten im anderen Format (Druck); hier vorerst nur gekennzeichnet. */
+.docspec .ds-orientation { border-top: 2px dashed var(--text-secondary); border-bottom: 2px dashed var(--text-secondary); padding: 4px 0; margin: 0.8em 0; }
+.docspec .ds-orientation::before { display: block; font-size: 0.8em; color: var(--text-secondary); content: '⟲ Querformat-Bereich'; }
+.docspec .ds-orientation-portrait::before { content: '⟲ Hochformat-Bereich'; }
 .docspec .ds-box-shaded { background: var(--bg-primary); }
 .docspec .ds-box-title { margin: 0 0 0.3em; }
 .docspec .ds-quiz { border: 2px dashed var(--accent, var(--primary)); border-radius: var(--radius-md, 6px); padding: 10px 14px; margin: 0.8em 0; }

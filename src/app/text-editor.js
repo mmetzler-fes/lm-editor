@@ -78,6 +78,9 @@ export function openTextEditor(doc, { onDone }) {
       { label: '▥ Spalten (nebeneinander)', onClick: () => put([{ type: 'columns', blocks: [{ type: 'column', blocks: [{ type: 'text', text: 'links …' }] }, { type: 'column', blocks: [{ type: 'text', text: 'rechts …' }] }] }]) },
       { label: '◌ Platz (unsichtbar)', onClick: () => putAndEdit({ type: 'karo', lines: 2, pattern: 'frei' }) },
       { label: '⤓ Seitenumbruch', onClick: () => put([{ type: 'pagebreak' }]) },
+      doc.spec.orientation === 'landscape'
+        ? { label: '⟲ Hochformat-Bereich', title: 'Eigene Seiten im Hochformat, gleiche Kopf- und Fußzeile', onClick: () => pm.insertArea('portrait') }
+        : { label: '⟲ Querformat-Bereich', title: 'Eigene Seiten im Querformat, gleiche Kopf- und Fußzeile', onClick: () => pm.insertArea('landscape') },
       { label: '🖼 Bild…', onClick: () => pickImage().then((b) => { if (b) put([b]); }) },
     ];
   };

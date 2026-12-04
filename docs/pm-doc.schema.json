@@ -67,6 +67,9 @@
           "$ref": "#/$defs/node_column"
         },
         {
+          "$ref": "#/$defs/node_orientation"
+        },
+        {
           "$ref": "#/$defs/node_table"
         },
         {
@@ -670,6 +673,33 @@
           "properties": {
             "id": {},
             "width": {},
+            "extra": {}
+          }
+        },
+        "content": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        }
+      }
+    },
+    "node_orientation": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "orientation"
+        },
+        "attrs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {},
+            "orientation": {},
             "extra": {}
           }
         },

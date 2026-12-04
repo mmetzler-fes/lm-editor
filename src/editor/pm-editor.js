@@ -280,7 +280,7 @@ function currentBlock(state, { cells = false } = {}) {
   const { selection, doc } = state;
   if (selection instanceof NodeSelection && selection.node.isBlock) return { pos: selection.from, node: selection.node };
   const $p = selection.$from;
-  const holders = cells ? ['doc', 'box', 'solution', 'column', 'tableCell', 'tableHeader'] : ['doc', 'box', 'solution', 'column'];
+  const holders = cells ? ['doc', 'box', 'solution', 'column', 'orientation', 'tableCell', 'tableHeader'] : ['doc', 'box', 'solution', 'column', 'orientation'];
   for (let d = $p.depth; d > 0; d--) {
     const parent = $p.node(d - 1).type.name;
     if (holders.includes(parent)) return { pos: $p.before(d), node: $p.node(d) };
@@ -304,7 +304,7 @@ function leaveCode(editor, dir) {
   const index = $c.index($c.depth - 1);
   if (dir > 0 ? index !== holder.childCount - 1 : index !== 0) return false;
   // Nur in Behältern für Bausteine – sonst entscheidet ProseMirror selbst.
-  if (!['doc', 'tableCell', 'tableHeader', 'box', 'solution', 'column'].includes(holder.type.name)) return false;
+  if (!['doc', 'tableCell', 'tableHeader', 'box', 'solution', 'column', 'orientation'].includes(holder.type.name)) return false;
   const at = dir > 0 ? $c.after() : $c.before();
   const para = state.schema.nodes.paragraph.create();
   if (!holder.canReplaceWith(dir > 0 ? index + 1 : index, dir > 0 ? index + 1 : index, para.type)) return false;
@@ -1468,6 +1468,26 @@ export function createPmEditor(element, spec, host = {}) {
     },
     /** Bausteine hinter dem Block an der Auswahl einfügen (bzw. an der Stelle von setInsertTarget); der erste wird gewählt. */
     insertBlocks: insertAtSelection,
+    /**
+     * Neuer Bereich hoch/quer (`orientation`: 'landscape' | 'portrait') mit einem leeren Absatz – in der obersten Ebene
+     * hinter dem Baustein an der Auswahl (steht sie in einem Kasten oder Bereich: hinter diesem). Schreibmarke darin.
+     */
+    insertArea(orientation) {
+      const { state, view } = editor;
+      const { selection } = state;
+      const target = insertTarget && insertTarget.doc === state.doc ? insertTarget.pos : null;
+      insertTarget = null;
+      let at;
+      if (target !== null && state.doc.resolve(target).depth === 0) at = target;
+      else if (selection.$from.depth >= 1) at = selection.$from.after(1);
+      else at = selection instanceof NodeSelection ? selection.to : state.doc.content.size;
+      const area = state.schema.nodes.orientation.create({ orientation }, state.schema.nodes.paragraph.create());
+      const tr = state.tr.insert(at, area);
+      tr.setSelection(TextSelection.create(tr.doc, at + 2));
+      view.dispatch(tr.scrollIntoView());
+      view.focus();
+      return true;
+    },
     /** Nächstes Einfügen an `pos` (oberste Ebene, zwischen zwei Bausteinen) – bis sich Auswahl oder Dokument ändern. */
     setInsertTarget(pos) { insertTarget = { pos, doc: editor.state.doc }; },
     /** Ausrichtung: in einer Tabelle für die Zelle, sonst für die Absätze. */
@@ -1836,7 +1856,7 @@ export function createPmEditor(element, spec, host = {}) {
     markedBlocks: () => markedBlocks(editor.state),
     /** Mehrere markiert (BlockSelection)? */
     multiMarked: () => editor.state.selection instanceof BlockSelection,
-    /** Markierte Bausteine nebeneinander in Spalten (kind 'columns', cols) oder in einen Kasten ('box'). */
+    /** Markierte Bausteine nebeneinander in Spalten (kind 'columns', cols), in einen Kasten ('box') oder in einen Bereich ('landscape'/'portrait'). */
     groupMarked(kind, cols = 2) {
       const tr = groupTr(editor.state, markedBlocks(editor.state), kind, cols);
       if (!tr) return false;

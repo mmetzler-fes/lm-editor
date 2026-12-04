@@ -123,4 +123,17 @@ describe('Gruppieren', () => {
     const state = stateOf(four);
     expect(ungroupTr(state, 0)).toBe(null);
   });
+
+  it('Im Querformat setzen und wieder auflösen; kein Bereich im Bereich', () => {
+    const state = stateOf([{ type: 'text', text: 'Vor' }, table('A'), table('B')]);
+    const [, a, b] = tops(state);
+    const s2 = state.apply(groupTr(state, [a, b], 'landscape'));
+    const out = specOf(s2);
+    expect(out.map((x) => x.type)).toEqual(['text', 'orientation']);
+    expect(out[1].orientation).toBe('landscape');
+    expect(out[1].blocks.map((x) => x.header[0])).toEqual(['A', 'B']);
+    expect(groupTr(s2, tops(s2), 'portrait')).toBe(null);
+    const back = s2.apply(ungroupTr(s2, tops(s2)[1]));
+    expect(specOf(back).map((x) => x.type)).toEqual(['text', 'table', 'table']);
+  });
 });

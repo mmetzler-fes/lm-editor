@@ -211,8 +211,9 @@ export function collectBlocks(sheet) {
         const n = Math.max(1, Math.round((f.bottom - f.top) / row));
         b.parts = Array.from({ length: n }, (_, k) => ({ top: f.top + k * row, bottom: k === n - 1 ? f.bottom : f.top + (k + 1) * row }));
       }
-    } else if (type === 'box' || type === 'solution') {
-      const inner = el.querySelector('.ds-box, .ds-solution') || first;
+    } else if (type === 'box' || type === 'solution' || type === 'orientation') {
+      // Hoch-/Querformat-Bereich: vorerst wie ein Kasten (eigene Seitenrechnung folgt).
+      const inner = el.querySelector('.ds-box, .ds-solution, .ds-orientation') || first;
       b.kind = 'container';
       b.parts = inner ? [...inner.children].map((c) => box(c.getBoundingClientRect())).filter((p) => p.bottom > p.top) : [];
     }

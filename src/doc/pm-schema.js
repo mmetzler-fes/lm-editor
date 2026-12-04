@@ -12,7 +12,8 @@ const PARA = ['align', 'indent', 'firstLine', 'spaceBefore', 'spaceAfter', 'line
 const LIST = ['marker', 'numbering', 'lineHeight', 'spaceBefore', 'spaceAfter'];
 
 export const PM_NODES = {
-  doc: { content: 'block*', attrs: ['meta'], top: true },
+  // Bereich hoch/quer (`orientation`, Gruppe „area“) steht nur in der obersten Ebene.
+  doc: { content: '(block | area)*', attrs: ['meta'], top: true },
   text: { group: 'inline' },
   hardBreak: { group: 'inline', inline: true, atom: true },
   inlineMath: { group: 'inline', inline: true, atom: true, attrs: ['latex'] },
@@ -34,6 +35,8 @@ export const PM_NODES = {
   solution: { group: 'block', content: 'block*', attrs: ['id', 'title'] },
   columns: { group: 'block', content: 'column+', attrs: ['id'] },
   column: { content: 'block*', attrs: ['id', 'width'] },
+  // Seiten im anderen Format (Querformat-/Hochformat-Bereich), gleiche Kopf-/Fußzeile.
+  orientation: { group: 'area', content: 'block*', attrs: ['id', 'orientation'] },
 
   table: {
     group: 'block', content: 'tableRow+',

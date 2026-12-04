@@ -100,14 +100,20 @@ export function extendBlocks(state, pos) {
   return blocksSelection(state.doc, ps);
 }
 
-/** Bausteine bei `positions` in einen Behälter: 'box' oder 'columns' (mit `cols` Spalten, der Reihe nach verteilt). */
+/**
+ * Bausteine bei `positions` in einen Behälter: 'box', 'columns' (mit `cols` Spalten, der Reihe nach verteilt)
+ * oder 'landscape'/'portrait' (Bereich im anderen Seitenformat – nie ein Bereich im Bereich).
+ */
 export function groupTr(state, positions, kind, cols = 2) {
   const { doc, schema } = state;
   const ps = [...new Set(positions)].filter((p) => isTopBlock(doc, p)).sort((a, b) => a - b);
   if (!ps.length) return null;
   const nodes = ps.map((p) => doc.nodeAt(p));
   let group;
-  if (kind === 'columns') {
+  if (kind === 'landscape' || kind === 'portrait') {
+    if (nodes.some((n) => n.type.name === 'orientation')) return null;
+    group = schema.nodes.orientation.create({ orientation: kind }, Fragment.from(nodes));
+  } else if (kind === 'columns') {
     const k = Math.max(1, Math.min(cols, nodes.length));
     const chunks = [];
     let i = 0;
@@ -127,11 +133,11 @@ export function groupTr(state, positions, kind, cols = 2) {
   return tr.setSelection(NodeSelection.create(tr.doc, ps[0]));
 }
 
-/** Kasten oder Spalten bei `pos` auflösen: der Inhalt kommt an ihre Stelle (Titel eines Kastens als fetter Absatz). */
+/** Kasten, Spalten oder Hoch-/Querformat-Bereich bei `pos` auflösen: der Inhalt kommt an ihre Stelle (Titel eines Kastens als fetter Absatz). */
 export function ungroupTr(state, pos) {
   const { doc, schema } = state;
   const node = doc.nodeAt(pos);
-  if (!node || !['box', 'columns'].includes(node.type.name)) return null;
+  if (!node || !['box', 'columns', 'orientation'].includes(node.type.name)) return null;
   const inner = [];
   if (node.type.name === 'columns') node.forEach((col) => col.forEach((n) => inner.push(n)));
   else {

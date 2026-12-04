@@ -1237,6 +1237,8 @@ export function docPointsTotal(spec) {
       if (b.type === 'task') { if (!sec) total += ok(b.points); has = sec || ok(b.points) > 0; }
       if (b.type === 'subtask' && !has) total += ok(b.points);
       walk(b.blocks, sec, has);
+      // Aufgaben in Tabellenzellen (z. B. Frage | Punkte | SQL) zählen mit.
+      if (b.type === 'table') for (const row of [b.header, ...(b.rows || [])]) if (Array.isArray(row)) row.forEach((c) => walk(c?.blocks, sec, has));
     }
   };
   walk(spec?.content, false, false);

@@ -20,3 +20,17 @@ test('Gesamtpunkte: Punkte am Abschnitt zählen, Aufgaben darunter dann nicht', 
     { type: 'section', text: 'B' }, { type: 'task', title: 'b', points: 8 }, { type: 'subtask', title: 'c', points: 2 },
   ] }), 14);
 });
+
+test('Gesamtpunkte: Teilaufgaben in Tabellenzellen zählen mit', () => {
+  const cell = (title, points) => ({ blocks: [{ type: 'subtask', title, points }] });
+  assert.equal(docPointsTotal({ content: [
+    { type: 'section', text: 'A' }, { type: 'task', title: 'a' },
+    { type: 'subtask', title: 'x', points: 8 },
+    { type: 'table', rows: [[cell('y', 4), '4P'], [cell('z', 4), '4P']] },
+  ] }), 16);
+  // Punkte an der Aufgabe: Teilaufgaben in der Tabelle darunter nicht doppelt.
+  assert.equal(docPointsTotal({ content: [
+    { type: 'task', title: 'a', points: 10 },
+    { type: 'table', rows: [[cell('y', 4)]] },
+  ] }), 10);
+});

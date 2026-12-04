@@ -707,7 +707,7 @@ export function mountTiptapSurface(box, host) {
     const top = pm.blockAt(e.clientX, e.clientY);
     const marked0 = pm.markedBlocks();
     if (pm.multiMarked() && top && marked0.includes(top.pos)) {
-      showContextMenu(e.clientX, e.clientY, [...marksMenu(marked0.length), '-', ...insertMenu(host.insertEntries(pm))]);
+      showContextMenu(e.clientX, e.clientY, [...marksMenu(marked0.length), '-', { label: '➕ Einfügen', submenu: insertMenu() }]);
       return;
     }
     const atom = e.target.closest?.('[data-pm-atom]');
@@ -761,7 +761,8 @@ export function mountTiptapSurface(box, host) {
         onClick: () => pm.ungroup(under.pos),
       }] : []),
       ...(under ? [{ label: `🗑 ${BLOCK_NAMES[under.node.type.name] || 'Baustein'} entfernen`, danger: true, onClick: () => pm.removeBlock(under) }] : []),
-      '-', ...insertMenu(host.insertEntries(pm)),
+      // Alles zum Einfügen als Untermenü – das Menü bleibt kurz (➕ in der Leiste und (+) am Rand zeigen die Liste direkt).
+      '-', { label: '➕ Einfügen', submenu: insertMenu() },
     ];
     showContextMenu(e.clientX, e.clientY, entries);
   });

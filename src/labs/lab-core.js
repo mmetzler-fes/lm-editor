@@ -1893,9 +1893,30 @@ export function labMerge(name, preset, state) {
       out.wires = [...(base.wires || []), ...(Array.isArray(state.wires) ? state.wires : []).filter((w) => !(base.wires || []).some((b) => b.from === w.from && b.to === w.to && (b.pin ?? 0) === (w.pin ?? 0)))];
       continue;
     }
-    const mine = (Array.isArray(state[key]) ? state[key] : []).filter((x) => x && !fixed.some((f) => f.id !== undefined && f.id === x.id));
-    // Feste an ihrer Stelle in der Vorgabe-Reihenfolge, dann die eigenen.
-    out[key] = [...fixed.map((f) => JSON.parse(JSON.stringify(f))), ...mine.filter((x) => !x.locked)];
+    const baseList = Array.isArray(base[key]) ? base[key] : [];
+    const inBase = (x) => x.id !== undefined && baseList.some((b) => b && b.id === x.id);
+    const fixedOf = (x) => fixed.find((f) => f.id !== undefined && f.id === x.id);
+    // Reihenfolge des Schülerstands; Feste kommen aus der Vorgabe. Im Stand als fest gespeichert, in der Vorgabe
+    // aber nicht mehr fest (🔒 entfernt): bleibt – ohne 🔒. Feste, die die Vorgabe gar nicht mehr hat, fallen weg.
+    const list = [];
+    for (const x of Array.isArray(state[key]) ? state[key] : []) {
+      if (!x) continue;
+      const f = fixedOf(x);
+      if (f) { if (!list.includes(f)) list.push(f); continue; }
+      if (x.locked && !inBase(x)) continue;
+      if (x.locked) { const { locked: _l, ...rest } = x; list.push(rest); } else list.push(x);
+    }
+    // Feste, die im Stand fehlen: hinter ihren Vorgänger aus der Vorgabe (sonst an den Anfang).
+    fixed.forEach((f) => {
+      if (list.includes(f)) return;
+      let at = 0;
+      for (let i = baseList.indexOf(f) - 1; i >= 0; i--) {
+        const k = list.findIndex((y) => y === baseList[i] || (y.id !== undefined && y.id === baseList[i]?.id));
+        if (k >= 0) { at = k + 1; break; }
+      }
+      list.splice(at, 0, f);
+    });
+    out[key] = list.map((x) => (fixed.includes(x) ? JSON.parse(JSON.stringify(x)) : x));
   }
   // Feste Eingänge der Logik: Der Schüler darf sie trotzdem schalten.
   if (name === 'logik') {

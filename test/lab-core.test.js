@@ -110,6 +110,19 @@ test('Vorgabe + Schülerstand: Festes aus der Vorgabe gilt, Eigenes bleibt', () 
   assert.ok(labMerge('zeiger', {}, null).items.length > 0); // leere Vorgabe → Grundeinstellung
 });
 
+test('Vorgabe + Stand: 🔒 entfernt – der Eintrag bleibt an seiner Stelle, ohne 🔒', () => {
+  const preset = { steps: [{ id: 's1', name: 'S_1', initial: true }, { id: 's2', name: 'S_2', locked: true }, { id: 's3', name: 'S_3', locked: true }] };
+  // Stand aus der Zeit, als S_1 noch fest war
+  const state = { steps: [{ id: 's1', name: 'S_1', initial: true, locked: true }, { id: 's2', name: 'S_2', locked: true }, { id: 's3', name: 'S_3', locked: true }, { id: 's4', name: 'S_4' }] };
+  const m = labMerge('sps', preset, state);
+  assert.deepEqual(m.steps.map((s) => s.id), ['s1', 's2', 's3', 's4']);
+  assert.equal(m.steps[0].locked, undefined);
+  assert.equal(m.steps[0].initial, true);
+  // Fest, aber nicht mehr in der Vorgabe: fällt weg; fester Eintrag fehlt im Stand: hinter seinem Vorgänger
+  const m2 = labMerge('sps', { steps: [{ id: 's1', name: 'S_1', locked: true }, { id: 's5', name: 'S_5', locked: true }] }, { steps: [{ id: 'x', name: 'X', locked: true }, { id: 's1' }, { id: 'e', name: 'E' }] });
+  assert.deepEqual(m2.steps.map((s) => s.id), ['s1', 's5', 'e']);
+});
+
 test('Prüfen und Zeichnen aller Labore', () => {
   assert.deepEqual(labValidate({ lab: 'zeiger' }), []);
   assert.match(labValidate({ lab: 'xyz' })[0], /lab:/);

@@ -27,7 +27,7 @@ function insertMenu(entries) {
 const COLOR_NAMES = { blau: '🟦 Blau', gruen: '🟩 Grün', orange: '🟧 Orange', lila: '🟪 Lila', grau: '⬜ Grau' };
 const HL_NAMES = { gelb: '🟨 Gelb', gruen: '🟩 Grün', blau: '🟦 Blau', rosa: '🩷 Rosa' };
 const MARKS = [['bold', '<b>F</b>', 'Fett (Strg+B)'], ['italic', '<i>K</i>', 'Kursiv (Strg+I)'], ['underline', '<u>U</u>', 'Unterstrichen (Strg+U)'],
-  ['strike', '<s>D</s>', 'Durchgestrichen'], ['superscript', 'x²', 'Hochgestellt'], ['subscript', 'x₂', 'Tiefgestellt'], ['code', '&lt;/&gt;', 'Code im Text']];
+  ['strike', '<s>D</s>', 'Durchgestrichen'], ['superscript', 'x²', 'Hochgestellt (Strg+H)'], ['subscript', 'x₂', 'Tiefgestellt (Strg+T bzw. Strg+#)'], ['code', '&lt;/&gt;', 'Code im Text']];
 const MARKERS = [['', '• Punkt'], ['dash', '– Strich'], ['arrow', '➤ Pfeil'], ['square', '■ Quadrat'], ['check', '☐ Checkliste']];
 const NUMBERINGS = [['', '1. 2. 3.'], ['a', 'a) b) c)'], ['i', 'i. ii. iii.']];
 const KINDS = `<option value="p">Text</option>

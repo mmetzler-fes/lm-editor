@@ -215,6 +215,8 @@ const Basics = Extension.create({
   },
   addKeyboardShortcuts() {
     const mark = (name) => () => this.editor.commands.toggleMark(name);
+    // Hoch- und Tiefstellung schließen sich aus: beim Einschalten die andere entfernen.
+    const script = (name, other) => () => this.editor.chain().focus().unsetMark(other).toggleMark(name).run();
     return {
       'Mod-z': () => undo(this.editor.state, this.editor.view.dispatch),
       'Mod-y': () => redo(this.editor.state, this.editor.view.dispatch),
@@ -222,6 +224,10 @@ const Basics = Extension.create({
       'Mod-b': mark('bold'),
       'Mod-i': mark('italic'),
       'Mod-u': mark('underline'),
+      // Hoch-/Tiefstellen: Strg+H bzw. Strg+T (Chrome/Firefox geben Strg+T nicht her – dann Strg+# wie in Word)
+      'Mod-h': script('superscript', 'subscript'),
+      'Mod-t': script('subscript', 'superscript'),
+      'Mod-#': script('subscript', 'superscript'),
       'Shift-Enter': () => this.editor.commands.insertContent({ type: 'hardBreak' }),
       Enter: () => handleUnicodeEscape(this.editor) || handleSlashCommand(this.editor) || this.editor.commands.splitListItem('listItem'),
       Tab: () => goToNextCell(1)(this.editor.state, this.editor.view.dispatch) || this.editor.commands.sinkListItem('listItem'),

@@ -747,6 +747,11 @@ export function mountTiptapSurface(box, host) {
       ...(taskHead() ? [{ label: `🏅 Punkte der Aufgabe …${Number(taskHead().node.attrs.points) > 0 ? ` (${String(taskHead().node.attrs.points).replace('.', ',')})` : ''}`, onClick: pointsDialog }] : []),
       ...(pm.paragraphAttrs() ? [{ label: '¶ Absatz …', onClick: paragraphDialog }] : []),
       ...(pm.editor.state.selection.$from.parent.isTextblock ? [{ label: 'Ω Sonderzeichen …', onClick: specialChars }] : []),
+      // Ohne Tabellen, Formatierung und Bausteine der Quelle – z. B. Text aus einer anderen Tabellenzelle.
+      ...(pm.editor.state.selection.$from.parent.isTextblock ? [{
+        label: '📋 Als Text einfügen', hint: 'Strg+Umschalt+V',
+        onClick: async () => { if (!(await pm.pastePlain())) host.status?.('📋 Der Browser lässt das Lesen der Zwischenablage hier nicht zu – bitte Strg+Umschalt+V drücken.'); },
+      }] : []),
       ...(pm.editor.state.selection.$from.parent.isTextblock && host.imageFromFile ? [{ label: '🖼 Bild im Text …', onClick: insertInlineImage }] : []),
       { label: '↑ Nach oben', onClick: () => pm.move(-1) },
       { label: '↓ Nach unten', onClick: () => pm.move(1) },

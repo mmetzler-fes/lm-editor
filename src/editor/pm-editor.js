@@ -1095,6 +1095,9 @@ const partialCells = (sel) => sel instanceof CellSelection && !(sel.isRowSelecti
 
 export function createPmEditor(element, spec, host = {}) {
   let lastCopy = null;
+  // „Als Text einfügen“ (Strg+Umschalt+V bzw. Menü): ProseMirror liest dann nur den reinen Text –
+  // ohne Tabellen, Formatierung und Bausteine der Quelle.
+  let plainUntil = 0;
   // Stelle vom (+) am Rand (pm-gutter.js): gilt für das nächste Einfügen, solange Dokument und Auswahl gleich bleiben.
   let insertTarget = null;
   const nodeViews = Object.fromEntries(ATOMS.map((t) => [t, atomView(host)]));
@@ -1143,16 +1146,23 @@ export function createPmEditor(element, spec, host = {}) {
       // Was zuletzt kopiert wurde: markierte Zellen oder etwas anderes (z. B. die ganze Tabelle).
       // Alle Zellen markiert („Ganze Tabelle auswählen“ ergibt eine solche Zellauswahl) zählt als ganze Tabelle.
       handleDOMEvents: {
+        keydown: (_view, e) => {
+          if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'v') plainUntil = Date.now() + 2000;
+          return false;
+        },
         copy: (view) => { lastCopy = { cells: partialCells(view.state.selection), at: Date.now() }; return false; },
         cut: (view) => { lastCopy = { cells: partialCells(view.state.selection), at: Date.now() }; return false; },
       },
       handlePaste: (view, event, slice) => {
+        if (Date.now() < plainUntil) { plainUntil = 0; return false; } // reiner Text: wie ProseMirror ihn setzt
         const { clipboardData: data } = event;
         // Ganze Tabelle (nicht nur markierte Zellen) in eine Zelle: als Tabelle in der Tabelle.
+        // Nur eine geschlossene Tabelle: Text aus einer Zelle bringt seine Tabelle als offenen Rahmen mit
+        // (openStart > 0) – der fügt sich als Text ein, nicht als Tabelle in der Tabelle.
         // Sonst übernähme prosemirror-tables sie Zelle für Zelle in die Zieltabelle.
         // Zuletzt hier kopierte Zellen (Mehrfachmarkierung) fügen sich dagegen wie gewohnt Zelle für Zelle ein.
         const cellsCopied = lastCopy?.cells && Date.now() - lastCopy.at < 30 * 60_000;
-        if (slice && !cellsCopied && slice.content.childCount > 0
+        if (slice && !cellsCopied && slice.content.childCount > 0 && slice.openStart === 0 && slice.openEnd === 0
           && slice.content.content.every((n) => n.type.name === 'table')
           && !(view.state.selection instanceof CellSelection)) {
           const { $from } = view.state.selection;
@@ -1756,6 +1766,19 @@ export function createPmEditor(element, spec, host = {}) {
       tr.setSelection(TextSelection.create(tr.doc, selection.from + 2));
       view.dispatch(tr);
       view.focus();
+      return true;
+    },
+    /**
+     * Zwischenablage als reinen Text einfügen (Menü; wie Strg+Umschalt+V). Liefert false, wenn der Browser
+     * das Lesen der Zwischenablage nicht erlaubt.
+     */
+    async pastePlain() {
+      let text;
+      try { text = await navigator.clipboard.readText(); } catch (_) { return false; }
+      if (!text) return true;
+      editor.view.focus();
+      plainUntil = Date.now() + 2000;
+      editor.view.pasteText(text);
       return true;
     },
     /** Gerade gewählter Baustein am Stück mit seiner Ersetzungsfunktion. */

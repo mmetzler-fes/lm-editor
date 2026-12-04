@@ -411,18 +411,24 @@ export async function splitGroupModel(xml, texts) {
   const cells = cellsOf(doc);
   const kept = [];
   const firstLayer = cells.find((c) => c.getAttribute('parent') === '0' && c.getAttribute('id') !== TEXT_LAYER)?.getAttribute('id') || '1';
+  const hasKids = new Set(cells.map((c) => c.getAttribute('parent')));
   for (const c of cells) {
-    if (c.getAttribute('parent') !== TEXT_LAYER || c.getAttribute('vertex') !== '1') continue;
+    if (c.getAttribute('parent') !== TEXT_LAYER) continue;
     const m = /^lmt(\d+)$/.exec(c.getAttribute('id') || '');
     const g = geoOf(c);
     const old = m ? texts[Number(m[1])] : null;
+    const style = c.getAttribute('style') || '';
     const value = c.getAttribute('value') ?? '';
-    const text = /html=1/.test(c.getAttribute('style') || '') ? htmlText(value) : value;
-    if (!g || (!old && !text.trim())) {
-      // Gezeichnetes auf der Textebene (kein Text): gehört zur Grafik.
-      if (!old) c.setAttribute('parent', firstLayer);
+    const text = /html=1/.test(style) ? htmlText(value) : value;
+    // Dokumenttext wird nur ein schlichtes Textfeld (Textwerkzeug: Stil „text;…“, ohne Inhalt darin).
+    // Alles andere, was auf der Textebene gezeichnet wurde – Formen mit Beschriftung, Tabellen/Entitäten
+    // samt ihren Zeilen, Verbindungslinien –, gehört zur Grafik und wandert auf die Zeichenebene.
+    const plainText = c.getAttribute('vertex') === '1' && /^text(;|$)/.test(style) && !hasKids.has(c.getAttribute('id'));
+    if (!old && (!g || !plainText || !text.trim())) {
+      c.setAttribute('parent', firstLayer);
       continue;
     }
+    if (!g) continue;
     kept.push({ ...(old || styleText(c.getAttribute('style') || '')), text,
       x: num(g, 'x'), y: num(g, 'y'), w: num(g, 'width'), h: num(g, 'height') });
   }

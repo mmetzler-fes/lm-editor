@@ -1,6 +1,6 @@
 // Seitenrechnung: Umbrüche nach den Regeln aus docs/plan-seitenansicht.md (LearningModules).
 import { describe, it, expect } from './expect.js';
-import { layoutPages } from '../src/doc/page-layout.js';
+import { layoutPages, layoutSegments } from '../src/doc/page-layout.js';
 
 // Bausteine untereinander; Höhe je Teil 10 px.
 function flow(defs) {
@@ -110,6 +110,34 @@ describe('Seitenrechnung: Vortext bleibt beim großen Baustein (wie der Druck)',
   });
 });
 
+describe('Bereiche im anderen Format (layoutSegments)', () => {
+  const seg = (defs, bodyPx, orientation, area) => ({ blocks: flow(defs), bodyPx, orientation, ...(area ? { area } : {}) });
+  it('Bereich auf eigenen Seiten mit eigener Satzhöhe, danach weiter im Blattformat', () => {
+    const r = layoutSegments([
+      seg([['a', 'text', 3]], 100, 'portrait'),
+      seg([['q1', 'atom', 5], ['q2', 'atom', 5]], 60, 'landscape', 'Q'), // quer passt nur 60 px
+      seg([['b', 'text', 2]], 100, 'portrait'),
+    ]);
+    expect(r.pages).toBe(4);
+    expect(r.breaks.map((x) => `${x.page}:${x.id}`)).toEqual(['2:q1', '3:q2', '4:b']);
+    expect(r.segments).toEqual([
+      { orientation: 'portrait', area: null, firstPage: 1, pages: 1 },
+      { orientation: 'landscape', area: 'Q', firstPage: 2, pages: 2 },
+      { orientation: 'portrait', area: null, firstPage: 4, pages: 1 },
+    ]);
+  });
+  it('am Anfang keine leere Seite, eigener Umbruch am Wechsel zählt nicht, leere Abschnitte fallen weg', () => {
+    const r = layoutSegments([
+      seg([['q', 'text', 2], ['pb1', 'pagebreak', 0]], 60, 'landscape', 'Q'),
+      seg([['pb2', 'pagebreak', 0]], 100, 'portrait'),
+      seg([['pb3', 'pagebreak', 0], ['r', 'text', 2]], 60, 'landscape', 'R'),
+      seg([['pb4', 'pagebreak', 0], ['c', 'text', 1]], 100, 'portrait'),
+    ]);
+    expect(r.pages).toBe(3);
+    expect(r.breaks.map((x) => `${x.page}:${x.id}`)).toEqual(['2:r', '3:c']);
+  });
+});
+
 describe('Druck übernimmt die Seitenkarte', async () => {
   const { withPageBreaks, pdfPageCount } = await import('../src/doc/page-map.js');
   const spec = { content: [{ id: 'a', type: 'text' }, { id: 'b', type: 'karo' }, { type: 'pagebreak' }, { id: 'c', type: 'text' }, { id: 'd', type: 'table' }] };
@@ -119,6 +147,12 @@ describe('Druck übernimmt die Seitenkarte', async () => {
     expect(spec.content.length).toBe(5); // Original unverändert
     // ohne feste ID: nach der Stelle
     expect(withPageBreaks({ content: [{ type: 'text' }, { type: 'karo' }] }, { pages: 2, breaks: [{ id: 'p:1', part: 0 }] }).content.map((x) => x.type)).toEqual(['text', 'pagebreak', 'karo']);
+  });
+  it('im Bereich: Umbrüche zwischen seinen Bausteinen, keiner am Wechsel', () => {
+    const sp = { content: [{ id: 'a', type: 'text' }, { id: 'Q', type: 'orientation', orientation: 'landscape', blocks: [{ id: 'q1', type: 'karo' }, { type: 'karo' }] }, { id: 'b', type: 'text' }] };
+    const out = withPageBreaks(sp, { pages: 4, breaks: [{ id: 'q1', part: 0 }, { id: 'p:1.1', part: 0 }, { id: 'b', part: 0 }] });
+    expect(out.content.map((x) => x.id || x.type)).toEqual(['a', 'Q', 'b']);
+    expect(out.content[1].blocks.map((x) => x.id || x.type)).toEqual(['q1', 'pagebreak', 'karo']);
   });
   it('Seiten im PDF zählen', () => {
     const pdf = new TextEncoder().encode('1 0 obj <</Type /Pages /Kids [3 0 R 4 0 R] /Count 2>> endobj 3 0 obj <</Type /Page>>');

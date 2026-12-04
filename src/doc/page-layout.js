@@ -140,6 +140,32 @@ export function layoutPages(blocks, bodyPx, { afterBreakPx = 0 } = {}) {
   return { pages: page, breaks };
 }
 
+/**
+ * Abschnitte mit eigenem Seitenformat (Bereich hoch/quer, Baustein `orientation`): je Abschnitt
+ * { blocks, bodyPx, afterBreakPx?, orientation, area? } – Bausteine wie bei layoutPages, Satzhöhe seiner
+ * Seiten. Jeder Abschnitt nach dem ersten beginnt auf einer neuen Seite; ein eigener Seitenumbruch direkt
+ * am Wechsel zählt nicht (wie im Druck, tidy_switches). Leere Abschnitte fallen weg.
+ * Ergebnis wie layoutPages, dazu `segments`: [{ orientation, area, firstPage, pages }].
+ */
+export function layoutSegments(segments, { afterBreakPx = 0 } = {}) {
+  const breaks = [];
+  const out = [];
+  let pages = 0;
+  const list = segments.filter((g) => g.blocks.some((b) => b.kind !== 'pagebreak'));
+  list.forEach((g, k) => {
+    let blocks = g.blocks;
+    // Umbrüche am Wechsel fallen weg (davor und danach).
+    if (k > 0) { let i = 0; while (blocks[i]?.kind === 'pagebreak') i++; blocks = blocks.slice(i); }
+    if (k < list.length - 1) { let j = blocks.length; while (blocks[j - 1]?.kind === 'pagebreak') j--; blocks = blocks.slice(0, j); }
+    const r = layoutPages(blocks, g.bodyPx, { afterBreakPx: g.afterBreakPx ?? afterBreakPx });
+    if (pages > 0) breaks.push({ page: pages + 1, id: blocks[0].id, part: 0, y: blocks[0].top - (blocks[0].spaceAbove || 0), segment: k });
+    for (const x of r.breaks) breaks.push({ ...x, page: x.page + pages, segment: k });
+    out.push({ orientation: g.orientation, area: g.area || null, firstPage: pages + 1, pages: r.pages });
+    pages += r.pages;
+  });
+  return { pages: Math.max(1, pages), breaks, segments: out };
+}
+
 function splittable(b, bodyPx) {
   if (!Array.isArray(b.parts) || b.parts.length < 2) return false;
   // Schreibfeld: nur geteilt, wenn es größer als eine Seite ist (sonst rückt es ganz weiter) – wie im Druck.
@@ -173,12 +199,14 @@ const TEXTS = new Set(['text', 'note']);
  * in px ab der Oberkante von `sheet` – Eingabe für layoutPages(). Das Blatt muss sichtbar gesetzt sein
  * (auch außerhalb des Bildschirms) und ohne Zoom.
  */
-export function collectBlocks(sheet) {
+export function collectBlocks(sheet, root = sheet) {
   const origin = sheet.getBoundingClientRect().top;
   const box = (r) => ({ top: r.top - origin, bottom: r.bottom - origin });
   const out = [];
-  for (const el of sheet.querySelectorAll('.ds-b[data-bid]')) {
-    if (el.parentElement?.closest('.ds-b[data-bid]')) continue; // nur oberste Ebene
+  // `root`: nur die Bausteine darin, die keinen Baustein mehr darüber haben (z. B. die eines Bereichs).
+  for (const el of root.querySelectorAll('.ds-b[data-bid]')) {
+    const outer = el.parentElement?.closest('.ds-b[data-bid]');
+    if (outer && root.contains(outer)) continue; // nur oberste Ebene
     const type = el.dataset.btype || '';
     const r = box(el.getBoundingClientRect());
     const b = { id: el.dataset.bid, kind: 'atom', ...r, ...(BIG.has(type) ? { big: true } : {}) };
@@ -211,9 +239,11 @@ export function collectBlocks(sheet) {
         const n = Math.max(1, Math.round((f.bottom - f.top) / row));
         b.parts = Array.from({ length: n }, (_, k) => ({ top: f.top + k * row, bottom: k === n - 1 ? f.bottom : f.top + (k + 1) * row }));
       }
-    } else if (type === 'box' || type === 'solution' || type === 'orientation') {
-      // Hoch-/Querformat-Bereich: vorerst wie ein Kasten (eigene Seitenrechnung folgt).
-      const inner = el.querySelector('.ds-box, .ds-solution, .ds-orientation') || first;
+    } else if (type === 'orientation') {
+      b.kind = 'area'; // Bereich im anderen Format: page-map.js rechnet ihn auf eigenen Seiten
+      b.orientation = el.querySelector('.ds-orientation')?.dataset.orientation || 'landscape';
+    } else if (type === 'box' || type === 'solution') {
+      const inner = el.querySelector('.ds-box, .ds-solution') || first;
       b.kind = 'container';
       b.parts = inner ? [...inner.children].map((c) => box(c.getBoundingClientRect())).filter((p) => p.bottom > p.top) : [];
     }

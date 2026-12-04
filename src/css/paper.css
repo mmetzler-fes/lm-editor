@@ -59,7 +59,8 @@
    --lm-karo-head-gap aus der Messung – je nach Vorlage zählt LibreOffice dort beide Abstände oder nur den größeren). Neben einer Überschrift
    zählt im Druck nur der größere der beiden Abstände – darum dort nur, was über den der Überschrift hinausgeht. */
 /* Text und Überschriften der obersten Ebene: höchstens so breit wie im Druck gemessen (--lm-text-width). */
-.lm-paper.lm-measured .docspec > .ds-b > :is(p.ds-text, .ds-heading, ul, ol) { margin-right: max(0px, calc(100% - var(--lm-text-width, 100%))); }
+.lm-paper.lm-measured .docspec > .ds-b > :is(p.ds-text, .ds-heading, ul, ol),
+.lm-paper.lm-measured .docspec > .ds-b > .ds-orientation > .ds-b > :is(p.ds-text, .ds-heading, ul, ol) { margin-right: max(0px, calc(100% - var(--lm-text-width, 100%))); }
 .lm-paper.lm-measured .docspec .ds-karo { margin: var(--lm-karo-gap, 0.2cm) 0; }
 .lm-paper.lm-measured .docspec .ds-b:has(> h2.ds-heading) + .ds-b > .ds-karo:first-child { margin-top: var(--lm-karo-head-gap, max(0cm, calc(var(--lm-karo-gap, 0.2cm) - var(--lm-h1-below)))); }
 .lm-paper.lm-measured .docspec .ds-b:has(> h3.ds-heading) + .ds-b > .ds-karo:first-child { margin-top: var(--lm-karo-head-gap, max(0cm, calc(var(--lm-karo-gap, 0.2cm) - var(--lm-h2-below)))); }

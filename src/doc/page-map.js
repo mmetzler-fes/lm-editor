@@ -5,36 +5,60 @@
 // ob eine Vorschau sichtbar ist: Modul-Editor, Vorschau und Stift-Editor zeigen dasselbe Ergebnis.
 
 import { renderDocSpecHtml } from './docspec.js';
-import { layoutPages, collectBlocks, bodyPxOf, applyMeasuredStyles, afterBreakPxOf } from './page-layout.js';
+import { layoutSegments, collectBlocks, bodyPxOf, applyMeasuredStyles, afterBreakPxOf } from './page-layout.js';
 
 /**
- * Seitenkarte: { pages, breaks: [{ page, id, part, y, at, para? }] } – `at`: Lage des Wechsels im Baustein bzw. bei Text im Absatz `para`
+ * Seitenkarte: { pages, breaks: [{ page, id, part, y, at, para? }], segments } – `at`: Lage des Wechsels im Baustein bzw. bei Text im Absatz `para`
  * (0 = an seinem Anfang, sonst Anteil seiner Höhe 0…1). null, wenn die Vorlage nicht gemessen ist.
- * `page`: Seite aus dem Kontext (width, margin, measured); `refs`: Verweisziele.
+ * `segments`: Abschnitte gleichen Formats [{ orientation, area (ID des Bereichs oder null), firstPage, pages }] –
+ * ein Bereich im anderen Format (Baustein orientation) steht auf eigenen, gedrehten Seiten.
+ * `page`: Seite aus dem Kontext (width, height, margin, measured; measured.rotated: Maße gedrehter Seiten); `refs`: Verweisziele.
  */
 export async function computePageMap(spec, page, { refs, showSolutions = false, timeoutMs = 3000 } = {}) {
   const measured = page?.measured;
   const bodyPx = bodyPxOf(measured);
   if (!bodyPx || !spec) return null;
+  const own = page.width > page.height ? 'landscape' : 'portrait';
+  const turned = (spec.content || []).some((b) => b?.type === 'orientation' && areaOrientation(b) !== own);
+  const html = renderDocSpecHtml(spec, { blockIds: true, showSolutions, ...(refs ? { refs } : {}) });
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
   host.style.cssText = 'position:absolute;left:-40000px;top:0;visibility:hidden;pointer-events:none;contain:layout style';
-  const sheet = document.createElement('div');
-  sheet.className = `lm-paper${page.width > page.height ? ' lm-landscape' : ''}`;
-  sheet.style.cssText = `width:${page.width}cm;min-height:0;padding:0 ${page.margin.right}cm 0 ${page.margin.left}cm;zoom:1`;
-  sheet.innerHTML = renderDocSpecHtml(spec, { blockIds: true, showSolutions, ...(refs ? { refs } : {}) });
-  applyMeasuredStyles(sheet, measured);
-  host.appendChild(sheet);
+  const sheet = measureSheet(host, page, measured, html);
+  // Zweites Messblatt mit gedrehter Seite – nur für die Bereiche im anderen Format.
+  const tPage = turned ? { ...page, width: page.height, height: page.width } : null;
+  const tMeasured = turned ? rotatedMeasure(page, measured) : null;
+  const tSheet = turned ? measureSheet(host, tPage, tMeasured, html) : null;
   document.body.appendChild(host);
   try {
-    await settle(sheet, timeoutMs);
+    await settle(host, timeoutMs);
     const doc = sheet.querySelector('.docspec') || sheet;
-    const blocks = collectBlocks(doc);
-    const r = layoutPages(blocks, bodyPx, { afterBreakPx: afterBreakPxOf(measured) });
-    const byId = new Map(blocks.map((b) => [b.id, b]));
+    const tDoc = tSheet ? tSheet.querySelector('.docspec') || tSheet : null;
+    const wrapOf = (d, id) => d.querySelector(`:scope > .ds-b[data-bid="${CSS.escape(id)}"] .ds-orientation`);
+    const segments = [];
+    let cur = null;
+    for (const b of collectBlocks(doc)) {
+      if (b.kind !== 'area') {
+        if (!cur) segments.push(cur = { blocks: [], bodyPx, orientation: own });
+        cur.blocks.push(b);
+      } else if (b.orientation === own) {
+        // Bereich im Format des Blatts: steht im Fluss wie seine Bausteine.
+        const inner = wrapOf(doc, b.id);
+        if (!inner) continue;
+        if (!cur) segments.push(cur = { blocks: [], bodyPx, orientation: own });
+        cur.blocks.push(...collectBlocks(doc, inner));
+      } else {
+        const inner = wrapOf(tDoc, b.id);
+        segments.push({ blocks: inner ? collectBlocks(tDoc, inner) : [], bodyPx: bodyPxOf(tMeasured), afterBreakPx: afterBreakPxOf(tMeasured), orientation: b.orientation, area: b.id });
+        cur = null;
+      }
+    }
+    const r = layoutSegments(segments, { afterBreakPx: afterBreakPxOf(measured) });
+    const byId = new Map(segments.flatMap((g) => g.blocks).map((b) => [b.id, b]));
     return {
       pages: r.pages,
-      breaks: r.breaks.map((x) => {
+      segments: r.segments,
+      breaks: r.breaks.map(({ segment, ...x }) => {
         const b = byId.get(x.id);
         if (!b || !x.part) return { ...x, at: 0 };
         // Text: der Absatz (para), in dem die Seite beginnt, und die Lage darin – im Editor ist jeder Absatz
@@ -53,6 +77,30 @@ export async function computePageMap(spec, page, { refs, showSolutions = false, 
   } finally {
     host.remove();
   }
+}
+
+const areaOrientation = (b) => (b?.orientation === 'portrait' ? 'portrait' : 'landscape');
+
+/** Messblatt: Breite und Ränder der Seite, Schrift und Abstände wie im Druck gemessen. */
+function measureSheet(host, page, measured, html) {
+  const sheet = document.createElement('div');
+  sheet.className = `lm-paper${page.width > page.height ? ' lm-landscape' : ''}`;
+  sheet.style.cssText = `width:${page.width}cm;min-height:0;padding:0 ${page.margin.right}cm 0 ${page.margin.left}cm;zoom:1`;
+  sheet.innerHTML = html;
+  applyMeasuredStyles(sheet, measured);
+  host.appendChild(sheet);
+  return sheet;
+}
+
+/**
+ * Maße der gedrehten Seiten (Bereich im anderen Format): gemessen (measured.rotated) – sonst aus dem Blatt
+ * geschätzt: gleiche Kopfzeile und Ränder, Seite gedreht.
+ */
+export function rotatedMeasure(page, measured) {
+  if (measured?.rotated?.bodyBottomCm > measured.rotated.bodyTopCm) return measured.rotated;
+  if (!measured) return null;
+  const textWidthCm = measured.textWidthCm > 0 ? Math.max(1, page.height - page.margin.left - page.margin.right) : measured.textWidthCm;
+  return { ...measured, bodyBottomCm: page.width - (page.height - measured.bodyBottomCm), textWidthCm };
 }
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -75,15 +123,19 @@ async function settle(sheet, ms) {
 export function withPageBreaks(spec, map) {
   if (!spec || !Array.isArray(spec.content) || !map?.breaks?.length) return spec;
   const whole = new Set(map.breaks.filter((b) => !b.part && !b.para).map((b) => b.id));
-  const content = [];
-  spec.content.forEach((block, i) => {
-    const prev = content[content.length - 1];
-    // Baustein ohne feste ID: in der Rechnung „p:<Stelle>“ (docspec.js, data-bid)
-    const id = block?.id || `p:${i}`;
-    if (whole.has(id) && content.length && prev?.type !== 'pagebreak') content.push({ type: 'pagebreak' });
-    content.push(block);
-  });
-  return { ...spec, content };
+  // Bausteine ohne feste ID: in der Rechnung „p:<Stelle>“ (docspec.js, data-bid). Am Anfang eines Bereichs und gleich
+  // danach braucht es keinen Umbruch – der Wechsel des Seitenformats beginnt ohnehin eine neue Seite.
+  const walk = (blocks, path) => {
+    const content = [];
+    blocks.forEach((block, i) => {
+      const prev = content[content.length - 1];
+      const id = block?.id || `p:${[...path, i].join('.')}`;
+      if (whole.has(id) && content.length && prev?.type !== 'pagebreak' && prev?.type !== 'orientation' && block?.type !== 'orientation') content.push({ type: 'pagebreak' });
+      content.push(block?.type === 'orientation' && Array.isArray(block.blocks) ? { ...block, blocks: walk(block.blocks, [...path, i]) } : block);
+    });
+    return content;
+  };
+  return { ...spec, content: walk(spec.content, []) };
 }
 
 /** Seitenzahl eines PDFs (Seitenobjekte /Type /Page) – für den Abgleich mit der Rechnung; 0, wenn unbekannt. */

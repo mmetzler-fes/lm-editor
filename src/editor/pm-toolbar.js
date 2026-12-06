@@ -51,6 +51,14 @@ const saveImage = async (block) => {
   const tools = window.appImageClipboard;
   if (tools) tools.tell(await tools.save(asImg(block)));
 };
+const cutImage = async (block, remove) => {
+  const tools = window.appImageClipboard;
+  if (!tools) return false;
+  const res = await tools.copy(asImg(block));
+  tools.tell(res);
+  if (res?.ok) { remove?.(); return true; }
+  return false;
+};
 
 /**
  * Bild zuschneiden (Dialog); das Ergebnis kommt in die Bildablage der App (sonst als data:-URL).
@@ -84,6 +92,7 @@ export function openInlineImageDialog(attrs, { apply, remove, toBlock }, storeIm
       <div class="ds-pm-image-preview"></div>
       <div class="ds-image-tools">
         ${window.appImageClipboard ? `<button type="button" class="btn btn-secondary btn-sm" data-a="copy" title="Für LibreOffice Draw, Word, OneNote">📋 Kopieren</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-a="cut" title="In die Zwischenablage kopieren und entfernen">✂ Ausschneiden</button>
         <button type="button" class="btn btn-secondary btn-sm" data-a="save" title="Als Datei speichern">⬇ Speichern</button>` : ''}
         <button type="button" class="btn btn-secondary btn-sm" data-a="crop" title="Rand wegschneiden – das Original bleibt unverändert">✂ Zuschneiden</button>
         ${drawioAvailable() ? '<button type="button" class="btn btn-secondary btn-sm" data-a="drawio" title="Im Vollbild mit draw.io bearbeiten – Teile verschieben, Linien, Text und Formen ergänzen">📐 draw.io</button>' : ''}
@@ -112,6 +121,7 @@ export function openInlineImageDialog(attrs, { apply, remove, toBlock }, storeIm
     if (what === 'cancel') close();
     else if (what === 'del') { remove(); close(); }
     else if (what === 'copy') await copyImage({ ...attrs, src });
+    else if (what === 'cut') { if (await cutImage({ ...attrs, src }, remove)) close(); }
     else if (what === 'save') await saveImage({ ...attrs, src });
     else if (what === 'block') { close(); toBlock(); }
     else if (what === 'crop') {
@@ -167,6 +177,7 @@ export function openCellImageDialog(cellImg, { storeImage = (file) => window.app
       <div class="ds-pm-image-preview"></div>
       <div class="ds-image-tools">
         ${window.appImageClipboard ? `<button type="button" class="btn btn-secondary btn-sm" data-a="copy" title="Für LibreOffice Draw, Word, OneNote">📋 Kopieren</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-a="cut" title="In die Zwischenablage kopieren und aus Zelle entfernen">✂ Ausschneiden</button>
         <button type="button" class="btn btn-secondary btn-sm" data-a="save" title="Als Datei speichern">⬇ Speichern</button>` : ''}
         <button type="button" class="btn btn-secondary btn-sm" data-a="replace" title="Anderes Bild wählen">🔁 Ersetzen</button>
         <button type="button" class="btn btn-secondary btn-sm" data-a="crop" title="Rand wegschneiden – das Original bleibt unverändert">✂ Zuschneiden</button>
@@ -195,6 +206,7 @@ export function openCellImageDialog(cellImg, { storeImage = (file) => window.app
     if (what === 'cancel') close();
     else if (what === 'del') { remove(); close(); }
     else if (what === 'copy') await copyImage({ ...img, src });
+    else if (what === 'cut') { if (await cutImage({ ...img, src }, remove)) close(); }
     else if (what === 'save') await saveImage({ ...img, src });
     else if (what === 'replace') {
       const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
@@ -277,6 +289,7 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
       <div class="ds-pm-image-preview"></div>
       <div class="ds-image-tools">
         ${window.appImageClipboard ? `<button type="button" class="btn btn-secondary btn-sm" data-a="copy" title="Für LibreOffice Draw, Word, OneNote">📋 Kopieren</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-a="cut" title="In die Zwischenablage kopieren und entfernen">✂ Ausschneiden</button>
         <button type="button" class="btn btn-secondary btn-sm" data-a="save" title="Als Datei speichern">⬇ Speichern</button>` : ''}
         <button type="button" class="btn btn-secondary btn-sm" data-a="replace" title="Anderes Bild wählen – Breite und Lage bleiben">🔁 Ersetzen</button>
         <button type="button" class="btn btn-secondary btn-sm" data-a="crop" title="Rand wegschneiden – das Original bleibt unverändert">✂ Zuschneiden</button>
@@ -330,6 +343,7 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
     const what = e.target.closest?.('[data-a]')?.dataset?.a;
     if (what === 'cancel') close();
     else if (what === 'del') { remove(); close(); } else if (what === 'copy') await copyImage({ ...block, src });
+    else if (what === 'cut') { if (await cutImage({ ...block, src }, remove)) close(); }
     else if (what === 'save') await saveImage({ ...block, src });
     else if (what === 'crop') {
       const typed = Number(overlay.querySelector('[name=width]').value.trim().replace(',', '.'));
@@ -758,9 +772,11 @@ export function mountTiptapSurface(box, host) {
       } }] : []),
       ...(window.appImageClipboard ? [
         { label: '📋 Bild kopieren', onClick: () => copyImage(sel.attrs) },
+        { label: '✂ Bild ausschneiden', onClick: () => cutImage(sel.attrs, sel.remove) },
         { label: '⬇ Bild speichern', onClick: () => saveImage(sel.attrs) },
       ] : []),
       { label: '⬚ Als eigenes Bild (Baustein)', onClick: () => sel.toBlock() },
+      { label: '🗑 Bild entfernen', danger: true, onClick: () => sel.remove?.() },
     ];
   };
   /** Menüeinträge für ein Bild in einer Tabellenzelle (`cell.images`). */
@@ -774,6 +790,7 @@ export function mountTiptapSurface(box, host) {
       } }] : []),
       ...(window.appImageClipboard ? [
         { label: '📋 Bild kopieren', onClick: () => copyImage(cellImg.img) },
+        { label: '✂ Bild ausschneiden', onClick: () => cutImage(cellImg.img, cellImg.remove) },
       ] : []),
       { label: '✂ Zuschneiden …', onClick: async () => {
         const cut = await cropImageBlock(cellImg.img, host.storeImage);
@@ -817,6 +834,7 @@ export function mountTiptapSurface(box, host) {
       ...(image ? [
         ...(window.appImageClipboard ? [
           { label: '📋 Bild kopieren', onClick: () => copyImage(sel.block) },
+          { label: '✂ Bild ausschneiden', onClick: () => cutImage(sel.block, () => pm.removeBlock(sel)) },
         ] : []),
         { label: '✂ Zuschneiden …', onClick: async () => { const cut = await cropImageBlock(sel.block); if (cut) sel.apply(cut); } },
         ...(window.appImageClipboard ? [

@@ -1778,6 +1778,12 @@ export function createPmEditor(element, spec, host = {}) {
           editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, null, { ...cur.attrs, ...next }));
           editor.view.focus();
         },
+        remove: () => {
+          const cur = editor.state.doc.nodeAt(pos);
+          if (cur?.type.name !== 'inlineImage') return;
+          editor.view.dispatch(editor.state.tr.delete(pos, pos + cur.nodeSize));
+          editor.view.focus();
+        },
         toBlock: () => inlineToBlock(editor, pos),
       };
     },

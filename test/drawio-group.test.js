@@ -9,7 +9,7 @@ if (linkedom) {
   globalThis.DOMParser = linkedom.DOMParser;
   globalThis.XMLSerializer = class { serializeToString(n) { return n.toString(); } };
 }
-const { splitGroupModel } = await import('../src/editor/drawio.js');
+const { splitGroupModel, svgTextLines, svgTextStyle, cssColorToHex, modelOf } = await import('../src/editor/drawio.js');
 
 const model = (cells) => `<mxfile host="LearningModules"><diagram id="lm" name="Grafik"><mxGraphModel><root>`
   + `<mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="lmtext" value="Text (Dokument)" style="" parent="0"/>${cells}</root></mxGraphModel></diagram></mxfile>`;
@@ -38,4 +38,46 @@ test('bisherige Textfelder (lmt…) bleiben Dokumenttext, leere Formen werden Gr
   const { xml: out, keep } = await splitGroupModel(xml, [{ text: 'alt', size: 11 }]);
   assert.deepEqual(keep.texts.map((t) => t.text), ['Aufgabe']);
   assert.match(out, /id="box"/);
+});
+
+test('SVG-Text-Elemente (LibreOffice TextParagraph) werden als einzelne editierbare Textzeilen erkannt', { skip: !linkedom && 'linkedom fehlt' }, () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6000 4300">
+    <text class="SVGTextShape"><tspan class="TextParagraph"><tspan class="TextPosition" x="2521" y="990"><tspan font-family="'Liberation Sans', Arial, sans-serif" font-size="318px" font-weight="700" fill="rgb(0,0,0)">TOF</tspan></tspan></tspan></text>
+    <text class="SVGTextShape"><tspan class="TextParagraph"><tspan class="TextPosition" x="972" y="1707"><tspan font-family="'Liberation Sans', Arial" font-size="318px" font-weight="400" fill="rgb(0,0,0)">...</tspan></tspan></tspan><tspan class="TextParagraph"><tspan class="TextPosition" x="425" y="2477"><tspan font-family="'Liberation Sans', Arial" font-size="318px" font-weight="400" fill="rgb(52,101,164)">%I0.2</tspan></tspan></tspan><tspan class="TextParagraph"><tspan class="TextPosition" x="531" y="3246"><tspan font-family="'Liberation Sans', Arial" font-size="318px" font-weight="400" fill="rgb(0,0,0)">T#4s</tspan></tspan></tspan></text>
+    <text transform="rotate(90)"><tspan>Gedreht</tspan></text>
+  </svg>`;
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  const texts = [...doc.documentElement.getElementsByTagName('text')];
+
+  const l0 = svgTextLines(texts[0]);
+  assert.equal(l0.length, 1);
+  assert.equal(l0[0].text, 'TOF');
+  assert.equal(l0[0].bold, true);
+  assert.equal(l0[0].fontSizeSvg, 318);
+  assert.equal(l0[0].fontFamily, 'Liberation Sans');
+  assert.equal(l0[0].color, '#000000');
+
+  const l1 = svgTextLines(texts[1]);
+  assert.deepEqual(l1.map((x) => x.text), ['...', '%I0.2', 'T#4s']);
+  assert.equal(l1[1].bold, false);
+  assert.equal(l1[1].color, '#3465a4');
+
+  // Gedrehter Text bleibt Grafik-Teil (null)
+  assert.equal(svgTextLines(texts[2]), null);
+});
+
+test('modelOf erzeugt echte draw.io-Textzellen neben Bildzellen', () => {
+  assert.equal(cssColorToHex('rgb(52, 101, 164)'), '#3465a4');
+  assert.equal(cssColorToHex('#abc'), '#aabbcc');
+  const style = svgTextStyle({ fontFamily: 'Liberation Sans', fontSize: 12.5, bold: true, color: '#000000' });
+  assert.match(style, /^text;html=0;/);
+  assert.match(style, /fontStyle=1;/);
+  assert.match(style, /fontSize=12\.5;/);
+
+  const xml = modelOf([
+    { src: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', x: 10, y: 10, w: 100, h: 80 },
+    { text: '%I0.2', x: 20, y: 40, w: 45, h: 16, fontSize: 12.5, fontFamily: 'Liberation Sans', bold: false, color: '#000000' },
+  ], { landscape: false, grid: 10 });
+  assert.match(xml, /id="lm2" value="" style="shape=image;/);
+  assert.match(xml, /id="lm3" value="%I0\.2" style="text;html=0;/);
 });

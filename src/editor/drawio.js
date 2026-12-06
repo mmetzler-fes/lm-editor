@@ -88,9 +88,78 @@ function sizeOf(dataUrl) {
   });
 }
 
+/** CSS-Farbe (`rgb(...)`, `#rgb`, `#rrggbb`) → `#rrggbb` für draw.io. */
+export function cssColorToHex(color, fallback = '#000000') {
+  const s = String(color || '').trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(s)) return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase();
+  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(s);
+  if (rgb) return `#${[rgb[1], rgb[2], rgb[3]].map((n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0')).join('')}`;
+  return fallback;
+}
+
+/** Erste Schriftfamilie aus einer CSS-Liste, ohne Anführungs- oder Stil-Trennzeichen. */
+const cleanFontFamily = (ff) => String(ff || '').split(',')[0].replace(/['";=]/g, '').trim() || 'Liberation Sans';
+
+/** Attribut (oder Inline-Style) von `el` nach oben bis `stop` suchen. */
+function svgAttrOf(el, name, stop) {
+  for (let cur = el; cur && cur !== stop; cur = cur.parentElement) {
+    const a = cur.getAttribute?.(name);
+    if (a && a !== 'inherit') return a;
+    const st = cur.style?.[name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())];
+    if (st && st !== 'inherit') return st;
+  }
+  return '';
+}
+
 /**
- * Teile eines SVG: jedes sichtbare Element der obersten Ebene mit seinem Rahmen (getBBox) – ein eigenes
- * kleines SVG je Teil. Nur bei 2–40 Teilen (sonst ein Ganzes: LibreOffice-Zeichnungen sind eine Gruppe).
+ * Einzelne Textzeilen eines SVG-`<text>`-Elements auslesen (z. B. LibreOffice `<tspan class="TextParagraph">`).
+ * Liefert je Zeile `{ el, text, fontSizeSvg, fontFamily, bold, italic, color }` – oder `null`, wenn gedreht/leer.
+ */
+export function svgTextLines(textEl) {
+  if (!textEl || textEl.localName?.toLowerCase() !== 'text') return null;
+  if (/rotate|skew|matrix/i.test(textEl.getAttribute?.('transform') || '')) return null;
+  const paras = [...(textEl.querySelectorAll?.('tspan.TextParagraph') || [])];
+  const nodes = paras.length ? paras : [textEl];
+  const stop = textEl.parentElement;
+  const out = [];
+  for (const node of nodes) {
+    const text = String(node.textContent || '').replace(/\r\n?/g, '\n').trim();
+    if (!text) continue;
+    // Innerstes tspan mit Schriftangaben bevorzugen (LibreOffice legt font-size/weight/fill dort ab).
+    const styled = node.querySelector?.('tspan[font-size], tspan[fill], tspan[font-weight]') || node.querySelector?.('tspan') || node;
+    const fsRaw = svgAttrOf(styled, 'font-size', stop) || (typeof getComputedStyle === 'function' ? getComputedStyle(styled).fontSize : '');
+    const fsNum = parseFloat(fsRaw);
+    const fontSizeSvg = Number.isFinite(fsNum) && fsNum > 0 ? fsNum * (/pt\s*$/i.test(fsRaw) ? 96 / 72 : 1) : 0;
+    const fw = svgAttrOf(styled, 'font-weight', stop);
+    const fs = svgAttrOf(styled, 'font-style', stop);
+    const bold = fw === 'bold' || Number(fw) >= 600;
+    const italic = /italic|oblique/i.test(fs);
+    const fontFamily = cleanFontFamily(svgAttrOf(styled, 'font-family', stop));
+    const color = cssColorToHex(svgAttrOf(styled, 'fill', stop));
+    out.push({ el: node, text, fontSizeSvg, fontFamily, bold, italic, color });
+  }
+  return out.length ? out : null;
+}
+
+/** draw.io-Stil für ein direkt bearbeitbares Text-Element aus einem SVG. */
+export function svgTextStyle(c) {
+  const fontStyle = (c.bold ? 1 : 0) | (c.italic ? 2 : 0);
+  return [
+    'text', 'html=0', 'strokeColor=none', 'fillColor=none',
+    'align=left', 'verticalAlign=middle', 'whiteSpace=nowrap', 'resizable=1',
+    'spacing=0', 'spacingLeft=0', 'spacingRight=0', 'spacingTop=0', 'spacingBottom=0',
+    `fontFamily=${cleanFontFamily(c.fontFamily)}`,
+    `fontSize=${Math.max(4, Math.round((c.fontSize || 12) * 10) / 10)}`,
+    ...(fontStyle ? [`fontStyle=${fontStyle}`] : []),
+    `fontColor=${cssColorToHex(c.color)}`,
+  ].join(';') + ';';
+}
+
+/**
+ * Teile eines SVG: jedes sichtbare Element der obersten Ebene mit seinem Rahmen (getBBox) –
+ * `<text>`-Elemente als direkt in draw.io bearbeitbare Textfelder, übrige Elemente als kleine SVGs.
+ * Nur bei 2–40 Teilen (sonst ein Ganzes: LibreOffice-Zeichnungen sind eine Gruppe).
  */
 async function svgParts(svgText, show) {
   const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
@@ -109,7 +178,7 @@ async function svgParts(svgText, show) {
     const vbX = vb && vb.width ? vb.x : 0;
     const vbY = vb && vb.width ? vb.y : 0;
     const vbW = vb && vb.width ? vb.width : (parseFloat(root.getAttribute('width')) || show.w);
-    const k = show.w / vbW; // viewBox-Einheiten → px im Dokument
+    const k = show.w / vbW; // viewBox-Einheiten → draw.io-Einheiten
     const defs = [...root.children].filter((c) => /^(defs|style)$/i.test(c.localName)).map((c) => new XMLSerializer().serializeToString(c)).join('');
     const ns = [...root.attributes].filter((a) => /^xmlns(:|$)/.test(a.name)).map((a) => ` ${a.name}="${a.value}"`).join('') || ' xmlns="http://www.w3.org/2000/svg"';
     const liveKids = [...live.children].filter((c) => !/^(defs|style|metadata|title|desc|script)$/i.test(c.localName));
@@ -119,8 +188,34 @@ async function svgParts(svgText, show) {
     const sr = live.getBoundingClientRect();
     if (!sr.width) return null;
     const u = vbW / sr.width;
+    const sx = show.w / sr.width;
+    const sy = sr.height ? show.h / sr.height : sx;
     const parts = [];
     liveKids.forEach((el, i) => {
+      // Text-Elemente als echte, in draw.io editierbare Textfelder statt eingefrorener Einzelbilder.
+      const lines = svgTextLines(el);
+      if (lines) {
+        let added = 0;
+        for (const ln of lines) {
+          const r = ln.el.getBoundingClientRect();
+          if (!r.width && !r.height) continue;
+          const fontSize = ln.fontSizeSvg ? ln.fontSizeSvg * k : Math.max(8, r.height * sy * 0.85);
+          parts.push({
+            text: ln.text,
+            x: (r.left - sr.left) * sx,
+            y: (r.top - sr.top) * sy,
+            w: r.width * sx + 6,
+            h: Math.max(r.height * sy, fontSize * 1.15),
+            fontSize,
+            fontFamily: ln.fontFamily,
+            bold: ln.bold,
+            italic: ln.italic,
+            color: ln.color,
+          });
+          added++;
+        }
+        if (added) return;
+      }
       const r = el.getBoundingClientRect();
       if (!r.width && !r.height) return;
       const pad = 2 * u; // Strichbreite
@@ -146,9 +241,14 @@ const imageStyle = (dataUrl) => {
   return `shape=image;imageAspect=0;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;image=${data};`;
 };
 
-/** mxfile mit den Bildern als Elemente (x, y, w, h in draw.io-Einheiten), Seite A4 und Raster aus `page`. */
-function modelOf(cells, page = pageOf()) {
-  const body = cells.map((c, i) => `<mxCell id="lm${i + 2}" value="" style="${xmlEsc(imageStyle(c.src))}" vertex="1" parent="1"><mxGeometry x="${Math.round(c.x)}" y="${Math.round(c.y)}" width="${Math.max(1, Math.round(c.w))}" height="${Math.max(1, Math.round(c.h))}" as="geometry"/></mxCell>`).join('');
+/** mxfile mit Bild- und Text-Elementen (x, y, w, h in draw.io-Einheiten), Seite A4 und Raster aus `page`. */
+export function modelOf(cells, page = pageOf()) {
+  const body = cells.map((c, i) => {
+    const isText = c.text !== undefined;
+    const style = isText ? svgTextStyle(c) : imageStyle(c.src);
+    const value = isText ? xmlEsc(c.text) : '';
+    return `<mxCell id="lm${i + 2}" value="${value}" style="${xmlEsc(style)}" vertex="1" parent="1"><mxGeometry x="${Math.round(c.x)}" y="${Math.round(c.y)}" width="${Math.max(1, Math.round(c.w))}" height="${Math.max(1, Math.round(c.h))}" as="geometry"/></mxCell>`;
+  }).join('');
   return `<mxfile host="LearningModules"><diagram id="lm" name="Grafik"><mxGraphModel grid="1" gridSize="${page.grid}" guides="1" tooltips="1" connect="1" arrows="1" page="1" pageScale="1" pageWidth="${page.landscape ? A4.h : A4.w}" pageHeight="${page.landscape ? A4.w : A4.h}" math="0" shadow="0"><root><mxCell id="0"/><mxCell id="1" parent="0"/>${body}</root></mxGraphModel></diagram></mxfile>`;
 }
 

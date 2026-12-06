@@ -171,6 +171,18 @@ function sanitizeRichHtml(html, worksheet) {
  * `icon` (SVG-Markup) davor, '-' als Trenner, { heading } als Überschrift, { label, submenu: [...] } öffnet ein Untermenü (▸) beim
  * Darüberfahren oder Klicken – auch verschachtelt.
  */
+/** Lage und maximale Höhe eines Kontextmenüs so begrenzen, dass es immer im sichtbaren Ausschnitt liegt. */
+export function clampMenuBox({ x, y, width, height, viewW, viewH, alt = null, pad = 8 }) {
+  const maxHeight = Math.max(120, Math.floor(viewH - pad * 2));
+  const usedH = Math.min(height, maxHeight);
+  let left = x;
+  // Kein Platz rechts: links neben dem Elternmenü.
+  if (alt !== null && left + width > viewW - pad) left = alt - width;
+  left = Math.max(pad, Math.min(left, viewW - width - pad));
+  const top = Math.max(pad, Math.min(y, viewH - usedH - pad));
+  return { left: Math.round(left), top: Math.round(top), maxHeight };
+}
+
 export function showContextMenu(x, y, items) {
   document.querySelectorAll('.ctx-menu').forEach((m) => m._close?.());
   const menus = [];
@@ -186,15 +198,19 @@ export function showContextMenu(x, y, items) {
   const onScroll = (e) => { if (!menus.some((m) => m.contains(e.target))) close(); };
 
   const place = (menu, px, py, alt = null) => {
-    // Höher als das Fenster: scrollen (auch wenn ein älteres Stylesheet im Zwischenspeicher liegt).
-    menu.style.maxHeight = 'calc(100vh - 8px)';
+    const viewW = Math.floor(Math.min(window.innerWidth, window.visualViewport?.width || window.innerWidth));
+    const viewH = Math.floor(Math.min(window.innerHeight, window.visualViewport?.height || window.innerHeight));
+    const maxH = Math.max(120, viewH - 16);
+    // Höher als der sichtbare Ausschnitt: zuverlässig in Pixeln begrenzen und scrollbar machen.
+    menu.style.boxSizing = 'border-box';
+    menu.style.maxHeight = `${maxH}px`;
     menu.style.overflowY = 'auto';
+    menu.style.overflowX = 'hidden';
     const r = menu.getBoundingClientRect();
-    let left = px;
-    // Kein Platz rechts: links neben dem Elternmenü.
-    if (alt !== null && left + r.width > window.innerWidth - 4) left = alt - r.width;
-    menu.style.left = `${Math.max(4, Math.min(left, window.innerWidth - r.width - 4))}px`;
-    menu.style.top = `${Math.max(4, Math.min(py, window.innerHeight - r.height - 4))}px`;
+    const box = clampMenuBox({ x: px, y: py, width: r.width, height: r.height, viewW, viewH, alt });
+    menu.style.left = `${box.left}px`;
+    menu.style.top = `${box.top}px`;
+    menu.style.maxHeight = `${box.maxHeight}px`;
   };
 
   const build = (list, level) => {
@@ -204,6 +220,9 @@ export function showContextMenu(x, y, items) {
     menu.dataset.level = String(level);
     // Untermenüs tiefer als diese Ebene schließen.
     const closeBelow = () => { while (menus.length > level + 1) menus.pop().remove(); };
+    // Beim Scrollen im Menü offene Untermenüs schließen (sonst schweben sie versetzt).
+    menu.addEventListener('scroll', closeBelow, { passive: true });
+    menu.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
     list.forEach((item) => {
       if (item === '-') {
         menu.appendChild(Object.assign(document.createElement('div'), { className: 'ctx-menu-sep' }));

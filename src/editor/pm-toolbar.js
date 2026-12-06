@@ -744,16 +744,15 @@ export function mountTiptapSurface(box, host) {
     if (!sel) return [];
     return [
       { label: '🖼 Bild im Text …', onClick: () => sel.edit() },
-      ...(window.appImageClipboard ? [
-        { label: '📋 Bild kopieren', onClick: () => copyImage(sel.attrs) },
-        { label: '⬇ Bild speichern', onClick: () => saveImage(sel.attrs) },
-      ] : []),
       ...(drawioAvailable() ? [{ label: '📐 In draw.io bearbeiten …', onClick: async () => {
         const next = await drawioToBlock([sel.attrs], { store: host.storeImage, page: drawioPage() });
         if (next) sel.apply?.(next);
       } }] : []),
+      ...(window.appImageClipboard ? [
+        { label: '📋 Bild kopieren', onClick: () => copyImage(sel.attrs) },
+        { label: '⬇ Bild speichern', onClick: () => saveImage(sel.attrs) },
+      ] : []),
       { label: '⬚ Als eigenes Bild (Baustein)', onClick: () => sel.toBlock() },
-      '-',
     ];
   };
   /** Menüeinträge für ein Bild in einer Tabellenzelle (`cell.images`). */
@@ -761,20 +760,21 @@ export function mountTiptapSurface(box, host) {
     if (!cellImg) return [];
     return [
       { label: '✏️ Bild bearbeiten …', onClick: () => openCellImageDialog(cellImg, { storeImage: host.storeImage, page: drawioPage() }) },
+      ...(drawioAvailable() ? [{ label: '📐 In draw.io bearbeiten …', onClick: async () => {
+        const next = await drawioToBlock([cellImg.img], { store: host.storeImage, page: drawioPage() });
+        if (next) { const { source, ...rest } = cellImg.img; cellImg.apply({ ...rest, ...next }); }
+      } }] : []),
+      ...(window.appImageClipboard ? [
+        { label: '📋 Bild kopieren', onClick: () => copyImage(cellImg.img) },
+      ] : []),
       { label: '✂ Zuschneiden …', onClick: async () => {
         const cut = await cropImageBlock(cellImg.img, host.storeImage);
         if (cut) cellImg.apply(cut);
       } },
       ...(window.appImageClipboard ? [
-        { label: '📋 Bild kopieren', onClick: () => copyImage(cellImg.img) },
         { label: '⬇ Bild speichern', onClick: () => saveImage(cellImg.img) },
       ] : []),
-      ...(drawioAvailable() ? [{ label: '📐 In draw.io bearbeiten …', onClick: async () => {
-        const next = await drawioToBlock([cellImg.img], { store: host.storeImage, page: drawioPage() });
-        if (next) { const { source, ...rest } = cellImg.img; cellImg.apply({ ...rest, ...next }); }
-      } }] : []),
       { label: '🗑 Bild aus Zelle entfernen', danger: true, onClick: () => cellImg.remove() },
-      '-',
     ];
   };
   /** Seite in draw.io: quer, wenn das Dokument quer ist (Textbreite über 20 cm). */
@@ -788,22 +788,8 @@ export function mountTiptapSurface(box, host) {
     if (!sel) return inlineImageEntries();
     const run = pm.imageRun();
     const image = sel.block.type === 'image';
-    return [
-      { label: '✏️ Bearbeiten', onClick: () => host.editBlock(sel.block, sel.apply) },
-      ...(image ? [
-        { label: '✂ Zuschneiden …', onClick: async () => { const cut = await cropImageBlock(sel.block); if (cut) sel.apply(cut); } },
-        { label: '↘ Als Bild im Text (wie ein Zeichen)', onClick: () => pm.imageToInline() },
-        ...(window.appImageClipboard ? [
-          { label: '📋 Bild kopieren', onClick: () => copyImage(sel.block) },
-          { label: '⬇ Bild speichern', onClick: () => saveImage(sel.block) },
-        ] : []),
-      ] : []),
-      // Grafikbereich: in draw.io bearbeiten (Teile einzeln verschieben) bzw. untereinanderstehende Bilder übereinanderlegen.
-      ...(image && drawioAvailable() ? [{ label: '📐 In draw.io bearbeiten …', onClick: async () => {
-        const next = await drawioToBlock([sel.block], { page: drawioPage() });
-        // Die .odg (🖍 In Draw bearbeiten) passt danach nicht mehr dazu.
-        if (next) { const { source, ...rest } = sel.block; sel.apply({ ...rest, ...next }); }
-      } }] : []),
+    const moreImage = image ? [
+      { label: '↘ Als Bild im Text (wie ein Zeichen)', onClick: () => pm.imageToInline() },
       ...(run ? [{ label: `⊞ Mit den folgenden Bildern gruppieren (${run.images.length})`, onClick: () => { void groupImages(run); } }] : []),
       ...(run && drawioAvailable() ? [{ label: `📐 In draw.io übereinanderlegen (${run.images.length} Bilder) …`, title: 'Die Bilder als Teile einer Grafik – verschieben, übereinanderlegen, ergänzen', onClick: async () => {
         const next = await drawioToBlock(run.images, { page: drawioPage() });
@@ -811,6 +797,25 @@ export function mountTiptapSurface(box, host) {
         const { float, align, alt, caption } = run.images[0];
         pm.replaceRange(run.from, run.to, [{ type: 'image', ...(float ? { float } : {}), ...(align ? { align } : {}), ...(alt ? { alt } : {}), ...(caption ? { caption } : {}), ...next }]);
       } }] : []),
+    ] : [];
+    return [
+      { label: '✏️ Bearbeiten', onClick: () => host.editBlock(sel.block, sel.apply) },
+      // Grafikbereich: in draw.io bearbeiten (Teile einzeln verschieben).
+      ...(image && drawioAvailable() ? [{ label: '📐 In draw.io bearbeiten …', onClick: async () => {
+        const next = await drawioToBlock([sel.block], { page: drawioPage() });
+        // Die .odg (🖍 In Draw bearbeiten) passt danach nicht mehr dazu.
+        if (next) { const { source, ...rest } = sel.block; sel.apply({ ...rest, ...next }); }
+      } }] : []),
+      ...(image ? [
+        ...(window.appImageClipboard ? [
+          { label: '📋 Bild kopieren', onClick: () => copyImage(sel.block) },
+        ] : []),
+        { label: '✂ Zuschneiden …', onClick: async () => { const cut = await cropImageBlock(sel.block); if (cut) sel.apply(cut); } },
+        ...(window.appImageClipboard ? [
+          { label: '⬇ Bild speichern', onClick: () => saveImage(sel.block) },
+        ] : []),
+        { label: '🖼 Weitere Bild-Aktionen', submenu: moreImage },
+      ] : []),
       // Zeichenrahmen: Bilder als draw.io-Elemente, Textfenster auf einer gesperrten Ebene darüber.
       ...(sel.block.type === 'group' && drawioAvailable() ? [{ label: '📐 In draw.io bearbeiten …', title: 'Bilder in draw.io bearbeiten – die Texte liegen als gesperrte Ebene „Text (Dokument)“ darüber und bleiben Text im Dokument', onClick: async () => {
         const next = await drawioGroupToBlock(sel.block, { page: drawioPage() });
@@ -819,7 +824,6 @@ export function mountTiptapSurface(box, host) {
       ...(sel.block.type === 'group' ? [{ label: '⊟ Gruppierung lösen', onClick: () => sel.apply(ungroup(sel.block)) }] : []),
       // Entfernen ohne Tastatur (Entf geht auch) – z. B. am iPad.
       { label: `🗑 ${atomName(sel.block)} entfernen`, hint: 'Entf', danger: true, onClick: () => pm.removeBlock(sel) },
-      '-',
     ];
   };
   /** Menü für mehrere markierte Bausteine (pm-block-marks.js): Zwischenablage, Gruppieren, Entfernen. */
@@ -894,7 +898,10 @@ export function mountTiptapSurface(box, host) {
     const area = () => areaAt;
     const innerName = inner && (BLOCK_NAMES[inner.node.type.name] || 'Baustein');
     const images = drawioAvailable() ? pm.imagesInSelection() : [];
-    const entries = [
+    const selBlock = pm.selectedBlock();
+    const selInline = !selBlock ? pm.selectedInlineImage?.() : null;
+    const isImageCtx = !!(cellImg || images.length || selBlock?.block.type === 'image' || selBlock?.block.type === 'group' || selInline);
+    const primaryEntries = [
       ...(images.length ? [{
         label: images.length > 1 ? `📐 ${images.length} markierte Bilder in draw.io übereinanderlegen …` : '📐 Markiertes Bild in draw.io bearbeiten …',
         title: 'Die Bilder als Teile einer Grafik – verschieben, übereinanderlegen, ergänzen. Text dazwischen bleibt stehen.',
@@ -905,10 +912,11 @@ export function mountTiptapSurface(box, host) {
           const ok = pm.replaceImages(images, { type: 'image', ...(float ? { float } : {}), ...(align ? { align } : {}), ...(alt ? { alt } : {}), ...(caption ? { caption } : {}), ...next });
           if (!ok) host.status?.('📐 Das Dokument hat sich inzwischen geändert – die Grafik bitte noch einmal übereinanderlegen.');
         },
-      }, '-'] : []),
+      }] : []),
       ...cellImageEntries(cellImg),
       ...(cellImg || images.length ? [] : atomEntries()),
-      ...(pm.inTable() ? [...tableMenu(), '-'] : []),
+    ];
+    const textEntries = [
       ...fields, ...(fields.length ? ['-'] : []),
       ...(taskHead() ? [{ label: `🏅 Punkte der Aufgabe …${Number(taskHead().node.attrs.points) > 0 ? ` (${String(taskHead().node.attrs.points).replace('.', ',')})` : ''}`, onClick: pointsDialog }] : []),
       ...(pm.paragraphAttrs() ? [{ label: '¶ Absatz …', onClick: paragraphDialog }] : []),
@@ -919,10 +927,13 @@ export function mountTiptapSurface(box, host) {
         onClick: async () => { if (!(await pm.pastePlain())) host.status?.('📋 Der Browser lässt das Lesen der Zwischenablage hier nicht zu – bitte Strg+Umschalt+V drücken.'); },
       }] : []),
       ...(pm.editor.state.selection.$from.parent.isTextblock && host.imageFromFile ? [{ label: '🖼 Bild im Text …', onClick: insertInlineImage }] : []),
+    ];
+    const blockEntries = [
       { label: '↑ Nach oben', onClick: () => pm.move(-1) },
       { label: '↓ Nach unten', onClick: () => pm.move(1) },
       { label: '⧉ Verdoppeln', onClick: () => pm.duplicate() },
       ...(inner ? [
+        '-',
         { label: `¶ Absatz vor ${innerName === 'Baustein' ? 'dem Baustein' : `„${innerName}“`}`, onClick: () => pm.paragraphBeside(inner, false) },
         { label: `¶ Absatz nach ${innerName === 'Baustein' ? 'dem Baustein' : `„${innerName}“`}`, onClick: () => pm.paragraphBeside(inner, true) },
         { label: `🗑 ${innerName} entfernen`, danger: true, onClick: () => pm.removeBlock(inner) },
@@ -938,6 +949,28 @@ export function mountTiptapSurface(box, host) {
         onClick: () => pm.ungroup(area().pos),
       }] : []),
       ...(under ? [{ label: `🗑 ${BLOCK_NAMES[under.node.type.name] || 'Baustein'} entfernen`, danger: true, onClick: () => pm.removeBlock(under) }] : []),
+    ];
+    // Bei Bildern (in Tabellen, im Text oder als Baustein) bleiben die Bild-Aktionen direkt oben;
+    // Tabelle, Text und Baustein-Aktionen wandern in übersichtliche Untermenüs, damit das Menü kurz bleibt.
+    const tableSub = pm.inTable() ? {
+      label: '▦ Tabelle',
+      submenu: [
+        ...tableMenu(),
+        ...(under?.node.type.name === 'table' ? ['-', { label: '🗑 Tabelle entfernen', danger: true, onClick: () => pm.removeBlock(under) }] : []),
+      ],
+    } : null;
+    const entries = isImageCtx ? [
+      ...primaryEntries,
+      '-',
+      ...(tableSub ? [tableSub] : []),
+      ...(textEntries.length ? [{ label: pm.inTable() ? '¶ Zelle & Text' : '¶ Text & Absatz', submenu: textEntries }] : []),
+      { label: '↕ Baustein', submenu: under?.node.type.name === 'table' ? blockEntries.slice(0, -1) : blockEntries },
+      { label: '➕ Einfügen', submenu: insertMenu() },
+    ] : [
+      ...primaryEntries, ...(primaryEntries.length ? ['-'] : []),
+      ...(pm.inTable() ? [...tableMenu(), '-'] : []),
+      ...textEntries,
+      ...blockEntries,
       // Alles zum Einfügen als Untermenü – das Menü bleibt kurz (➕ in der Leiste und (+) am Rand zeigen die Liste direkt).
       '-', { label: '➕ Einfügen', submenu: insertMenu() },
     ];

@@ -83,7 +83,10 @@ export function openInlineImageDialog(attrs, { apply, remove, toBlock }, storeIm
       <h3>🖼 Bild im Text</h3>
       <div class="ds-pm-image-preview"></div>
       <div class="ds-image-tools">
+        ${window.appImageClipboard ? `<button type="button" class="btn btn-secondary btn-sm" data-a="copy" title="Für LibreOffice Draw, Word, OneNote">📋 Kopieren</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-a="save" title="Als Datei speichern">⬇ Speichern</button>` : ''}
         <button type="button" class="btn btn-secondary btn-sm" data-a="crop" title="Rand wegschneiden – das Original bleibt unverändert">✂ Zuschneiden</button>
+        ${drawioAvailable() ? '<button type="button" class="btn btn-secondary btn-sm" data-a="drawio" title="Im Vollbild mit draw.io bearbeiten – Teile verschieben, Linien, Text und Formen ergänzen">📐 draw.io</button>' : ''}
         <button type="button" class="btn btn-secondary btn-sm" data-a="block" title="Eigenes Bild unter dem Absatz – mit Lage, Unterschrift, Rahmen">⬚ Als eigenes Bild</button>
       </div>
       <div class="ds-para-grid">
@@ -107,7 +110,11 @@ export function openInlineImageDialog(attrs, { apply, remove, toBlock }, storeIm
   overlay.addEventListener('click', async (e) => {
     const what = e.target.dataset?.a;
     if (what === 'cancel') close();
-    else if (what === 'del') { remove(); close(); } else if (what === 'block') { close(); toBlock(); } else if (what === 'crop') {
+    else if (what === 'del') { remove(); close(); }
+    else if (what === 'copy') await copyImage({ ...attrs, src });
+    else if (what === 'save') await saveImage({ ...attrs, src });
+    else if (what === 'block') { close(); toBlock(); }
+    else if (what === 'crop') {
       const typed = Number(widthField.value.trim().replace(',', '.'));
       const cut = await cropImageBlock({ src, ...(typed > 0 ? { width: `${typed}cm` } : {}) }, storeImage);
       if (cut) {
@@ -116,6 +123,18 @@ export function openInlineImageDialog(attrs, { apply, remove, toBlock }, storeIm
         const w = /^(\d+(?:\.\d+)?)cm$/.exec(String(cut.width ?? ''))?.[1];
         if (w) widthField.value = w.replace('.', ',');
       }
+    } else if (what === 'drawio') {
+      const typed = Number(widthField.value.trim().replace(',', '.'));
+      overlay.hidden = true;
+      try {
+        const next = await drawioToBlock([{ src, width: typed > 0 ? `${typed}cm` : attrs.width }], { store: storeImage });
+        if (next) {
+          src = next.src;
+          show();
+          const w = /^(\d+(?:\.\d+)?)cm$/.exec(String(next.width ?? ''))?.[1];
+          if (w) widthField.value = w.replace('.', ',');
+        }
+      } finally { overlay.hidden = false; }
     }
   });
   overlay.querySelector('form').addEventListener('submit', (e) => {
@@ -129,6 +148,101 @@ export function openInlineImageDialog(attrs, { apply, remove, toBlock }, storeIm
     } else width = null;
     const alt = e.target.elements.alt.value.trim();
     apply({ src, width, alt: alt || null });
+    close();
+  });
+}
+
+/**
+ * Dialog für ein Bild in einer Tabellenzelle (`cell.images`):
+ * Vorschau, Kopieren, Speichern, Ersetzen, Zuschneiden, draw.io, Breite, Beschreibung, Entfernen.
+ */
+export function openCellImageDialog(cellImg, { storeImage = (file) => window.appImageStore?.(file), page = {} } = {}) {
+  const { img, apply, remove } = cellImg;
+  const overlay = document.createElement('div');
+  overlay.className = 'confirm-overlay';
+  const cm = /^(\d+(?:\.\d+)?)cm$/.exec(String(img.width ?? ''))?.[1] ?? '';
+  overlay.innerHTML = `<form class="import-modules-card ds-para-dialog ds-image-dialog" role="dialog" aria-modal="true">
+      <h3>🖼 Bild in Tabellenzelle</h3>
+      <div class="ds-pm-image-preview"></div>
+      <div class="ds-image-tools">
+        ${window.appImageClipboard ? `<button type="button" class="btn btn-secondary btn-sm" data-a="copy" title="Für LibreOffice Draw, Word, OneNote">📋 Kopieren</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-a="save" title="Als Datei speichern">⬇ Speichern</button>` : ''}
+        <button type="button" class="btn btn-secondary btn-sm" data-a="replace" title="Anderes Bild wählen">🔁 Ersetzen</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-a="crop" title="Rand wegschneiden – das Original bleibt unverändert">✂ Zuschneiden</button>
+        ${drawioAvailable() ? '<button type="button" class="btn btn-secondary btn-sm" data-a="drawio" title="Im Vollbild mit draw.io bearbeiten – Teile verschieben, Linien, Text und Formen ergänzen">📐 draw.io</button>' : ''}
+      </div>
+      <div class="ds-para-grid">
+        <label>Breite<span class="ds-para-in"><input name="width" inputmode="decimal" value="${String(cm).replace('.', ',')}" placeholder="wie die Zelle"> cm</span></label>
+        <label class="ds-image-wide">Beschreibung (Screenreader)<input name="alt" maxlength="200" value="${escapeAttr(img.alt ?? '')}" placeholder="Was zeigt das Bild?"></label>
+      </div>
+      <p class="hint ds-para-error" hidden>Breite bitte als Zahl in cm, 0,5 bis 16,5.</p>
+      <div class="confirm-actions">
+        <button type="button" class="btn btn-danger ds-image-del" data-a="del">🗑 Entfernen</button>
+        <button type="button" class="btn btn-secondary" data-a="cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">OK</button>
+      </div></form>`;
+  document.body.appendChild(overlay);
+  let src = img.src;
+  let drawn = false;
+  const preview = overlay.querySelector('.ds-pm-image-preview');
+  const widthField = overlay.querySelector('[name=width]');
+  const show = () => { preview.replaceChildren(Object.assign(new Image(), { src: src || '', alt: '' })); };
+  show();
+  const close = () => overlay.remove();
+  overlay.addEventListener('click', async (e) => {
+    const what = e.target.dataset?.a;
+    if (what === 'cancel') close();
+    else if (what === 'del') { remove(); close(); }
+    else if (what === 'copy') await copyImage({ ...img, src });
+    else if (what === 'save') await saveImage({ ...img, src });
+    else if (what === 'replace') {
+      const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        const stored = file && await storeImage(file);
+        if (stored?.src) { src = stored.src; drawn = true; show(); }
+      };
+      input.click();
+    } else if (what === 'crop') {
+      const typed = Number(widthField.value.trim().replace(',', '.'));
+      const cut = await cropImageBlock({ src, ...(typed > 0 ? { width: `${typed}cm` } : {}) }, storeImage);
+      if (cut) {
+        src = cut.src;
+        show();
+        const w = /^(\d+(?:\.\d+)?)cm$/.exec(String(cut.width ?? ''))?.[1];
+        if (w) widthField.value = w.replace('.', ',');
+      }
+    } else if (what === 'drawio') {
+      const typed = Number(widthField.value.trim().replace(',', '.'));
+      overlay.hidden = true;
+      try {
+        const next = await drawioToBlock([{ src, width: typed > 0 ? `${typed}cm` : img.width }], { store: storeImage, page });
+        if (next) {
+          src = next.src;
+          drawn = true;
+          show();
+          const w = /^(\d+(?:\.\d+)?)cm$/.exec(String(next.width ?? ''))?.[1];
+          if (w) widthField.value = w.replace('.', ',');
+        }
+      } finally { overlay.hidden = false; }
+    }
+  });
+  overlay.querySelector('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const typed = widthField.value.trim().replace(',', '.');
+    let width;
+    if (typed) {
+      const n = Number(typed);
+      if (!(n >= 0.5 && n <= 16.5)) { overlay.querySelector('.ds-para-error').hidden = false; return; }
+      width = `${n}cm`;
+    }
+    const alt = e.target.elements.alt.value.trim();
+    const { source, ...rest } = img;
+    const next = { ...rest, src };
+    if (!drawn && source) next.source = source;
+    if (width) next.width = width; else delete next.width;
+    if (alt) next.alt = alt; else delete next.alt;
+    apply(next);
     close();
   });
 }
@@ -630,7 +744,36 @@ export function mountTiptapSurface(box, host) {
     if (!sel) return [];
     return [
       { label: '🖼 Bild im Text …', onClick: () => sel.edit() },
+      ...(window.appImageClipboard ? [
+        { label: '📋 Bild kopieren', onClick: () => copyImage(sel.attrs) },
+        { label: '⬇ Bild speichern', onClick: () => saveImage(sel.attrs) },
+      ] : []),
+      ...(drawioAvailable() ? [{ label: '📐 In draw.io bearbeiten …', onClick: async () => {
+        const next = await drawioToBlock([sel.attrs], { store: host.storeImage, page: drawioPage() });
+        if (next) sel.apply?.(next);
+      } }] : []),
       { label: '⬚ Als eigenes Bild (Baustein)', onClick: () => sel.toBlock() },
+      '-',
+    ];
+  };
+  /** Menüeinträge für ein Bild in einer Tabellenzelle (`cell.images`). */
+  const cellImageEntries = (cellImg) => {
+    if (!cellImg) return [];
+    return [
+      { label: '✏️ Bild bearbeiten …', onClick: () => openCellImageDialog(cellImg, { storeImage: host.storeImage, page: drawioPage() }) },
+      { label: '✂ Zuschneiden …', onClick: async () => {
+        const cut = await cropImageBlock(cellImg.img, host.storeImage);
+        if (cut) cellImg.apply(cut);
+      } },
+      ...(window.appImageClipboard ? [
+        { label: '📋 Bild kopieren', onClick: () => copyImage(cellImg.img) },
+        { label: '⬇ Bild speichern', onClick: () => saveImage(cellImg.img) },
+      ] : []),
+      ...(drawioAvailable() ? [{ label: '📐 In draw.io bearbeiten …', onClick: async () => {
+        const next = await drawioToBlock([cellImg.img], { store: host.storeImage, page: drawioPage() });
+        if (next) { const { source, ...rest } = cellImg.img; cellImg.apply({ ...rest, ...next }); }
+      } }] : []),
+      { label: '🗑 Bild aus Zelle entfernen', danger: true, onClick: () => cellImg.remove() },
       '-',
     ];
   };
@@ -711,6 +854,13 @@ export function mountTiptapSurface(box, host) {
       { label: n === 1 ? '🗑 Baustein entfernen' : `🗑 ${n} Bausteine entfernen`, hint: 'Entf', danger: true, onClick: () => pm.deleteMarked() },
     ];
   };
+  el.addEventListener('dblclick', (e) => {
+    const cellImg = pm.cellImageAt?.(e.target);
+    if (!cellImg) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openCellImageDialog(cellImg, { storeImage: host.storeImage, page: drawioPage() });
+  });
   el.addEventListener('contextmenu', (e) => {
     if (e.shiftKey) return; // Menü des Browsers
     e.preventDefault();
@@ -721,12 +871,14 @@ export function mountTiptapSurface(box, host) {
       showContextMenu(e.clientX, e.clientY, [...marksMenu(marked0.length), '-', { label: '➕ Einfügen', submenu: insertMenu() }]);
       return;
     }
-    const atom = e.target.closest?.('[data-pm-atom]');
-    const head = !atom && e.target.closest?.('[data-pm="heading"]');
+    const cellImg = pm.cellImageAt?.(e.target);
+    const atom = !cellImg && e.target.closest?.('[data-pm-atom]');
+    const head = !cellImg && !atom && e.target.closest?.('[data-pm="heading"]');
     // Markierung über mehrere Bilder (mit der Maus aufgezogen): bleibt, auch beim Rechtsklick auf ein Bild darin.
     const marked = drawioAvailable() ? pm.imagesInSelection() : [];
     const images0 = marked;
-    if (atom && marked.length && pm.inSelection(pm.posOfDom(atom))) { /* Markierung behalten */ } else if (atom) pm.selectAt(pm.posOfDom(atom));
+    if (cellImg) cellImg.focusCell();
+    else if (atom && marked.length && pm.inSelection(pm.posOfDom(atom))) { /* Markierung behalten */ } else if (atom) pm.selectAt(pm.posOfDom(atom));
     // Überschrift (auch ihre Nummer oder die Punkte): Schreibmarke in den Titel – sonst bliebe z. B. ein gewähltes Karo gewählt.
     else if (head) pm.placeInHeading(head, e.clientX, e.clientY);
     else pm.placeAt(e.clientX, e.clientY);
@@ -754,7 +906,8 @@ export function mountTiptapSurface(box, host) {
           if (!ok) host.status?.('📐 Das Dokument hat sich inzwischen geändert – die Grafik bitte noch einmal übereinanderlegen.');
         },
       }, '-'] : []),
-      ...(images.length ? [] : atomEntries()),
+      ...cellImageEntries(cellImg),
+      ...(cellImg || images.length ? [] : atomEntries()),
       ...(pm.inTable() ? [...tableMenu(), '-'] : []),
       ...fields, ...(fields.length ? ['-'] : []),
       ...(taskHead() ? [{ label: `🏅 Punkte der Aufgabe …${Number(taskHead().node.attrs.points) > 0 ? ` (${String(taskHead().node.attrs.points).replace('.', ',')})` : ''}`, onClick: pointsDialog }] : []),

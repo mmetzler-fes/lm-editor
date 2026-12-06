@@ -41,15 +41,42 @@ const VIEW = {
 };
 
 /**
- * Zelle; Bilder der Zelle (`images`, z. B. aus einem Import) zeigt der Editor über dem Text –
- * nur zum Ansehen, der Text bleibt editierbar. Sonst wären sie im Editor unsichtbar.
+ * Bildliste einer Tabellenzelle an Stelle `idx` ändern (`next` = neues Bild) oder entfernen (`next === null`).
+ * Behält nur gültige Felder eines Zellenbilds; eine leere Liste wird zu `null` (Feld entfällt in der Spec).
+ */
+export function updateCellImages(images, idx, next) {
+  const list = Array.isArray(images) ? images.slice() : [];
+  if (!Number.isInteger(idx) || idx < 0 || idx >= list.length) return list.length ? list : null;
+  if (!next) {
+    list.splice(idx, 1);
+    return list.length ? list : null;
+  }
+  const clean = { src: next.src };
+  if (next.alt) clean.alt = next.alt;
+  if (next.width) clean.width = next.width;
+  if (next.source) clean.source = next.source;
+  list[idx] = clean;
+  return list;
+}
+
+/**
+ * Zelle; Bilder der Zelle (`images`, z. B. aus einem Import) zeigt der Editor über dem Text.
+ * Jedes Bild trägt seinen Index (data-cell-img-idx) zum Kopieren, Zuschneiden und Bearbeiten in draw.io.
  */
 function cellView(tag, a) {
-  const imgs = (Array.isArray(a.images) ? a.images : []).filter((i) => i && typeof i.src === 'string' && /^(data:image\/|https?:|\/|lm-img:)/.test(i.src));
+  const imgs = (Array.isArray(a.images) ? a.images : [])
+    .map((img, idx) => ({ img, idx }))
+    .filter(({ img }) => img && typeof img.src === 'string' && /^(data:image\/|https?:|\/|lm-img:)/.test(img.src));
   if (!imgs.length) return [tag, cellAttrs(a), 0];
   return [tag, cellAttrs(a),
-    ['div', { class: 'ds-pm-cell-imgs', contenteditable: 'false', title: 'Bild in der Zelle – im Editor nur zum Ansehen' },
-      ...imgs.map((i) => ['img', { src: i.src, alt: i.alt || '', style: i.width ? `width:${i.width};max-width:100%` : 'max-width:100%' }])],
+    ['div', { class: 'ds-pm-cell-imgs', contenteditable: 'false' },
+      ...imgs.map(({ img: i, idx }) => ['img', {
+        src: i.src,
+        alt: i.alt || '',
+        'data-cell-img-idx': String(idx),
+        title: 'Bild in der Zelle – Doppelklick oder Rechtsklick zum Kopieren oder Bearbeiten (draw.io)',
+        style: i.width ? `width:${i.width};max-width:100%` : 'max-width:100%',
+      }])],
     ['div', { class: 'ds-pm-cell-body' }, 0]];
 }
 

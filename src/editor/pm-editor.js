@@ -13,7 +13,7 @@ import { KARO_MAX_WIDTH_CM, karoHeightCm, INLINE_MATH_SOURCE, latexToMathml, tab
 import { widgetHtml } from '../doc/docspec-html.js';
 import { isInlinePaste, pasteToSpec } from '../doc/paste.js';
 import { LOCAL_IMG, replaceLocalImages, drawWmf } from '../doc/rtf-images.js';
-import { pmExtensions } from '../doc/pm-tiptap.js';
+import { pmExtensions, updateCellImages } from '../doc/pm-tiptap.js';
 import { pmToSpec, specToPm, textToInline } from '../doc/pm-convert.js';
 import { pmToMarkdown } from '../doc/pm-markdown.js';
 import { missingIds } from './pm-ids.js';
@@ -1769,7 +1769,65 @@ export function createPmEditor(element, spec, host = {}) {
       const { selection } = editor.state;
       if (!(selection instanceof NodeSelection) || selection.node.type.name !== 'inlineImage') return null;
       const pos = selection.from;
-      return { attrs: { ...selection.node.attrs }, edit: () => editInlineImage(editor, pos, host), toBlock: () => inlineToBlock(editor, pos) };
+      return {
+        attrs: { ...selection.node.attrs },
+        edit: () => editInlineImage(editor, pos, host),
+        apply: (next) => {
+          const cur = editor.state.doc.nodeAt(pos);
+          if (cur?.type.name !== 'inlineImage') return;
+          editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, null, { ...cur.attrs, ...next }));
+          editor.view.focus();
+        },
+        toBlock: () => inlineToBlock(editor, pos),
+      };
+    },
+    /** Bild in einer Tabellenzelle (`cell.attrs.images`) über sein DOM-<img>: { cellPos, idx, img, focusCell, apply, remove } oder null. */
+    cellImageAt(domEl) {
+      const imgEl = domEl?.closest?.('.ds-pm-cell-imgs img[data-cell-img-idx]');
+      const td = imgEl?.closest?.('td, th');
+      if (!imgEl || !td) return null;
+      const idx = Number(imgEl.dataset.cellImgIdx);
+      if (!Number.isInteger(idx) || idx < 0) return null;
+      let cellPos = null;
+      let cellNode = null;
+      try {
+        const raw = editor.view.posAtDOM(td, 0);
+        const direct = editor.state.doc.nodeAt(raw);
+        if (direct && ['tableCell', 'tableHeader'].includes(direct.type.name)) {
+          cellPos = raw;
+          cellNode = direct;
+        } else {
+          const $p = editor.state.doc.resolve(Math.max(0, Math.min(raw, editor.state.doc.content.size)));
+          for (let d = $p.depth; d >= 1; d--) {
+            const n = $p.node(d);
+            if (['tableCell', 'tableHeader'].includes(n.type.name)) { cellPos = $p.before(d); cellNode = n; break; }
+          }
+        }
+      } catch (_) { return null; }
+      const imgs = Array.isArray(cellNode?.attrs?.images) ? cellNode.attrs.images : null;
+      if (cellPos === null || !imgs || !imgs[idx]) return null;
+      const img = { ...imgs[idx] };
+      const write = (nextImg) => {
+        const cur = editor.state.doc.nodeAt(cellPos);
+        if (!cur || !['tableCell', 'tableHeader'].includes(cur.type.name)) return false;
+        const updated = updateCellImages(cur.attrs.images, idx, nextImg);
+        editor.view.dispatch(editor.state.tr.setNodeAttribute(cellPos, 'images', updated));
+        editor.view.focus();
+        return true;
+      };
+      return {
+        cellPos,
+        idx,
+        img,
+        focusCell: () => {
+          const cur = editor.state.doc.nodeAt(cellPos);
+          if (!cur) return;
+          editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(cellPos + 1))));
+          editor.view.focus();
+        },
+        apply: (nextImg) => write(nextImg),
+        remove: () => write(null),
+      };
     },
     /** Gewählter Bild-Baustein → Bild im Text in einem eigenen Absatz (daneben lässt sich schreiben). */
     imageToInline() {

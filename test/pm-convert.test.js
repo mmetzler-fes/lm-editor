@@ -2,8 +2,8 @@
 import fs from 'node:fs';
 import { describe, it, expect } from './expect.js';
 import { specToPm, pmToSpec, textToInline, inlineToText } from '../src/doc/pm-convert.js';
-import { renderDocSpecHtml } from '../src/doc/docspec.js';
-import { pmSchema } from '../src/doc/pm-tiptap.js';
+import { renderDocSpecHtml, validateDocSpec } from '../src/doc/docspec.js';
+import { pmSchema, updateCellImages } from '../src/doc/pm-tiptap.js';
 import { PmNode } from '../src/vendor/tiptap/tiptap.mjs';
 
 const fixture = (name) => JSON.parse(fs.readFileSync(new URL(name, import.meta.url), 'utf8'));
@@ -129,5 +129,60 @@ describe('Zelle beginnt mit einer Liste', () => {
     const cell = pm.content[0].content[0].content[0];
     expect(cell.content[0].type).toBe('orderedList');
     expect(pmToSpec(pm).content).toEqual(spec.content);
+  });
+});
+
+describe('Bilder in Tabellenzellen (kopieren / draw.io / bearbeiten)', () => {
+  it('updateCellImages ersetzt ein Bild an seinem Index und behält gültige Felder', () => {
+    const before = [
+      { src: 'https://x.de/a.svg' },
+      { src: 'https://x.de/b.png', alt: 'Diagramm', width: '5cm', source: 'alt.odg' },
+    ];
+    const after = updateCellImages(before, 1, { src: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', alt: 'Neu', width: '6cm', extraBad: 1 });
+    expect(after).toEqual([
+      { src: 'https://x.de/a.svg' },
+      { src: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', alt: 'Neu', width: '6cm' },
+    ]);
+    // Original bleibt unverändert (immutable)
+    expect(before[1].src).toBe('https://x.de/b.png');
+  });
+
+  it('updateCellImages entfernt Bilder und liefert null, wenn die Zelle leer ist', () => {
+    const one = [{ src: 'https://x.de/a.svg' }];
+    expect(updateCellImages(one, 0, null)).toBe(null);
+    const two = [{ src: 'https://x.de/a.svg' }, { src: 'https://x.de/b.png' }];
+    expect(updateCellImages(two, 0, null)).toEqual([{ src: 'https://x.de/b.png' }]);
+  });
+
+  it('cellView markiert Bilder mit data-cell-img-idx und Round-Trip nach Änderung bleibt gültige DocSpec', () => {
+    const schema = pmSchema();
+    const spec = {
+      content: [{
+        type: 'table',
+        rows: [[{ images: [{ src: 'https://x.de/a.svg' }, { src: 'https://x.de/b.png', alt: 'Zeitdiagramm' }] }, 'x']],
+      }],
+    };
+    const doc = PmNode.fromJSON(schema, specToPm(spec));
+    const cell = doc.child(0).child(0).child(0);
+    const domSpec = cell.type.spec.toDOM(cell);
+    const imgWrap = domSpec[2];
+    expect(imgWrap[1].class).toBe('ds-pm-cell-imgs');
+    expect(imgWrap[2][1]['data-cell-img-idx']).toBe('0');
+    expect(imgWrap[3][1]['data-cell-img-idx']).toBe('1');
+
+    // Simuliert draw.io-Aktualisierung des ersten Bilds
+    const nextImgs = updateCellImages(cell.attrs.images, 0, { src: 'https://x.de/a-drawio.svg', width: '7cm' });
+    const updatedCell = cell.type.create({ ...cell.attrs, images: nextImgs }, cell.content, cell.marks);
+    const updatedRow = doc.child(0).child(0).type.create(doc.child(0).child(0).attrs, [updatedCell, doc.child(0).child(0).child(1)]);
+    const updatedTable = doc.child(0).type.create(doc.child(0).attrs, [updatedRow]);
+    const updatedDoc = doc.type.create(doc.attrs, [updatedTable]);
+    updatedDoc.check();
+
+    const roundSpec = pmToSpec(updatedDoc.toJSON());
+    expect(validateDocSpec(roundSpec)).toEqual([]);
+    expect(roundSpec.content[0].rows[0][0].images).toEqual([
+      { src: 'https://x.de/a-drawio.svg', width: '7cm' },
+      { src: 'https://x.de/b.png', alt: 'Zeitdiagramm' },
+    ]);
   });
 });

@@ -108,7 +108,7 @@ export function openInlineImageDialog(attrs, { apply, remove, toBlock }, storeIm
   const close = () => overlay.remove();
   const widthField = overlay.querySelector('[name=width]');
   overlay.addEventListener('click', async (e) => {
-    const what = e.target.dataset?.a;
+    const what = e.target.closest?.('[data-a]')?.dataset?.a;
     if (what === 'cancel') close();
     else if (what === 'del') { remove(); close(); }
     else if (what === 'copy') await copyImage({ ...attrs, src });
@@ -125,16 +125,17 @@ export function openInlineImageDialog(attrs, { apply, remove, toBlock }, storeIm
       }
     } else if (what === 'drawio') {
       const typed = Number(widthField.value.trim().replace(',', '.'));
-      overlay.hidden = true;
+      overlay.style.display = 'none';
+      let saved = false;
       try {
         const next = await drawioToBlock([{ src, width: typed > 0 ? `${typed}cm` : attrs.width }], { store: storeImage });
         if (next) {
-          src = next.src;
-          show();
-          const w = /^(\d+(?:\.\d+)?)cm$/.exec(String(next.width ?? ''))?.[1];
-          if (w) widthField.value = w.replace('.', ',');
+          const alt = overlay.querySelector('[name=alt]')?.value.trim() || null;
+          apply({ src: next.src, width: next.width ?? (typed > 0 ? `${typed}cm` : attrs.width ?? null), alt });
+          saved = true;
+          close();
         }
-      } finally { overlay.hidden = false; }
+      } finally { if (!saved) overlay.style.display = ''; }
     }
   });
   overlay.querySelector('form').addEventListener('submit', (e) => {
@@ -190,7 +191,7 @@ export function openCellImageDialog(cellImg, { storeImage = (file) => window.app
   show();
   const close = () => overlay.remove();
   overlay.addEventListener('click', async (e) => {
-    const what = e.target.dataset?.a;
+    const what = e.target.closest?.('[data-a]')?.dataset?.a;
     if (what === 'cancel') close();
     else if (what === 'del') { remove(); close(); }
     else if (what === 'copy') await copyImage({ ...img, src });
@@ -214,17 +215,20 @@ export function openCellImageDialog(cellImg, { storeImage = (file) => window.app
       }
     } else if (what === 'drawio') {
       const typed = Number(widthField.value.trim().replace(',', '.'));
-      overlay.hidden = true;
+      overlay.style.display = 'none';
+      let saved = false;
       try {
         const next = await drawioToBlock([{ src, width: typed > 0 ? `${typed}cm` : img.width }], { store: storeImage, page });
         if (next) {
-          src = next.src;
-          drawn = true;
-          show();
-          const w = /^(\d+(?:\.\d+)?)cm$/.exec(String(next.width ?? ''))?.[1];
-          if (w) widthField.value = w.replace('.', ',');
+          const alt = overlay.querySelector('[name=alt]')?.value.trim();
+          const { source, ...rest } = img;
+          const updated = { ...rest, ...next };
+          if (alt) updated.alt = alt; else delete updated.alt;
+          apply(updated);
+          saved = true;
+          close();
         }
-      } finally { overlay.hidden = false; }
+      } finally { if (!saved) overlay.style.display = ''; }
     }
   });
   overlay.querySelector('form').addEventListener('submit', (e) => {
@@ -323,7 +327,7 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
   overlay.querySelector('[name=ratio]').addEventListener('change', () => follow('width'));
   const close = () => overlay.remove();
   overlay.addEventListener('click', async (e) => {
-    const what = e.target.dataset?.a;
+    const what = e.target.closest?.('[data-a]')?.dataset?.a;
     if (what === 'cancel') close();
     else if (what === 'del') { remove(); close(); } else if (what === 'copy') await copyImage({ ...block, src });
     else if (what === 'save') await saveImage({ ...block, src });
@@ -339,7 +343,8 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
       }
     } else if (what === 'drawio') {
       const typed = Number(overlay.querySelector('[name=width]').value.trim().replace(',', '.'));
-      overlay.hidden = true;
+      overlay.style.display = 'none';
+      let saved = false;
       try {
         const next = await drawioToBlock([{ src, width: typed > 0 ? `${typed}cm` : block.width }], { store: storeImage });
         if (next) {
@@ -349,8 +354,11 @@ export function openImageDialog(block, { apply, remove, storeImage = (file) => w
           const w = /^(\d+(?:\.\d+)?)cm$/.exec(String(next.width ?? ''))?.[1];
           if (w) overlay.querySelector('[name=width]').value = w.replace('.', ',');
           overlay.querySelector('[name=ratio]').checked = true;
+          // Direkt wie bei „Speichern & beenden“ übernehmen (kein zweites OK nötig).
+          saved = true;
+          overlay.querySelector('form').requestSubmit();
         }
-      } finally { overlay.hidden = false; }
+      } finally { if (!saved) overlay.style.display = ''; }
     } else if (what === 'replace') {
       const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
       input.onchange = async () => {

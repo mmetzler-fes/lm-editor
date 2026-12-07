@@ -14,6 +14,92 @@
 
 import { LABS, labMerge, labPasted, labSvg } from './lab-core.js';
 
+export function zoomScrollOffset(scroll, cursor, oldZoom, newZoom) {
+  return ((scroll + cursor) * newZoom) / oldZoom - cursor;
+}
+
+/** Unabhängiger Scroll- und Zoom-Bereich für ein Laborfenster. */
+export function mountZoomViewport(viewport, content) {
+  let zoom = 1;
+  let pinch = null;
+  let suppressClickUntil = 0;
+  const pointers = new Map();
+  const clampZoom = (value) => Math.max(0.5, Math.min(4, value));
+  const applyZoom = (next, clientX, clientY) => {
+    const rect = viewport.getBoundingClientRect();
+    const x = clientX === undefined ? rect.width / 2 : clientX - rect.left;
+    const y = clientY === undefined ? rect.height / 2 : clientY - rect.top;
+    const old = zoom;
+    zoom = clampZoom(next);
+    if (zoom === old) return;
+    const nextZoom = zoom;
+    const left = viewport.scrollLeft;
+    const top = viewport.scrollTop;
+    content.style.zoom = String(nextZoom);
+    requestAnimationFrame(() => {
+      viewport.scrollLeft = zoomScrollOffset(left, x, old, nextZoom);
+      viewport.scrollTop = zoomScrollOffset(top, y, old, nextZoom);
+    });
+  };
+  const onWheel = (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    applyZoom(zoom * Math.exp(-event.deltaY * 0.0025), event.clientX, event.clientY);
+  };
+  const onPointerDown = (event) => {
+    if (event.pointerType !== 'touch' || !viewport.contains(event.target)) return;
+    pointers.set(event.pointerId, [event.clientX, event.clientY]);
+    if (pointers.size === 2) {
+      const [[ax, ay], [bx, by]] = [...pointers.values()];
+      pinch = {
+        distance: Math.hypot(ax - bx, ay - by) || 1,
+        zoom,
+        moved: false,
+      };
+    }
+  };
+  const onPointerMove = (event) => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, [event.clientX, event.clientY]);
+    if (!pinch || pointers.size < 2) return;
+    const [[ax, ay], [bx, by]] = [...pointers.values()];
+    const distance = Math.hypot(ax - bx, ay - by) || 1;
+    if (Math.abs(distance - pinch.distance) > 2) {
+      pinch.moved = true;
+      suppressClickUntil = Date.now() + 300;
+    }
+    applyZoom(pinch.zoom * distance / pinch.distance, (ax + bx) / 2, (ay + by) / 2);
+    event.preventDefault();
+  };
+  const onPointerEnd = (event) => {
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) pinch = null;
+  };
+  const onClick = (event) => {
+    if (Date.now() > suppressClickUntil) return;
+    suppressClickUntil = 0;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  viewport.addEventListener('wheel', onWheel, { passive: false });
+  viewport.addEventListener('pointerdown', onPointerDown, true);
+  viewport.addEventListener('click', onClick, true);
+  window.addEventListener('pointermove', onPointerMove, true);
+  window.addEventListener('pointerup', onPointerEnd, true);
+  window.addEventListener('pointercancel', onPointerEnd, true);
+  content.style.zoom = String(zoom);
+  return {
+    destroy() {
+      viewport.removeEventListener('wheel', onWheel);
+      viewport.removeEventListener('pointerdown', onPointerDown, true);
+      viewport.removeEventListener('click', onClick, true);
+      window.removeEventListener('pointermove', onPointerMove, true);
+      window.removeEventListener('pointerup', onPointerEnd, true);
+      window.removeEventListener('pointercancel', onPointerEnd, true);
+    },
+  };
+}
+
 const LOADERS = {
   zeiger: () => import('./zeiger-ui.js'),
   bode: () => import('./curves-ui.js').then((m) => ({ mount: m.mountBode })),

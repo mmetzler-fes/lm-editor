@@ -10,7 +10,7 @@
 // Sensoren und Endlagen liefern dort ihre Eingänge selbst, Ausgänge bewegen Bänder und Zylinder.
 
 import { spsSvg, spsInit, spsCycle, spsCheck, spsInputSignal, spsFlat, spsLocate, spsGraph, spsSortIo, spsNextAddr, spsInsertIo, spsRenumber, spsChains, SPS_QUALIFIERS, SPS_TIMED } from './lab-core.js';
-import { h, field } from './labs.js';
+import { h, field, mountZoomViewport } from './labs.js';
 import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
 import { mountPlant } from './plant-ui.js';
 
@@ -66,6 +66,8 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
 
   const bar = h('div', { class: 'lab-row lab-tools sps-run' });
   const canvas = h('div', { class: 'lab-canvas sps-canvas', title: 'Schritt antippen: unten bearbeiten' });
+  const canvasViewport = h('div', { class: 'sps-chain-viewport' }, canvas);
+  const chainZoom = mountZoomViewport(canvasViewport, canvas);
   const plantHost = h('div', { class: 'plant-host' });
   const status = h('div', { class: 'sps-status' });
   const panel = h('div', { class: 'lab-panel' });
@@ -76,7 +78,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   // Kette | Anlage: im Vollbild senkrechte Trennlinie zum Ziehen – st.hsplit = Anteil der Kette (gespeichert, Doppelklick = Standard).
   const HSPLIT0 = 0.34;
   const hsplit = h('div', { class: 'pro-split sps-hsplit', role: 'separator', 'aria-orientation': 'vertical', title: 'Ziehen: Kette und Anlage breiter/schmaler – Doppelklick: Standard' });
-  const mainBox = h('div', { class: 'sps-main' }, canvas, hsplit, plantHost);
+  const mainBox = h('div', { class: 'sps-main' }, canvasViewport, hsplit, plantHost);
   const applyHsplit = (f = st.hsplit) => {
     const k = Math.min(0.8, Math.max(0.15, Number(f) || HSPLIT0));
     canvas.style.flexBasis = isFull() ? `${Math.round(k * 1000) / 10}%` : '';
@@ -236,6 +238,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   }
   function renderLive() {
     canvas.innerHTML = spsSvg(st, { ...(rt ? { active: rt.active, vars: rt.vars } : {}), edit: true });
+    canvas.querySelector('svg')?.style.setProperty('max-width', 'none');
     canvas.querySelectorAll('[data-step]').forEach((g) => {
       g.style.cursor = 'pointer';
       g.addEventListener('click', (e) => { selStep = g.dataset.step; popStep(byStep(g.dataset.step), e); });
@@ -683,6 +686,6 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       if (wasRunning) start();
       else stop();
     },
-    destroy: () => { clearInterval(timer); el.replaceChildren(); },
+    destroy: () => { clearInterval(timer); chainZoom.destroy(); el.replaceChildren(); },
   };
 }

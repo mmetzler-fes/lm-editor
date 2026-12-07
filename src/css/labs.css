@@ -80,7 +80,7 @@
 }
 
 /* SPS-Labor (lm-editor/src/labs/sps-ui.js) */
-.sps-canvas svg { width: auto !important; max-width: 100%; height: auto; }
+.sps-canvas svg { width: auto !important; max-width: none; height: auto; }
 .sps-status { min-height: 1.4em; font-size: 0.9rem; margin: 4px 0 8px; color: var(--text-secondary); }
 .sps-status.sps-err { color: var(--danger, #dc2626); }
 .sps-section { margin: 10px 0; }
@@ -99,11 +99,14 @@
 .sps-qs .lab-mini { min-width: 2.4em; }
 /* SPS-Labor: Kette und Anlage (plant-ui.js) – Blatt hoch (A4 längs): untereinander, Blatt quer: nebeneinander */
 .sps-main { display: flex; flex-direction: column; gap: 12px; align-items: stretch; }
-.sps-main > .sps-canvas, .plant-host { min-width: 0; }
+.sps-main > .sps-chain-viewport, .plant-host { min-width: 0; }
 .lm-landscape .sps-main, .lab-dialog .sps-main { flex-direction: row; align-items: flex-start; }
-.lm-landscape .sps-main > .sps-canvas, .lab-dialog .sps-main > .sps-canvas,
+.lm-landscape .sps-main > .sps-chain-viewport, .lab-dialog .sps-main > .sps-chain-viewport,
 .lm-landscape .sps-main > .plant-host, .lab-dialog .sps-main > .plant-host { flex: 1 1 0; }
-.lm-landscape .sps-main > .sps-canvas svg, .lab-dialog .sps-main > .sps-canvas svg { width: 100% !important; }
+.lm-landscape .sps-main > .sps-chain-viewport svg, .lab-dialog .sps-main > .sps-chain-viewport svg { width: auto !important; }
+.sps-chain-viewport, .pro-pane-viewport { min-width: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; }
+.sps-chain-viewport { max-height: min(65vh, 720px); }
+.sps-chain-viewport > .sps-canvas { width: max-content; min-width: 100%; max-width: none; }
 .plant-bar { flex-wrap: wrap; gap: 4px; }
 .plant-stage { position: relative; }
 .plant-svg { display: block; width: 100%; height: auto; max-height: 62vh; border: 1px solid var(--border, #cbd5e1); border-radius: 6px; user-select: none; -webkit-user-select: none; }
@@ -119,7 +122,7 @@
 /* ⛶ Vollbild: das ganze Labor über das Fenster (auch ohne echten Vollbildmodus, z. B. iPad) */
 .sps-full { position: fixed !important; inset: 0; z-index: 9000; background: var(--bg-primary, #fff); overflow: auto; padding: 8px 12px; margin: 0 !important; max-width: none !important; }
 .sps-full .sps-main { flex-direction: row; align-items: flex-start; }
-.sps-full .sps-main > .sps-canvas { flex: 0 1 34%; max-height: calc(100vh - 90px); overflow: auto; }
+.sps-full .sps-main > .sps-chain-viewport { flex: 0 1 34%; height: 100%; max-height: calc(100vh - 90px); overflow: auto; }
 .sps-full .sps-main > .plant-host { flex: 1 1 0; }
 .sps-full .plant-svg { max-height: calc(100vh - 110px); }
 html.sps-full-open, html.sps-full-open body { overflow: hidden; }
@@ -150,6 +153,7 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .pro-mode-run { background: #16a34a; color: #fff; }
 .pro-mode-err { background: #dc2626; color: #fff; }
 .pro-main { display: grid; grid-template-columns: minmax(150px, 13em) minmax(0, 1fr); gap: 10px; align-items: start; }
+.pro-pane-viewport { max-height: min(65vh, 720px); }
 .pro-nav { display: flex; flex-direction: column; gap: 1px; border: 1px solid var(--border, #cbd5e1); border-radius: 6px; padding: 4px; background: var(--bg-secondary, #f8fafc); position: sticky; top: 0; }
 .pro-nav-head { display: flex; justify-content: space-between; align-items: center; font-size: 0.8em; font-weight: 600; color: #64748b; margin: 6px 2px 1px; text-transform: uppercase; letter-spacing: 0.02em; }
 .pro-nav-item { display: flex; align-items: center; gap: 4px; text-align: left; font: inherit; font-size: 0.9em; padding: 2px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; cursor: pointer; color: inherit; }
@@ -206,6 +210,7 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .pro-split::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; border-radius: 1px; background: #cbd5e1; }
 .pro-split:hover::after, .pro-split-drag::after { background: #2563eb; width: 4px; left: 3px; }
 .pro-hmi { border: 2px solid #475569; border-radius: 8px; background: #e2e8f0; padding: 6px 8px; }
+.hmi-viewport { min-width: 0; max-height: min(65vh, 720px); overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; }
 .pro-hmi-title { font-weight: 700; font-size: 0.85em; color: #334155; margin-bottom: 6px; }
 .pro-hmi-panel { display: flex; flex-direction: column; gap: 6px; }
 .pro-hmi-item { display: flex; align-items: center; gap: 6px; background: #fff; border-radius: 5px; padding: 4px 6px; }
@@ -235,7 +240,9 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 /* SPS-Labor Pro im Vollbild: oben Bausteine (scrollt), Trennlinie ziehbar, unten Anlage | HMI */
 .pro-vsplit { display: none; }
 .sps-full.pro-root { overflow: hidden; }
-.sps-full.pro-root > .pro-main { overflow: auto; }
+.sps-full.pro-root > .pro-main { overflow: hidden; min-height: 0; }
+.sps-full.pro-root > .pro-main > .pro-pane-viewport { height: 100%; max-height: none; }
+.sps-full.pro-root .hmi-viewport { max-height: calc(var(--pro-sim-h, 50vh) - 48px); }
 .sps-full.pro-root > .pro-vsplit { display: block; height: 10px; cursor: row-resize; touch-action: none; position: relative; flex: none; }
 .pro-vsplit::after { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 2px; border-radius: 1px; background: #cbd5e1; }
 .pro-vsplit:hover::after, .pro-vsplit.pro-split-drag::after { background: #2563eb; height: 4px; top: 3px; }
@@ -245,7 +252,7 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 /* SPS-Labor im Vollbild: oben Kette | Anlage, Trennlinie zum Ziehen, unten Statuszeile und Tabelle (scrollt) */
 .sps-full.sps-root { overflow: hidden; }
 .sps-full.sps-root > .sps-main { overflow: hidden; align-items: stretch; }
-.sps-full.sps-root > .sps-main > .sps-canvas { max-height: none; height: 100%; }
+.sps-full.sps-root > .sps-main > .sps-chain-viewport { max-height: none; height: 100%; }
 .sps-full.sps-root > .sps-main > .plant-host { display: flex; flex-direction: column; overflow: hidden; }
 .sps-full.sps-root > .sps-main > .plant-host > .plant-stage { flex: 1 1 0; min-height: 0; }
 .sps-full.sps-root .plant-svg { max-height: 100%; }

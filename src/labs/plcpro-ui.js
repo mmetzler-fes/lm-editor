@@ -7,7 +7,7 @@
 
 import { plcCompile, plcInit, plcCycle, plcResume, plcErrorText, plcCallTree, plcBlocks, plcBlockByName, plcBlockLabel, plcVars, plcAllVars, plcHmiDb, plcNewBlock, plcShow, plcCoerce, tagType, hmiFromDb, fupSvg, fupToScl, fupPins, fupOuts, fupPinAt, fupSetPinAt, fupGetIn, fupHasOut, FUP_BOXES, FUP_CMP, PLC_ELEM, PLC_STD_FB, PLC_SECTIONS, PLC_SECTION_LABEL } from './plc-core.js';
 import { spsInputSignal, spsNextAddr, spsInsertIo } from './lab-core.js';
-import { h, field } from './labs.js';
+import { h, field, mountZoomViewport } from './labs.js';
 import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
 import { mountPlant } from './plant-ui.js';
 import { mountHmi, hmiWrites } from './hmi-ui.js';
@@ -63,6 +63,10 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   const status = h('div', { class: 'sps-status pro-status' });
   const nav = h('div', { class: 'pro-nav' });
   const editor = h('div', { class: 'pro-edit' });
+  const navViewport = h('div', { class: 'pro-pane-viewport' }, nav);
+  const editorViewport = h('div', { class: 'pro-pane-viewport' }, editor);
+  const navZoom = mountZoomViewport(navViewport, nav);
+  const editorZoom = mountZoomViewport(editorViewport, editor);
   const plantHost = h('div', { class: 'plant-host' });
   const hmiHost = h('div', { class: 'pro-hmi' });
   // Anlage | HMI: die Trennlinie lässt sich ziehen; st.split = Anteil der Anlage (gespeichert, Doppelklick = Standard)
@@ -101,7 +105,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   // Vollbild (⛶ an der Anlage): oben Bausteine (scrollt), unten Anlage | HMI; die waagrechte Trennlinie lässt
   // sich ziehen – st.vsplit = Anteil oben (gespeichert, Doppelklick = Standard).
   const VSPLIT0 = 0.5;
-  const mainBox = h('div', { class: 'pro-main' }, nav, editor);
+  const mainBox = h('div', { class: 'pro-main' }, navViewport, editorViewport);
   const vsplit = h('div', { class: 'pro-vsplit', role: 'separator', 'aria-orientation': 'horizontal', title: 'Ziehen: oben Bausteine, unten Anlage und HMI größer/kleiner – Doppelklick: Standard' });
   el.classList.add('pro-root');
   el.append(bar, status, mainBox, vsplit, sim);
@@ -1018,6 +1022,6 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       else stop();
       renderAll();
     },
-    destroy: () => { clearInterval(timer); el.replaceChildren(); },
+    destroy: () => { clearInterval(timer); navZoom.destroy(); editorZoom.destroy(); hmi.destroy?.(); el.replaceChildren(); },
   };
 }

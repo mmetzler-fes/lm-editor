@@ -5,7 +5,7 @@
 // Programm "HMI".Name. Im Lauf: Taster drücken, Schalter umlegen, Zahl eingeben. Zeichnen: hmiSvg (plc-core.js).
 
 import { HMI_TYPES, hmiSvg, hmiFromDb, plcHmiDb, plcVars, plcNewBlock, plcInitValue } from './plc-core.js';
-import { h, field, svgPoint } from './labs.js';
+import { h, field, svgPoint, mountZoomViewport } from './labs.js';
 
 const lc = (s) => String(s ?? '').trim().toLowerCase();
 const snap = (v) => Math.round(v * 4) / 4;
@@ -22,7 +22,9 @@ export function mountHmi(host, ctx) {
   let sel = null;
   const bar = h('div', { class: 'lab-row hmi-bar' });
   const stage = h('div', { class: 'hmi-stage' });
-  host.append(h('div', { class: 'pro-hmi-title', text: '🖥 HMI' }), bar, stage);
+  const viewport = h('div', { class: 'hmi-viewport' }, stage);
+  const zoom = mountZoomViewport(viewport, stage);
+  host.append(h('div', { class: 'pro-hmi-title', text: '🖥 HMI' }), bar, viewport);
 
   /** HMI-Datenbaustein (legt ihn an, wenn es keinen gibt). */
   function hmiDb(create = false) {
@@ -202,7 +204,7 @@ export function mountHmi(host, ctx) {
   stage.addEventListener('pointerup', up);
   stage.addEventListener('pointercancel', up);
 
-  return { render };
+  return { render, destroy: () => zoom.destroy() };
 }
 
 /** Alle Variablen, die das HMI-Bild schreibt: { var: Art } (button/switch/input). */

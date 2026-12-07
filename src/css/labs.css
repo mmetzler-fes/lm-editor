@@ -81,7 +81,6 @@
 
 /* SPS-Labor (lm-editor/src/labs/sps-ui.js) */
 .sps-canvas svg { width: auto !important; max-width: none; height: auto; }
-.sps-canvas { touch-action: pan-x pan-y; }
 .sps-chain-zoom { display: inline-flex; gap: 2px; }
 .sps-chain-scroll { accent-color: var(--accent, #2563eb); touch-action: pan-x pan-y; }
 .sps-chain-pane { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }

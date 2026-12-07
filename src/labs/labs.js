@@ -33,7 +33,6 @@ export function mountZoomViewport(viewport, content) {
     zoom = clampZoom(next);
     if (zoom === old) return;
     const nextZoom = zoom;
-    viewport.classList.toggle('lab-zoomed', nextZoom > 1);
     const left = viewport.scrollLeft;
     const top = viewport.scrollTop;
     content.style.zoom = String(nextZoom);
@@ -90,7 +89,6 @@ export function mountZoomViewport(viewport, content) {
   window.addEventListener('pointercancel', onPointerEnd, true);
   content.style.zoom = String(zoom);
   return {
-    zoomBy: (factor) => applyZoom(zoom * factor),
     destroy() {
       viewport.removeEventListener('wheel', onWheel);
       viewport.removeEventListener('pointerdown', onPointerDown, true);

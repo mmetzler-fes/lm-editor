@@ -153,7 +153,7 @@ export function mountPlant(host, ctx) {
       h('button', { type: 'button', class: 'lab-mini', title: 'Vergrößern (Strg + Mausrad, zwei Finger auseinander) – Ausschnitt verschieben: auf freier Fläche ziehen bzw. mit zwei Fingern', disabled: view.z >= ZMAX, onclick: () => zoomTo(view.z * 1.25) }, '+'));
   }
   /** ⛶ Vollbild – steht in der Leiste mit ▶ Start des Labors (der Gastgeber holt ihn mit fullButton()). */
-  const fullButton = () => (ctx.fullEl ? h('button', { type: 'button', class: `lab-btn${isFull() ? ' lab-on' : ''}`, title: isFull() ? 'Vollbild beenden' : 'Vollbild – Labor über den ganzen Bildschirm (Tafel, Beamer)', onclick: toggleFull }, isFull() ? '✕ Vollbild' : '⛶ Vollbild') : null);
+  const fullButton = () => (ctx.fullEl ? h('button', { type: 'button', class: `lab-btn${isFull() ? ' lab-on' : ''}`, title: isFull() ? 'Vollbild beenden (Esc)' : 'Vollbild – Labor über den ganzen Bildschirm (Tafel, Beamer)', onclick: toggleFull }, isFull() ? '✕ Vollbild' : '⛶ Vollbild') : null);
 
   // ---------- Vollbild: das ganze Labor (Kette, Anlage, Tabelle) ----------
   const isFull = () => !!ctx.fullEl?.classList.contains('sps-full');
@@ -195,9 +195,11 @@ export function mountPlant(host, ctx) {
     const fs = document.fullscreenElement || document.webkitFullscreenElement;
     // iPad: Safari legt im Vollbild sein ✕ oben links über die Seite – dort Platz lassen (Feedback 2026-12-03).
     ctx.fullEl?.classList.toggle('sps-fs-touch', !!fs && fs === ctx.fullEl && navigator.maxTouchPoints > 1);
+    if (!fs && isFull()) setFull(false);
   };
   document.addEventListener('fullscreenchange', onFsChange);
   document.addEventListener('webkitfullscreenchange', onFsChange);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isFull()) setFull(false); });
   // Pfeiltasten (Aufbauen): Auswahl um 0,1 cm verschieben, mit Umschalt um 1 cm
   document.addEventListener('keydown', (e) => {
     const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];

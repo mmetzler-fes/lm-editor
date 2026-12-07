@@ -68,37 +68,6 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   const canvas = h('div', { class: 'lab-canvas sps-canvas', title: 'Schritt antippen: unten bearbeiten' });
   const canvasViewport = h('div', { class: 'sps-chain-viewport' }, canvas);
   const chainZoom = mountZoomViewport(canvasViewport, canvas);
-  const chainScrollX = h('input', {
-    type: 'range', class: 'sps-chain-scroll sps-chain-scroll-x', min: 0, max: 0, value: 0, hidden: true,
-    title: 'Schrittkette horizontal verschieben', 'aria-label': 'Schrittkette horizontal verschieben',
-    oninput: (e) => { canvasViewport.scrollLeft = Number(e.target.value); },
-  });
-  const chainScrollY = h('input', {
-    type: 'range', class: 'sps-chain-scroll sps-chain-scroll-y', min: 0, max: 0, value: 0, hidden: true,
-    title: 'Schrittkette vertikal verschieben', 'aria-label': 'Schrittkette vertikal verschieben',
-    oninput: (e) => { canvasViewport.scrollTop = Number(e.target.value); },
-  });
-  const chainPane = h('div', { class: 'sps-chain-pane' }, canvasViewport, chainScrollX, chainScrollY);
-  const syncChainScroll = () => {
-    const maxX = Math.max(0, canvasViewport.scrollWidth - canvasViewport.clientWidth);
-    const maxY = Math.max(0, canvasViewport.scrollHeight - canvasViewport.clientHeight);
-    chainScrollX.max = String(maxX);
-    chainScrollX.value = String(Math.min(maxX, canvasViewport.scrollLeft));
-    chainScrollX.hidden = maxX === 0;
-    chainScrollY.max = String(maxY);
-    chainScrollY.value = String(Math.min(maxY, canvasViewport.scrollTop));
-    chainScrollY.hidden = maxY === 0;
-    chainPane.classList.toggle('has-horizontal-overflow', maxX > 0);
-    chainPane.classList.toggle('has-vertical-overflow', maxY > 0);
-  };
-  canvasViewport.addEventListener('scroll', syncChainScroll, { passive: true });
-  const chainScrollObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(syncChainScroll);
-  chainScrollObserver?.observe(canvas);
-  chainScrollObserver?.observe(canvasViewport);
-  const zoomChain = (factor) => { chainZoom.zoomBy(factor); requestAnimationFrame(syncChainScroll); };
-  const chainZoomControls = h('span', { class: 'sps-chain-zoom' },
-    h('button', { type: 'button', class: 'lab-mini', title: 'Schrittkette verkleinern', onclick: () => zoomChain(1 / 1.25) }, '−'),
-    h('button', { type: 'button', class: 'lab-mini', title: 'Schrittkette vergrößern', onclick: () => zoomChain(1.25) }, '+'));
   const plantHost = h('div', { class: 'plant-host' });
   const status = h('div', { class: 'sps-status' });
   const panel = h('div', { class: 'lab-panel' });
@@ -109,10 +78,10 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   // Kette | Anlage: im Vollbild senkrechte Trennlinie zum Ziehen – st.hsplit = Anteil der Kette (gespeichert, Doppelklick = Standard).
   const HSPLIT0 = 0.34;
   const hsplit = h('div', { class: 'pro-split sps-hsplit', role: 'separator', 'aria-orientation': 'vertical', title: 'Ziehen: Kette und Anlage breiter/schmaler – Doppelklick: Standard' });
-  const mainBox = h('div', { class: 'sps-main' }, chainPane, hsplit, plantHost);
+  const mainBox = h('div', { class: 'sps-main' }, canvasViewport, hsplit, plantHost);
   const applyHsplit = (f = st.hsplit) => {
     const k = Math.min(0.8, Math.max(0.15, Number(f) || HSPLIT0));
-    chainPane.style.flexBasis = isFull() ? `${Math.round(k * 1000) / 10}%` : '';
+    canvas.style.flexBasis = isFull() ? `${Math.round(k * 1000) / 10}%` : '';
   };
   hsplit.addEventListener('pointerdown', (e) => {
     if (!isFull()) return;
@@ -265,7 +234,6 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       h('button', { type: 'button', class: 'lab-btn', onclick: running ? pause : resume, title: running ? 'Anhalten' : 'Steuerung starten (Initialschritt aktiv)' }, running ? '⏸ Anhalten' : rt ? '▶ Weiter' : '▶ Start'),
       h('button', { type: 'button', class: 'lab-btn', onclick: stop, disabled: !rt, title: 'Steuerung stoppen und zurücksetzen' }, '⏹ Stopp'),
       plant.fullButton(),
-      chainZoomControls,
       h('span', { class: 'lab-hint', text: rt ? '' : 'Eingänge in der Zuordnungstabelle betätigen (Taster: drücken, rastend: antippen).' }));
   }
   function renderLive() {
@@ -687,7 +655,6 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
           h('label', { class: 'lab-check', title: 'Nach dem letzten Schritt zurück zum Initialschritt' }, h('input', { type: 'checkbox', checked: st.back !== false, onchange: (e) => { st.back = e.target.checked; changed(); } }), ' Kette schließen (zurück zum Initialschritt)'))),
       h('p', { class: 'lab-hint', text: 'Bedingungen: AND (&, *), OR (+), XOR, NOT (/, !), Klammern, Schrittmerker S_2.X, Zeitglied tonT1.Q (im Aktionsblock z. B. D T#3s → tonT1), Schrittzeit S_2.T >= T#3s. Bestimmungszeichen: N S R L D P DS SD SL (L, D, DS, SD, SL mit Zeit T#…).' }));
     renderLive();
-    syncChainScroll();
   }
   /** Taster betätigen (Tabelle oder Anlage): beide zeigen es. */
   function press(x, v) {
@@ -719,12 +686,6 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       if (wasRunning) start();
       else stop();
     },
-    destroy: () => {
-      clearInterval(timer);
-      canvasViewport.removeEventListener('scroll', syncChainScroll);
-      chainScrollObserver?.disconnect();
-      chainZoom.destroy();
-      el.replaceChildren();
-    },
+    destroy: () => { clearInterval(timer); chainZoom.destroy(); el.replaceChildren(); },
   };
 }

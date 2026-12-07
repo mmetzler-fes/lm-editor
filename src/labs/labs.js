@@ -33,6 +33,7 @@ export function mountZoomViewport(viewport, content) {
     zoom = clampZoom(next);
     if (zoom === old) return;
     const nextZoom = zoom;
+    viewport.classList.toggle('lab-zoomed', nextZoom > 1);
     const left = viewport.scrollLeft;
     const top = viewport.scrollTop;
     content.style.zoom = String(nextZoom);

@@ -241,6 +241,37 @@ export function mountLabs(root, { moduleId = '', mode = 'student' } = {}) {
         el._lab = {
           getState: () => api.getState(),
           setState: (s) => { api.setState(labMerge(block.lab, block.preset, s)); persist(s); },
+          setPreset: (next) => {
+            block = next || block;
+            api.setState(labMerge(block.lab, block.preset, null));
+            persist(api.getState());
+            el.dispatchEvent(new CustomEvent('lm-lab-change', { bubbles: true }));
+          },
+        };
+        el._labSavedHandler = (ev) => {
+          if (!ev.detail || ev.detail.moduleId !== (moduleId || '')) return;
+          const find = (blocks) => {
+            const scan = (value) => {
+              if (!value || typeof value !== 'object') return null;
+              if (value.id === block.id) return value;
+              for (const child of Object.values(value)) {
+                if (child && typeof child === 'object') {
+                  const found = Array.isArray(child) ? find(child) : scan(child);
+                  if (found) return found;
+                }
+              }
+              return null;
+            };
+            return scan({ content: blocks });
+          };
+          const content = ev.detail.content;
+          const saved = find(content?.spec?.content);
+          if (saved?.type === 'lab') el._lab.setPreset(saved);
+        };
+        document.addEventListener('lm-document-saved', el._labSavedHandler);
+        el._lab.destroy = () => {
+          document.removeEventListener('lm-document-saved', el._labSavedHandler);
+          api.destroy?.();
         };
         // Stand, der vor dem Aufbau kam (Stift-Editor setzt gespeicherte Eingaben sofort).
         if (el._labPending !== undefined) { el._lab.setState(el._labPending); delete el._labPending; }

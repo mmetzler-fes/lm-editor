@@ -673,7 +673,16 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   renderAll();
   return {
     getState: () => canon(),
-    setState: (s) => { st = clone(s); cur = 0; plantUpgrade(st.plant); stop(); },
+    setState: (s) => {
+      const wasRunning = !!timer;
+      st = clone(s);
+      cur = 0;
+      plantUpgrade(st.plant);
+      Object.keys(pressed).forEach((id) => delete pressed[id]);
+      for (const x of st.io || []) if (x.kind === 'in' && x.contact === 'latch' && x.start) pressed[x.id] = true;
+      if (wasRunning) start();
+      else stop();
+    },
     destroy: () => { clearInterval(timer); el.replaceChildren(); },
   };
 }

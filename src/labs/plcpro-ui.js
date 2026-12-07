@@ -1007,7 +1007,17 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   renderAll();
   return {
     getState: () => clone(st),
-    setState: (s) => { st = clone(s); applySplit(); plantUpgrade(st.plant); upgradeHmi(); prog = plcCompile(st); stop(); renderAll(); },
+    setState: (s) => {
+      const wasRunning = !!timer;
+      st = clone(s);
+      applySplit();
+      plantUpgrade(st.plant);
+      upgradeHmi();
+      prog = plcCompile(st);
+      if (wasRunning) start();
+      else stop();
+      renderAll();
+    },
     destroy: () => { clearInterval(timer); el.replaceChildren(); },
   };
 }

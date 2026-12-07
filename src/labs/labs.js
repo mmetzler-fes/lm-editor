@@ -90,6 +90,7 @@ export function mountZoomViewport(viewport, content) {
   window.addEventListener('pointercancel', onPointerEnd, true);
   content.style.zoom = String(zoom);
   return {
+    zoomBy: (factor) => applyZoom(zoom * factor),
     destroy() {
       viewport.removeEventListener('wheel', onWheel);
       viewport.removeEventListener('pointerdown', onPointerDown, true);

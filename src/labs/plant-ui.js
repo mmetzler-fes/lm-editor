@@ -711,7 +711,7 @@ export function mountPlant(host, ctx) {
   // abbrachen (Feedback 2026-12-08: in der Schrittkette zoomte es nicht, nur Verschieben).
   let gesture = null;
   stage.addEventListener('gesturestart', (e) => {
-    e.preventDefault(); e.stopPropagation();
+    e.stopPropagation(); // kein preventDefault: Safari blieb sonst in der Geste hängen, ohne Klicks (siehe labs.js)
     if (!stage.querySelector('svg')) return;
     const r = stage.getBoundingClientRect();
     gesture = { z: view.z, x: Number.isFinite(e.clientX) ? e.clientX : r.left + r.width / 2, y: Number.isFinite(e.clientY) ? e.clientY : r.top + r.height / 2 };
@@ -720,10 +720,10 @@ export function mountPlant(host, ctx) {
     pan = null;
   });
   stage.addEventListener('gesturechange', (e) => {
-    e.preventDefault(); e.stopPropagation();
+    e.stopPropagation();
     if (gesture && Number.isFinite(e.scale) && e.scale > 0) zoomTo(gesture.z * e.scale, gesture.x, gesture.y);
   });
-  stage.addEventListener('gestureend', (e) => { e.preventDefault(); e.stopPropagation(); gesture = null; });
+  stage.addEventListener('gestureend', (e) => { e.stopPropagation(); gesture = null; });
   stage.addEventListener('lostpointercapture', (e) => { if (e.pointerType === 'touch') touchEnd(e); });
 
   // ---------- Werkstücke im Lauf: ziehen = verschieben, Kontextmenü (Rechtsklick, lange halten) = entnehmen ----------

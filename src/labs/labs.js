@@ -102,7 +102,9 @@ export function mountZoomViewport(viewport, content, { min = 0.25, max = 4, fit:
     if (e.touches.length !== 2) { if (!safari()) pinch = null; return; }
     const [mx, my] = mid(e.touches);
     pinchBegin(mx, my, dist(e.touches));
-    if (e.cancelable) e.preventDefault();
+    // Kein preventDefault beim Aufsetzen und an den Gesten: Am iPad blieb Safari danach in der Geste hängen und
+    // erzeugte keine Klicks mehr – nirgends in der App (Aufzeichnung im Feedback 2026-12-08). Das Zoomen der Seite
+    // verhindert touch-action (pan-x pan-y) am Fenster.
   };
   const onTouchMove = (e) => {
     if (!pinch || e.touches.length !== 2) return;
@@ -113,7 +115,6 @@ export function mountZoomViewport(viewport, content, { min = 0.25, max = 4, fit:
     pinchApply(dist(e.touches) / pinch.d, mx, my);
   };
   const onGestureStart = (e) => {
-    e.preventDefault();
     e.stopPropagation();
     if (!pinch) {
       const r = viewport.getBoundingClientRect();
@@ -121,11 +122,10 @@ export function mountZoomViewport(viewport, content, { min = 0.25, max = 4, fit:
     }
   };
   const onGestureChange = (e) => {
-    e.preventDefault();
     e.stopPropagation();
     if (pinch && Number.isFinite(e.scale) && e.scale > 0) pinchApply(e.scale);
   };
-  const onGestureEnd = (e) => { e.preventDefault(); e.stopPropagation(); pinch = null; };
+  const onGestureEnd = (e) => { e.stopPropagation(); pinch = null; };
   const onTouchEnd = (e) => { if (e.touches.length < 2 && !safari()) pinch = null; };
   // Zweiter Finger im Fenster: nicht an den Stift-Editor weiterreichen (der würde das Blatt zoomen).
   const fingers = new Set();

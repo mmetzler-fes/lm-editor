@@ -4742,6 +4742,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   window.visualViewport?.addEventListener('resize', pinSoon);
   pinPage();
   let pasteSeen = 0;
+  let pasteKeyAt = 0;
   const onPaste = (e) => {
     if (state.editing) return;
     const t = e.target;
@@ -4749,10 +4750,18 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     pasteSeen = Date.now();
     const data = e.clipboardData;
     e.preventDefault();
+    // Nur bewusstes Einfügen (⌘V/Strg+V; das Menü „Einfügen“ liest die Ablage selbst). iPadOS löst „Einfügen“ auch
+    // mit drei auseinandergezogenen Fingern aus – beim Zoomen mit Handballen landete so alter Text im Blatt
+    // (Feedback 2026-12-08: Hinweistext aus dem KI-Dialog in der Lehrerlösung).
+    if (Date.now() - pasteKeyAt > 1500) {
+      notice('📋 Einfügen mit ⌘V bzw. Strg+V oder über lange drücken › Einfügen.');
+      return;
+    }
     if (!pasteData({ files: [...(data?.files || [])], text: data?.getData('text/plain') || '', html: data?.getData('text/html') || '' }) && clipboard) paste();
   };
   document.addEventListener('paste', onPaste);
   const onKey = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'v') pasteKeyAt = Date.now();
     if (state.editing) return; // Der offene Texteditor hat die Tastatur für sich.
     // Tippen in Textfeldern und Quizzen (Dokument) bleibt Tippen.
     const t = e.target;

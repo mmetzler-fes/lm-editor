@@ -3455,6 +3455,37 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   document.addEventListener('pointerup', penLifted, true);
   document.addEventListener('pointercancel', penLifted, true);
 
+  // ---------- Fehlersuche: Was kam an? (geht mit 💬 Feedback mit – iPad: „Klicks gehen plötzlich nicht“) ----------
+  const diagLog = [];
+  const diagT0 = Date.now();
+  const diagName = (t) => {
+    if (!t || t.nodeType !== 1) return String(t?.nodeName || '?');
+    const el = t.closest?.('button, a, input, [data-sol], [data-pbtn], [data-pcreate], [data-body], .ink-page, .lab-live, .ink-bar') || t;
+    const cls = String(el.className?.baseVal ?? el.className ?? '').split(/\s+/).filter(Boolean).slice(0, 2).join('.');
+    return `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}${el.dataset?.sol ? `[sol=${el.dataset.sol}]` : ''}`;
+  };
+  const diagNote = (e) => {
+    const at = Date.now() - diagT0;
+    const who = e.pointerType ? e.pointerType[0] : e.touches ? `t${e.touches.length}` : '';
+    const entry = { at, s: `${e.type}${who ? `:${who}` : ''} ${diagName(e.target)}` };
+    diagLog.push(entry);
+    if (diagLog.length > 30) diagLog.shift();
+    // Nach dem Durchlauf: Hat jemand das Standardverhalten verhindert (dann kommt am iPad kein Klick)?
+    setTimeout(() => { if (e.defaultPrevented) entry.s += ' ✋'; }, 0);
+  };
+  const DIAG_EVENTS = ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'touchcancel', 'click', 'gesturestart', 'gestureend'];
+  for (const t of DIAG_EVENTS) document.addEventListener(t, diagNote, { capture: true, passive: true });
+  // Ausgelastete Seite: größte Verspätung eines 250-ms-Takts in den letzten Sekunden.
+  let diagLag = 0;
+  let diagTick = Date.now();
+  const diagTimer = setInterval(() => { const n = Date.now(); diagLag = Math.max(diagLag * 0.9, n - diagTick - 250); diagTick = n; }, 250);
+  overlay._diag = () => ({
+    tool: state.tool, variant: state.variant, editing: !!state.editing, penDown, penDevice, freeFingers: freeFingers.size,
+    closing: !!closing, lagMs: Math.round(diagLag),
+    events: diagLog.map((x) => `${((x.at) / 1000).toFixed(1)} ${x.s}`),
+  });
+  const diagOff = () => { clearInterval(diagTimer); for (const t of DIAG_EVENTS) document.removeEventListener(t, diagNote, { capture: true }); };
+
   /** Schreibfeld an dieser Stelle: Karo-/Linien-Baustein des Dokuments oder ein selbst aufgezogenes Feld. */
   // ---------- Textflächen, freie Bilder und Einfügen ----------
 
@@ -4887,7 +4918,12 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   }
   async function closeNow() {
     if (document.activeElement?.classList?.contains('ink-text')) document.activeElement.blur();
-    await persist();
+    diagOff();
+    // Speichern darf das Schließen nicht festhalten (iPad mit schwachem WLAN: ✕ reagierte nicht mehr). Es läuft weiter;
+    // bleibt es aus, sagt es die Statuszeile der App bzw. die Warteschlange des Speichers.
+    let slow = false;
+    await Promise.race([persist(), new Promise((r) => setTimeout(() => { slow = true; r(); }, 5000))]);
+    if (slow) console.warn('Stift-Editor: Speichern dauert – Editor wird trotzdem geschlossen.');
     void store?.flush?.();
     unwatch?.();
     leavePaper();

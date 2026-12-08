@@ -136,7 +136,16 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     sim.style.height = `${a - top}px`;
     el.style.setProperty('--pro-sim-h', `${a - top}px`);
   }
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => layoutFull()).observe(el);
+  // Nur bei echter Größenänderung und höchstens einmal je Bild – ein Hin und Her der Höhen hielt sonst die Seite
+  // beschäftigt (iPad im Vollbild: nichts reagierte mehr, Feedback 2026-12-08).
+  let roSize = '';
+  let roFrame = 0;
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => {
+    const size = `${el.clientWidth}x${el.clientHeight}`;
+    if (size === roSize || roFrame) return;
+    roSize = size;
+    roFrame = requestAnimationFrame(() => { roFrame = 0; layoutFull(); });
+  }).observe(el);
   if (typeof MutationObserver !== 'undefined') new MutationObserver(() => layoutFull()).observe(el, { attributes: true, attributeFilter: ['class'] });
   vsplit.addEventListener('pointerdown', (e) => {
     if (!isFull()) return;

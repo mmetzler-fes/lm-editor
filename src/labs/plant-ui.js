@@ -75,13 +75,10 @@ const NEW = {
 export function mountPlant(host, ctx) {
   const { getSt, changed, pressed, ioByName, openPop, closePop, teacher, say, uid } = ctx;
   const plant = () => getSt().plant;
-  // Stift-Editor: Aufbauen (Elemente ziehen, antippen → Eigenschaften) nur mit dem Pfeil – mit Stift, Marker & Co.
-  // wird die Anlage nur bedient, ein Finger scrollt die Seite (Klassenarbeit am iPad, Feedback 2026-12-07).
-  // Im Vollbild hängt das Labor an der Seite: dann über den Platzhalter im Blatt nachsehen.
-  const operateOnly = () => {
-    const o = (placeholder?.parentNode || host).closest?.('.ink-overlay');
-    return typeof o?._labBuild === 'function' && !o._labBuild();
-  };
+  // Stift-Editor: Die Anlage wird dort nur bedient (Taster, Werkstücke), mit keinem Werkzeug umgebaut – aufgebaut wird
+  // sie im Modul-Editor bzw. in der normalen Ansicht (Feedback 2026-12-07/08: in der Klassenarbeit verschoben Finger
+  // und Maus die Teile). Im Vollbild hängt das Labor an der Seite: dann über den Platzhalter im Blatt nachsehen.
+  const operateOnly = () => !!(placeholder?.parentNode || host).closest?.('.ink-overlay');
   const canEdit = () => !ctx.running() && (teacher || !plant()?.locked) && !operateOnly();
   let world = null;
   let vars = {};

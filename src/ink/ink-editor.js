@@ -607,15 +607,8 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
   let fitLater = null;     // Werkzeugleiste einpassen (fitToolbar, weiter unten)
   let fitSubLater = null;  // Einstellungsleiste einpassen (fitSubbar)
   let penSaved = '';
-  // Labore im Blatt: Aufbauen (Anlage: Teile ziehen) nur mit dem Pfeil, sonst nur bedienen (plant-ui.js fragt hier).
-  overlay._labBuild = () => state.tool === 'select';
-  let labBuildPainted = null;
   const paintToolbar = () => {
     overlay.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === state.tool));
-    if (labBuildPainted !== overlay._labBuild()) {
-      labBuildPainted = overlay._labBuild();
-      overlay.querySelectorAll('.plant-host').forEach((x) => x.dispatchEvent(new Event('lab-refresh')));
-    }
     {
       // Stift merken (Werkzeug nur Pfeil, Stift, Marker – Radierer, Formen & Co. nicht).
       const prev = storedPen();

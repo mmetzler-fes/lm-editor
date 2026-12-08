@@ -336,6 +336,15 @@ export async function mountLab(host, block, { mode = 'student', saved = null, on
   return api;
 }
 
+/** labMerge – im Stift-Editor mit der Anlage aus dem Dokument (SPS-Labore), sonst wie gespeichert. */
+function labMergeHere(el, block, state) {
+  const plant = block.preset?.plant;
+  if (!plant || plant.locked || !el.closest?.('.ink-overlay')) return labMerge(block.lab, block.preset, state);
+  const out = labMerge(block.lab, { ...block.preset, plant: { ...plant, locked: true } }, state);
+  if (out.plant) delete out.plant.locked;
+  return out;
+}
+
 /**
  * Alle Labore in `root` beleben (Durchlauf, Vorschau, Notizbuch, Stift-Editor). `moduleId` trennt
  * die gemerkten Stände je Dokument; das Labor merkt sich seinen Baustein über die Block-ID.
@@ -364,7 +373,9 @@ export function mountLabs(root, { moduleId = '', mode = 'student' } = {}) {
         if (!api) return;
         el._lab = {
           getState: () => api.getState(),
-          setState: (s) => { api.setState(labMerge(block.lab, block.preset, s)); persist(s); },
+          // Stift-Editor: Die Anlage gilt so, wie sie im Dokument steht (dort wird sie nur bedient) – auch wenn ein
+          // gespeicherter Stand sie verschoben hatte.
+          setState: (s) => { api.setState(labMergeHere(el, block, s)); persist(s); },
           setPreset: (next) => {
             block = next || block;
             api.setState(labMerge(block.lab, block.preset, null));
@@ -399,6 +410,8 @@ export function mountLabs(root, { moduleId = '', mode = 'student' } = {}) {
         };
         // Stand, der vor dem Aufbau kam (Stift-Editor setzt gespeicherte Eingaben sofort).
         if (el._labPending !== undefined) { el._lab.setState(el._labPending); delete el._labPending; }
+        // Im Stift-Editor: auch der auf dem Gerät gemerkte Stand mit der Anlage aus dem Dokument.
+        else if (saved && block.preset?.plant && el.closest('.ink-overlay')) api.setState(labMergeHere(el, block, saved));
       })
       .catch((err) => el.replaceChildren(h('p', { class: 'lab-msg', text: `⚠️ Labor: ${err?.message || err}` })));
   });

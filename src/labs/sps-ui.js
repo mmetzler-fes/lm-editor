@@ -91,27 +91,36 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   hsplit.addEventListener('pointerdown', (e) => {
     if (!isFull()) return;
     e.preventDefault();
-    try { hsplit.setPointerCapture(e.pointerId); } catch (_) { /* ohne Zeiger */ }
+    // Ohne setPointerCapture: Blieb der Finger am iPad daran hängen, landete jedes weitere Antippen hier –
+    // Knöpfe (Zoom, ✕ Vollbild) reagierten nicht mehr, nur hartes Beenden half (Feedback 2026-12-08).
+    const id = e.pointerId;
+    let ended = false;
     hsplit.classList.add('pro-split-drag');
     let f = st.hsplit ?? HSPLIT0;
     const move = (ev) => {
+      if (ev.pointerId !== id) return;
       const r = mainBox.getBoundingClientRect();
       if (!r.width) return;
       f = Math.round(Math.min(0.8, Math.max(0.15, (ev.clientX - r.left) / r.width)) * 1000) / 1000;
       applyHsplit(f);
     };
-    const up = () => {
-      hsplit.removeEventListener('pointermove', move);
-      hsplit.removeEventListener('pointerup', up);
-      hsplit.removeEventListener('pointercancel', up);
+    const up = (ev) => {
+      if (ended || (ev?.type !== 'pointerdown' && ev?.type !== 'blur' && ev?.pointerId !== undefined && ev.pointerId !== id)) return;
+      ended = true;
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      window.removeEventListener('pointerdown', up, true);
+      window.removeEventListener('blur', up);
       hsplit.classList.remove('pro-split-drag');
       st.hsplit = f;
       onChange(canon()); // nur merken – die Simulation läuft weiter
     };
-    hsplit.addEventListener('pointermove', move);
-    hsplit.addEventListener('pointerup', up);
-    hsplit.addEventListener('pointercancel', up);
-    hsplit.addEventListener('lostpointercapture', up, { once: true }); // iPad: Finger abgebrochen – trotzdem aufräumen
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    setTimeout(() => { if (!ended) window.addEventListener('pointerdown', up, true); }, 0); // nächste Berührung beendet sicher
+    window.addEventListener('blur', up);
   });
   hsplit.addEventListener('dblclick', () => { delete st.hsplit; applyHsplit(); onChange(canon()); });
   const vsplit = h('div', { class: 'pro-vsplit sps-vsplit', role: 'separator', 'aria-orientation': 'horizontal', title: 'Ziehen: oben Kette und Anlage, unten Tabelle größer/kleiner – Doppelklick: Standard' });
@@ -165,26 +174,35 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   vsplit.addEventListener('pointerdown', (e) => {
     if (!isFull()) return;
     e.preventDefault();
-    try { vsplit.setPointerCapture(e.pointerId); } catch (_) { /* ohne Zeiger */ }
+    // Ohne setPointerCapture: Blieb der Finger am iPad daran hängen, landete jedes weitere Antippen hier –
+    // Knöpfe (Zoom, ✕ Vollbild) reagierten nicht mehr, nur hartes Beenden half (Feedback 2026-12-08).
+    const id = e.pointerId;
+    let ended = false;
     vsplit.classList.add('pro-split-drag');
     let f = st.vsplit ?? VSPLIT0;
     const move = (ev) => {
+      if (ev.pointerId !== id) return;
       const top = mainBox.getBoundingClientRect().top;
       f = Math.round(Math.min(0.88, Math.max(0.12, (ev.clientY - top) / avail())) * 1000) / 1000;
       layoutFull(f);
     };
-    const up = () => {
-      vsplit.removeEventListener('pointermove', move);
-      vsplit.removeEventListener('pointerup', up);
-      vsplit.removeEventListener('pointercancel', up);
+    const up = (ev) => {
+      if (ended || (ev?.type !== 'pointerdown' && ev?.type !== 'blur' && ev?.pointerId !== undefined && ev.pointerId !== id)) return;
+      ended = true;
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      window.removeEventListener('pointerdown', up, true);
+      window.removeEventListener('blur', up);
       vsplit.classList.remove('pro-split-drag');
       st.vsplit = f;
       onChange(canon()); // nur merken – die Simulation läuft weiter
     };
-    vsplit.addEventListener('pointermove', move);
-    vsplit.addEventListener('pointerup', up);
-    vsplit.addEventListener('pointercancel', up);
-    vsplit.addEventListener('lostpointercapture', up, { once: true }); // iPad: Finger abgebrochen – trotzdem aufräumen
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    setTimeout(() => { if (!ended) window.addEventListener('pointerdown', up, true); }, 0); // nächste Berührung beendet sicher
+    window.addEventListener('blur', up);
   });
   vsplit.addEventListener('dblclick', () => { delete st.vsplit; layoutFull(); onChange(canon()); });
 

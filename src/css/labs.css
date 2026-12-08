@@ -136,7 +136,10 @@
 .plant-zoomed .plant-svg:not(.plant-edit) { cursor: grab; }
 .plant-zoom { margin-left: 0; margin-right: 6px; }
 /* ⛶ Vollbild: das ganze Labor über das Fenster (auch ohne echten Vollbildmodus, z. B. iPad) */
-.sps-full { position: fixed !important; inset: 0; z-index: 9000; background: var(--bg-primary, #fff); overflow: auto; padding: 8px 12px; margin: 0 !important; max-width: none !important; }
+.sps-full { position: fixed !important; inset: 0; top: var(--lm-ws-top, 0px); z-index: 9000; background: var(--bg-primary, #fff); overflow: auto; padding: 8px 12px; margin: 0 !important; max-width: none !important; }
+/* Die Tab-Leiste der App (🏠, Tabs, 💬) bleibt über dem Vollbild erreichbar – im echten Vollbild (Fullscreen-API) ganz oben. */
+.sps-full:fullscreen { top: 0; }
+.sps-full:-webkit-full-screen { top: 0; }
 .sps-full .sps-main { flex-direction: row; align-items: flex-start; }
 .sps-full .sps-main > .sps-chain-pane { flex: 0 1 34%; max-height: calc(100vh - 90px); }
 .sps-full .sps-main > .plant-host { flex: 1 1 0; }

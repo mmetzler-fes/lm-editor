@@ -186,6 +186,7 @@ export function mountPlant(host, ctx) {
   // ---------- Vollbild: das ganze Labor (Kette, Anlage, Tabelle) ----------
   const isFull = () => !!ctx.fullEl?.classList.contains('sps-full');
   let placeholder = null; // Platz im Blatt, solange das Labor im Vollbild direkt an der Seite hängt
+  let fullWatch = 0;
   function setFull(on) {
     const el = ctx.fullEl;
     if (!el) return;
@@ -201,6 +202,19 @@ export function mountPlant(host, ctx) {
     }
     el.classList.toggle('sps-full', on);
     if (!on) el.classList.remove('sps-fs-touch');
+    // Verschwindet das Blatt (Stift-Editor über die Tab-Leiste geschlossen), darf das Labor nicht als Fläche über
+    // allem an der Seite hängen bleiben.
+    clearInterval(fullWatch);
+    if (on) {
+      fullWatch = setInterval(() => {
+        if (!placeholder || placeholder.isConnected) return;
+        clearInterval(fullWatch);
+        placeholder = null;
+        el.remove();
+        el.classList.remove('sps-full', 'sps-fs-touch');
+        document.documentElement.classList.remove('sps-full-open');
+      }, 500);
+    }
     document.documentElement.classList.toggle('sps-full-open', on);
     renderZoom();
     ctx.onFull?.(on); // Leiste des Labors: Knopf zeigt „✕ Vollbild“

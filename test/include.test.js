@@ -18,4 +18,8 @@ test('include: Abschrift, Darstellung, Umwandlung hin und zurück', () => {
   assert.deepEqual(pmToSpec(specToPm(spec)).content[1], inc);
   assert.deepEqual(expandIncludes(spec.content), [spec.content[0], ...inc.blocks]);
   assert.deepEqual(unlinkInclude(inc), inc.blocks);
+  // Quelle quer, Blatt hoch: auf dem Bildschirm ein Querformat-Bereich; Blatt quer: nahtlos
+  const quer = { ...inc, sourceOrientation: 'landscape' };
+  assert.match(renderDocSpecHtml({ content: [quer] }), /class="ds-include ds-orientation ds-orientation-landscape" data-orientation="landscape"/);
+  assert.match(renderDocSpecHtml({ orientation: 'landscape', content: [quer] }), /class="ds-include" data-topic/);
 });

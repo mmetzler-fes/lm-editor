@@ -1453,7 +1453,10 @@ function renderBlockHtml(block, ctx) {
       return renderBlocksHtml(block.blocks, ctx);
     case 'include':
       // Nahtlos im Blatt; die Beschriftung (🔗 Titel) zeigen nur Editoren (paper.css: .ds-include-head).
-      return `<div class="ds-include" data-topic="${esc(block.topicId || '')}"${block.changed ? ' data-changed="1"' : ''}><div class="ds-include-head" aria-hidden="true">🔗 ${esc(block.title || 'Eingebundenes Dokument')}${block.changed ? ' · Quelle geändert' : ''}</div>${renderBlocksHtml(block.blocks, ctx)}</div>`;
+      // Andere Ausrichtung als das Blatt: zugleich ein Bereich hoch/quer – auf dem Bildschirm gedreht wie im Druck (expandIncludes).
+      const turned = (block.sourceOrientation === 'landscape') !== (ctx.spec?.orientation === 'landscape') && ['landscape', 'portrait'].includes(block.sourceOrientation);
+      const area = turned ? ` ds-orientation ds-orientation-${block.sourceOrientation}" data-orientation="${block.sourceOrientation}` : '';
+      return `<div class="ds-include${area}" data-topic="${esc(block.topicId || '')}"${block.changed ? ' data-changed="1"' : ''}><div class="ds-include-head" aria-hidden="true">🔗 ${esc(block.title || 'Eingebundenes Dokument')}${block.changed ? ' · Quelle geändert' : ''}</div>${renderBlocksHtml(block.blocks, ctx)}</div>`;
     case 'orientation':
       return `<div class="ds-orientation ds-orientation-${block.orientation === 'portrait' ? 'portrait' : 'landscape'}" data-orientation="${block.orientation === 'portrait' ? 'portrait' : 'landscape'}">${renderBlocksHtml(block.blocks, ctx)}</div>`;
     case 'box': {

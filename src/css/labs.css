@@ -223,6 +223,10 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .pro-sim { display: grid; grid-template-columns: minmax(0, 0.68fr) 10px minmax(0, 0.32fr); gap: 0; align-items: stretch; margin-top: 10px; }
 .pro-sim > .plant-host, .pro-sim > .pro-hmi { align-self: start; min-width: 0; }
 .pro-split { cursor: col-resize; touch-action: none; position: relative; }
+/* Trennlinien und Vollbild am iPad: Ziehen darf keine Textauswahl und kein „Hochheben“ (Drag & Drop) starten –
+   solange das lief, kamen Antipp-Klicks nicht mehr an (Feedback 2026-12-08). */
+.pro-split, .pro-vsplit, .sps-full .sps-main { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.sps-full img, .lab-live .plant-svg image { -webkit-user-drag: none; }
 .pro-split::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; border-radius: 1px; background: #cbd5e1; }
 .pro-split:hover::after, .pro-split-drag::after { background: #2563eb; width: 4px; left: 3px; }
 .pro-hmi { border: 2px solid #475569; border-radius: 8px; background: #e2e8f0; padding: 6px 8px; }

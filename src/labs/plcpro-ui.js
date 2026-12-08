@@ -150,6 +150,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     vsplit.addEventListener('pointermove', move);
     vsplit.addEventListener('pointerup', up);
     vsplit.addEventListener('pointercancel', up);
+    vsplit.addEventListener('lostpointercapture', up, { once: true }); // iPad: Finger abgebrochen – trotzdem aufräumen
   });
   vsplit.addEventListener('dblclick', () => { delete st.vsplit; layoutFull(); onChange(clone(st)); });
 

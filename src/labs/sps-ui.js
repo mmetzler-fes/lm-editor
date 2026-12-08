@@ -111,6 +111,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     hsplit.addEventListener('pointermove', move);
     hsplit.addEventListener('pointerup', up);
     hsplit.addEventListener('pointercancel', up);
+    hsplit.addEventListener('lostpointercapture', up, { once: true }); // iPad: Finger abgebrochen – trotzdem aufräumen
   });
   hsplit.addEventListener('dblclick', () => { delete st.hsplit; applyHsplit(); onChange(canon()); });
   const vsplit = h('div', { class: 'pro-vsplit sps-vsplit', role: 'separator', 'aria-orientation': 'horizontal', title: 'Ziehen: oben Kette und Anlage, unten Tabelle größer/kleiner – Doppelklick: Standard' });
@@ -183,6 +184,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     vsplit.addEventListener('pointermove', move);
     vsplit.addEventListener('pointerup', up);
     vsplit.addEventListener('pointercancel', up);
+    vsplit.addEventListener('lostpointercapture', up, { once: true }); // iPad: Finger abgebrochen – trotzdem aufräumen
   });
   vsplit.addEventListener('dblclick', () => { delete st.vsplit; layoutFull(); onChange(canon()); });
 

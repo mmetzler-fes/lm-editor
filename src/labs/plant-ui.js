@@ -659,6 +659,7 @@ export function mountPlant(host, ctx) {
   }, true);
   stage.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch' && touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pinch && touches.size >= 2 && gesture) { e.preventDefault(); return; } // iPad: den Faktor liefert die Geste
     if (pinch && touches.size >= 2) {
       const [a, b] = [...touches.values()];
       const d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
@@ -692,6 +693,23 @@ export function mountPlant(host, ctx) {
   };
   stage.addEventListener('pointerup', touchEnd);
   stage.addEventListener('pointercancel', touchEnd);
+  // iPad (Safari): zwei Finger als Geste mit Faktor – auch wenn der erste Finger schon scrollte und die Zeiger-Ereignisse
+  // abbrachen (Feedback 2026-12-08: in der Schrittkette zoomte es nicht, nur Verschieben).
+  let gesture = null;
+  stage.addEventListener('gesturestart', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (!stage.querySelector('svg')) return;
+    const r = stage.getBoundingClientRect();
+    gesture = { z: view.z, x: Number.isFinite(e.clientX) ? e.clientX : r.left + r.width / 2, y: Number.isFinite(e.clientY) ? e.clientY : r.top + r.height / 2 };
+    if (drag?.moved) changed();
+    drag = null;
+    pan = null;
+  });
+  stage.addEventListener('gesturechange', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (gesture && Number.isFinite(e.scale) && e.scale > 0) zoomTo(gesture.z * e.scale, gesture.x, gesture.y);
+  });
+  stage.addEventListener('gestureend', (e) => { e.preventDefault(); e.stopPropagation(); gesture = null; });
   stage.addEventListener('lostpointercapture', (e) => { if (e.pointerType === 'touch') touchEnd(e); });
 
   // ---------- Werkstücke im Lauf: ziehen = verschieben, Kontextmenü (Rechtsklick, lange halten) = entnehmen ----------

@@ -74,17 +74,34 @@ export function mountZoomViewport(viewport, content, { min = 0.25, max = 4, fit:
     e.preventDefault();
     set(zoom * Math.exp(-e.deltaY * 0.0025), e.clientX, e.clientY);
   };
-  // Zwei Finger (iPad): über Touch-Ereignisse – so übernimmt der Browser die Geste nicht als Scrollen.
+  // Zwei Finger: Abstand der Finger (Touch-Ereignisse) – auf dem iPad zusätzlich Safaris Geste (scale). Dort setzen die
+  // Finger nacheinander auf; scrollt der erste schon, kommen keine verwertbaren Touch-Bewegungen mehr – die Schrittkette
+  // rutschte nur nach oben, statt zu zoomen (Feedback 2026-12-08). Die Geste meldet den Faktor trotzdem.
   let pinch = null;
   const mid = (t) => [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2];
   const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1;
-  const onTouchStart = (e) => {
-    if (e.touches.length !== 2) { pinch = null; return; }
-    const [mx, my] = mid(e.touches);
+  const safari = () => 'ongesturestart' in window;
+  /** Pinch beginnen: Punkt des Inhalts (bei Zoom 1) unter der Fingermitte merken. */
+  function pinchBegin(mx, my, d = 1) {
     const r = viewport.getBoundingClientRect();
     const k = scale();
-    // Punkt des Inhalts (bei Zoom 1) unter der Fingermitte
-    pinch = { d: dist(e.touches), z: zoom, px: (viewport.scrollLeft + (mx - r.left) / k) / zoom, py: (viewport.scrollTop + (my - r.top) / k) / zoom };
+    pinch = { d, z: zoom, mx, my, px: (viewport.scrollLeft + (mx - r.left) / k) / zoom, py: (viewport.scrollTop + (my - r.top) / k) / zoom };
+  }
+  /** Zoom = Ausgangszoom × Faktor; der gemerkte Punkt bleibt unter der Fingermitte – auch wenn die Finger wandern. */
+  function pinchApply(f, mx = pinch.mx, my = pinch.my) {
+    const r = viewport.getBoundingClientRect();
+    const k = scale();
+    pinch.mx = mx; pinch.my = my;
+    zoom = clamp(pinch.z * f);
+    content.style.zoom = String(zoom);
+    viewport.scrollLeft = Math.max(0, pinch.px * zoom - (mx - r.left) / k);
+    viewport.scrollTop = Math.max(0, pinch.py * zoom - (my - r.top) / k);
+    paintBox();
+  }
+  const onTouchStart = (e) => {
+    if (e.touches.length !== 2) { if (!safari()) pinch = null; return; }
+    const [mx, my] = mid(e.touches);
+    pinchBegin(mx, my, dist(e.touches));
     if (e.cancelable) e.preventDefault();
   };
   const onTouchMove = (e) => {
@@ -92,16 +109,24 @@ export function mountZoomViewport(viewport, content, { min = 0.25, max = 4, fit:
     if (e.cancelable) e.preventDefault();
     e.stopPropagation();
     const [mx, my] = mid(e.touches);
-    const r = viewport.getBoundingClientRect();
-    const k = scale();
-    zoom = clamp((pinch.z * dist(e.touches)) / pinch.d);
-    content.style.zoom = String(zoom);
-    // Der Punkt bleibt unter der Fingermitte – auch wenn die Finger dabei wandern
-    viewport.scrollLeft = Math.max(0, pinch.px * zoom - (mx - r.left) / k);
-    viewport.scrollTop = Math.max(0, pinch.py * zoom - (my - r.top) / k);
-    paintBox();
+    if (safari()) { pinch.mx = mx; pinch.my = my; return; } // den Faktor liefert die Geste
+    pinchApply(dist(e.touches) / pinch.d, mx, my);
   };
-  const onTouchEnd = (e) => { if (e.touches.length < 2) pinch = null; };
+  const onGestureStart = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!pinch) {
+      const r = viewport.getBoundingClientRect();
+      pinchBegin(Number.isFinite(e.clientX) ? e.clientX : r.left + r.width / 2, Number.isFinite(e.clientY) ? e.clientY : r.top + r.height / 2);
+    }
+  };
+  const onGestureChange = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (pinch && Number.isFinite(e.scale) && e.scale > 0) pinchApply(e.scale);
+  };
+  const onGestureEnd = (e) => { e.preventDefault(); e.stopPropagation(); pinch = null; };
+  const onTouchEnd = (e) => { if (e.touches.length < 2 && !safari()) pinch = null; };
   // Zweiter Finger im Fenster: nicht an den Stift-Editor weiterreichen (der würde das Blatt zoomen).
   const fingers = new Set();
   const onPointerDown = (e) => {
@@ -115,6 +140,9 @@ export function mountZoomViewport(viewport, content, { min = 0.25, max = 4, fit:
   viewport.addEventListener('touchmove', onTouchMove, { passive: false });
   viewport.addEventListener('touchend', onTouchEnd);
   viewport.addEventListener('touchcancel', onTouchEnd);
+  viewport.addEventListener('gesturestart', onGestureStart);
+  viewport.addEventListener('gesturechange', onGestureChange);
+  viewport.addEventListener('gestureend', onGestureEnd);
   viewport.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointerup', onPointerUp, true);
   window.addEventListener('pointercancel', onPointerUp, true);
@@ -131,6 +159,9 @@ export function mountZoomViewport(viewport, content, { min = 0.25, max = 4, fit:
       viewport.removeEventListener('touchmove', onTouchMove);
       viewport.removeEventListener('touchend', onTouchEnd);
       viewport.removeEventListener('touchcancel', onTouchEnd);
+      viewport.removeEventListener('gesturestart', onGestureStart);
+      viewport.removeEventListener('gesturechange', onGestureChange);
+      viewport.removeEventListener('gestureend', onGestureEnd);
       viewport.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointerup', onPointerUp, true);
       window.removeEventListener('pointercancel', onPointerUp, true);

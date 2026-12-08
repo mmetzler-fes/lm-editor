@@ -117,12 +117,17 @@
 /* Tabelle: Statuszeile mit Zoom, darunter das Fenster */
 .sps-lower-head { flex-wrap: nowrap; margin: 0; }
 .sps-lower-head > .sps-status { flex: 1 1 auto; min-width: 0; }
+.sps-table-toggle { flex: 0 0 auto; }
+.sps-table-closed > .sps-lower > .sps-table-viewport,
+.sps-table-closed > .sps-lower .lab-zoom,
+.sps-table-closed > .sps-vsplit { display: none; }
 .plant-bar { flex-wrap: wrap; gap: 4px; }
 .plant-stage { position: relative; }
 .plant-svg { display: block; width: 100%; height: auto; max-height: 62vh; border: 1px solid var(--border, #cbd5e1); border-radius: 6px; user-select: none; -webkit-user-select: none; }
 .plant-svg [data-pbtn] { cursor: pointer; }
 .plant-svg.plant-edit [data-pit] { cursor: move; }
-.plant-svg.plant-edit, .plant-svg [data-pbtn] { touch-action: none; }
+/* Taster, Werkstücke (ziehen) und „Werkstück einlegen“: der Finger bedient – der Browser scrollt dort nicht */
+.plant-svg.plant-edit, .plant-svg [data-pbtn], .plant-svg [data-body], .plant-svg [data-pcreate] { touch-action: none; }
 /* Zoom der Anlage (plant-ui.js): vergrößert übernimmt der Finger das Verschieben, sonst darf die Seite scrollen */
 .plant-svg:not(.plant-edit) { touch-action: pan-x pan-y; }
 .plant-zoomed .plant-svg { touch-action: none; }
@@ -279,3 +284,7 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .sps-full.sps-root > .sps-main > .sps-hsplit { display: block; flex: 0 0 14px; align-self: stretch; }
 .sps-full.sps-root > .sps-main > .sps-hsplit::after { left: 6px; }
 .sps-full.sps-root > .sps-main > .sps-hsplit:hover::after, .sps-full.sps-root > .sps-main > .sps-hsplit.pro-split-drag::after { left: 5px; }
+
+/* Hinweis an der Anlage (z. B. „Dort liegt schon ein Werkstück“) – an der angetippten Stelle */
+.plant-tip { position: fixed; z-index: 100000; width: 260px; padding: 6px 10px; border-radius: 8px; background: #1f2937; color: #fff;
+  font: 13px/1.35 system-ui, sans-serif; box-shadow: 0 4px 14px rgba(0,0,0,.25); pointer-events: none; }

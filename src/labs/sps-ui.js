@@ -114,7 +114,23 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   });
   hsplit.addEventListener('dblclick', () => { delete st.hsplit; applyHsplit(); onChange(canon()); });
   const vsplit = h('div', { class: 'pro-vsplit sps-vsplit', role: 'separator', 'aria-orientation': 'horizontal', title: 'Ziehen: oben Kette und Anlage, unten Tabelle größer/kleiner – Doppelklick: Standard' });
-  const lower = h('div', { class: 'sps-lower' }, h('div', { class: 'lab-row sps-lower-head' }, status, tableZoom.box), panelViewport);
+  // Zuordnungstabelle auf- und zuklappen (st.tableClosed, gemerkt wie die Trennlinien).
+  const tableToggle = h('button', { type: 'button', class: 'lab-mini sps-table-toggle' });
+  const paintTableToggle = () => {
+    const closed = !!st.tableClosed;
+    el.classList.toggle('sps-table-closed', closed);
+    tableToggle.textContent = closed ? '▸ Tabelle' : '▾ Tabelle';
+    tableToggle.title = closed ? 'Zuordnungstabelle aufklappen' : 'Zuordnungstabelle zuklappen';
+    tableToggle.setAttribute('aria-expanded', String(!closed));
+  };
+  tableToggle.addEventListener('click', () => {
+    if (st.tableClosed) delete st.tableClosed; else st.tableClosed = true;
+    paintTableToggle();
+    layoutFull();
+    onChange(canon()); // nur merken – die Simulation läuft weiter
+  });
+  const lowerHead = h('div', { class: 'lab-row sps-lower-head' }, tableToggle, status, tableZoom.box);
+  const lower = h('div', { class: 'sps-lower' }, lowerHead, panelViewport);
   el.classList.add('sps-root');
   el.append(bar, mainBox, vsplit, lower);
   const isFull = () => el.classList.contains('sps-full');
@@ -128,6 +144,14 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       el.style.removeProperty('--sps-top-h');
       return;
     }
+    if (st.tableClosed) {
+      // Tabelle zu: Kette und Anlage bekommen die ganze Höhe, unten bleibt nur die Kopfzeile.
+      const top = Math.max(160, el.clientHeight - mainBox.offsetTop - lowerHead.offsetHeight - 10);
+      mainBox.style.height = `${top}px`;
+      lower.style.height = '';
+      el.style.setProperty('--sps-top-h', `${top}px`);
+      return;
+    }
     const k = Math.min(0.88, Math.max(0.12, Number(f) || VSPLIT0));
     const a = avail();
     const top = Math.round(a * k);
@@ -135,6 +159,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     lower.style.height = `${a - top}px`;
     el.style.setProperty('--sps-top-h', `${top}px`);
   }
+  paintTableToggle();
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => layoutFull()).observe(el);
   vsplit.addEventListener('pointerdown', (e) => {
     if (!isFull()) return;
@@ -690,6 +715,8 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       for (const x of st.io || []) if (x.kind === 'in' && x.contact === 'latch' && x.start) pressed[x.id] = true;
       if (wasRunning) start();
       else stop();
+      paintTableToggle();
+      layoutFull();
     },
     destroy: () => { clearInterval(timer); chainZoom.destroy(); tableZoom.destroy(); el.replaceChildren(); },
   };

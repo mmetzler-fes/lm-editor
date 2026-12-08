@@ -1230,7 +1230,8 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         if (it.look === 'hidden') { if (edit && !print) g += txt(x + w / 2, y - 0.15, `⊕ ${it.out || 'Erzeuger'}`, 0.3, '#2563eb'); break; }
         g += `<path d="M${r3(x)} ${r3(y)}h${r3(w)}l-0.3 ${r3(hh)}h${r3(-(w - 0.6))}z" fill="#dbeafe" stroke="#2563eb" stroke-width="0.05"/>`;
         g += txt(x + w / 2, y - 0.15, `⊕ ${it.manual ? (it.label || 'einlegen') : it.out || (it.every ? `${it.every} s` : 'Erzeuger')}`, 0.32, '#2563eb');
-        if (it.manual && world) g = `<g data-pcreate="${esc(it.id)}" style="cursor:pointer">${g}</g>`;
+        // Auch ohne Lauf markiert: Antippen sagt dann, dass erst ▶ Start nötig ist (sonst passierte gar nichts).
+        if (it.manual && !print) g = `<g data-pcreate="${esc(it.id)}"${world ? ' style="cursor:pointer"' : ''}>${g}</g>`;
         break;
       case 'tank':
         g += tankSvg(it, tankState(it, world), { on, inp, world, x, y, w, h: hh, txt });
@@ -1271,7 +1272,9 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
       : `<rect x="${it.x}" y="${it.y}" width="${w}" height="${hh}" fill="${c}" fill-opacity="0.35"/>`;
     g += `<circle cx="${r3(it.x + w / 2)}" cy="${r3(it.y - 0.3)}" r="0.22" fill="${c}"/>`;
     g += `<text x="${r3(it.x + w / 2 + 0.35)}" y="${r3(it.y - 0.2)}" font-size="0.34" ${FONT} fill="#334155">${esc(`${it.in || 'Sensor'}${it.material ? ` (${(PLANT_MATERIALS.find((m) => m[0] === it.material) || [])[1] || it.material})` : ''}${it.nc ? ' Ö' : ''}`)}</text>`;
-    o += `<g data-pit="${esc(it.id)}">${g}</g>`;
+    // Im Lauf liegt der Sensor über den Werkstücken: Finger und Maus greifen durch ihn hindurch das Werkstück
+    // (sonst ließ sich ein Werkstück auf dem Sensor nicht ziehen, am iPad scrollte die Seite).
+    o += `<g data-pit="${esc(it.id)}"${world && !edit ? ' pointer-events="none"' : ''}>${g}</g>`;
   }
   // Auswahl (beim Aufbauen): gestricheltes Rechteck um das Element
   // Auswahl (eine id oder mehrere): je Element ein gestrichelter Rahmen; Gruppen orange

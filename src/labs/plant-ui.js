@@ -774,6 +774,25 @@ export function mountPlant(host, ctx) {
 
   // ---------- Zeiger: Taster drücken, Elemente ziehen oder antippen ----------
   let drag = null;
+  // Finger auf einem Werkstück im Lauf: ziehen statt scrollen. touch-action wirkt an SVG-Teilen nicht überall
+  // (Chrome, Safari) – die Seite scrollte, das Ziehen brach nach der ersten Bewegung ab (iPad, Feedback 2026-12-08).
+  stage.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1 && e.cancelable && ctx.running() && world && e.target.closest?.('[data-body]')) e.preventDefault();
+  }, { passive: false });
+  /** Hinweis direkt an der Stelle (iPad: die Statuszeile liegt oft außer Sicht) und in der Statuszeile. */
+  let tip = null;
+  function tell(e, text) {
+    say(text);
+    tip?.remove();
+    const t = document.createElement('div');
+    t.className = 'plant-tip';
+    t.textContent = text;
+    t.style.left = `${Math.max(8, Math.min(window.innerWidth - 268, e.clientX - 130))}px`;
+    t.style.top = `${Math.max(8, e.clientY - 64)}px`;
+    document.body.appendChild(t);
+    tip = t;
+    setTimeout(() => { t.remove(); if (tip === t) tip = null; }, 3200);
+  }
   stage.addEventListener('pointerdown', (e) => {
     const svgEl = stage.querySelector('svg');
     if (pinch && touches.size < 2) pinch = null; // hängengebliebene Zwei-Finger-Geste
@@ -786,13 +805,15 @@ export function mountPlant(host, ctx) {
       const body = e.target.closest?.('[data-body]');
       if (cr || body) {
         e.preventDefault();
-        if (cr && !plantSpawn(plant(), world, cr.dataset.pcreate, vars)) say('Dort ist kein Platz – erst das Werkstück entnehmen.');
+        if (cr && !plantSpawn(plant(), world, cr.dataset.pcreate, vars)) tell(e, 'Dort liegt schon ein Werkstück – erst entnehmen (wegziehen) oder die Anlage arbeiten lassen.');
         if (body) startBodyDrag(e, body.dataset.body);
-        render();
+        // Beim Greifen nicht neu zeichnen: Das angetippte Element muss im Dokument bleiben, sonst erreicht der Touch
+        // die Anlage nicht mehr (kein preventDefault → die Seite scrollt, das Ziehen bricht ab).
+        else render();
         return;
       }
     }
-    if (!ctx.running() && !canEdit() && e.target.closest?.('[data-pcreate]')) { say('Werkstück einlegen geht im Lauf (▶ Start).'); return; }
+    if (!ctx.running() && !canEdit() && e.target.closest?.('[data-pcreate]')) { tell(e, 'Werkstück einlegen geht, wenn die Steuerung läuft (▶ Start).'); return; }
     const btn = e.target.closest?.('[data-pbtn]');
     if (btn && !canEdit()) {
       if (e.button === 2) return; // Rechtsklick: kein Tastendruck

@@ -883,6 +883,8 @@ const LIVE_BLOCK = '.ds-quiz-live, .py-block, .lab-live';
 const LAB_HANDLE = '.lab-live > .lab-bar';
 // Ein Labor im Blatt: Schreibwerkzeuge (außer dem Leuchtstift) zeichnen dort nicht, sie bedienen es.
 const LAB_LIVE = '.lab-live';
+/** Fenster mit eigenem Zoom in Laboren: zwei Finger zoomen dort das Fenster, ein Finger scrollt es. */
+const OWN_ZOOM = '.lab-live .lab-zoom-viewport, .lab-live .plant-stage';
 // Was der Stift auf einem Quiz greift, statt zu scrollen.
 const QUIZ_GRAB = 'input, textarea, select, button, a, label, [contenteditable="true"], canvas, .dnd-player-drag, .dnd-player-draggables, [draggable="true"]';
 const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-rich-edit, .ink-area-bar';
@@ -3907,7 +3909,8 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       { const [lx, ly] = toPage(e); state.lastAt = { page: p.i, x: lx, y: ly }; }
       // Labore (Simulationen) sind für Schreibwerkzeuge gesperrt: Stift, Textfeld, Formen … bedienen dort das Labor,
       // nur der Leuchtstift zeigt darüber (Feedback 2026-12-03 – Schrift auf einer Simulation brachte sie durcheinander).
-      if (p.paper && !['select', 'laser'].includes(state.tool) && e.target.closest?.(LAB_LIVE)) {
+      // Ein Finger in einem Fenster mit eigenem Zoom (Schrittkette, Tabelle, Anlage) gehört dem Fenster – bei jedem Werkzeug.
+      if (p.paper && e.target.closest?.(LAB_LIVE) && (!['select', 'laser'].includes(state.tool) || (e.pointerType === 'touch' && e.target.closest(OWN_ZOOM)))) {
         // Finger: der Browser scrollt (Fenster des Labors mit Bildlaufleisten, sonst die Seite) – wie auf einem Quiz.
         if (e.pointerType === 'touch' && fingerScrolls() && !touches.size) freeFingers.add(e.pointerId);
         return;
@@ -4798,8 +4801,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   // ist eine Stelle des Blatts (c), beim Loslassen kommt sie dorthin, wo sie gerade zu sehen ist.
   let pinch = null;
   let fingersMid = null; // Mitte der zwei Finger beim Aufsetzen – Safaris Geste nennt keine Stelle
+  // Beide Finger in einem Fenster mit eigenem Zoom (Labor: Schrittkette, Tabelle, Anlage): Das Fenster zoomt, nicht das
+  // Blatt (Feedback 2026-12-08: im Fenster der Schrittkette vergrößerte sich am iPad das ganze Blatt).
+  let ownZoom = false;
   const pinchStart = (e) => {
-    if (!scroller.contains(e.target) || state.editing) return;
+    if (!scroller.contains(e.target) || state.editing || ownZoom) return;
     const r = scroller.getBoundingClientRect();
     const mid = Number.isFinite(e.clientX) ? [e.clientX, e.clientY] : fingersMid || [r.left + r.width / 2, r.top + r.height / 2];
     const [x, y] = mid;
@@ -4837,6 +4843,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   };
   const touchStart = (e) => {
     if (e.touches.length === 2) { const t = twoOf(e); fingersMid = [t.x, t.y]; } else if (e.touches.length < 2) fingersMid = null;
+    if (e.touches.length === 2) {
+      const [a, b] = [e.touches[0].target, e.touches[1].target].map((x) => x?.closest?.(OWN_ZOOM));
+      ownZoom = !!a && a === b;
+    } else if (e.touches.length < 2) ownZoom = false;
+    if (ownZoom) return;
     if (safariGestures || e.touches.length !== 2 || !scroller.contains(e.target)) return;
     const t = twoOf(e);
     touchPinch = { d0: t.d };

@@ -647,6 +647,10 @@ export function mountPlant(host, ctx) {
     pan = null;
   }
   stage.addEventListener('pointerdown', (e) => {
+    // Kein Finger mehr auf dem Glas (erster Finger einer neuen Berührung, Stift, Maus): alte Finger vergessen. Kam ein
+    // Loslassen nicht an (iPad: Seite scrollte, Bild neu gezeichnet), galt sonst jeder neue Finger als zweiter –
+    // Tippen wurde zum Zoomen, und Taster, „Werkstück einlegen“ & Co. reagierten nicht mehr (Feedback 2026-12-08).
+    if (e.pointerType !== 'touch' || e.isPrimary) { touches.clear(); pinch = null; }
     if (e.pointerType !== 'touch') return;
     touches.set(e.pointerId, [e.clientX, e.clientY]);
     // Finger an der Bühne festhalten: Das Bild wird beim Zoomen neu gezeichnet, der Finger soll weiter ankommen
@@ -688,6 +692,7 @@ export function mountPlant(host, ctx) {
   };
   stage.addEventListener('pointerup', touchEnd);
   stage.addEventListener('pointercancel', touchEnd);
+  stage.addEventListener('lostpointercapture', (e) => { if (e.pointerType === 'touch') touchEnd(e); });
 
   // ---------- Werkstücke im Lauf: ziehen = verschieben, Kontextmenü (Rechtsklick, lange halten) = entnehmen ----------
   function bodyMenu(e, id) {
@@ -771,6 +776,7 @@ export function mountPlant(host, ctx) {
   let drag = null;
   stage.addEventListener('pointerdown', (e) => {
     const svgEl = stage.querySelector('svg');
+    if (pinch && touches.size < 2) pinch = null; // hängengebliebene Zwei-Finger-Geste
     if (!svgEl || pinch) return;
     // Mittlere Maustaste: Ausschnitt verschieben
     if (e.button === 1 && view.z > 1.001) { e.preventDefault(); pan = { x: e.clientX, y: e.clientY, sx: stage.scrollLeft, sy: stage.scrollTop, id: e.pointerId }; stage.setPointerCapture?.(e.pointerId); return; }
@@ -786,6 +792,7 @@ export function mountPlant(host, ctx) {
         return;
       }
     }
+    if (!ctx.running() && !canEdit() && e.target.closest?.('[data-pcreate]')) { say('Werkstück einlegen geht im Lauf (▶ Start).'); return; }
     const btn = e.target.closest?.('[data-pbtn]');
     if (btn && !canEdit()) {
       if (e.button === 2) return; // Rechtsklick: kein Tastendruck

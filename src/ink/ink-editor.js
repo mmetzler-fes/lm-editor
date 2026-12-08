@@ -3447,6 +3447,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   // ---------- Eingabe ----------
   let penDown = false;
   let penLiftAt = 0;
+  // Stift abgehoben – wo auch immer (Leiste, anderes Blatt, ein Labor, das sein Bild neu zeichnete). Kam das bisher
+  // nicht an der Seite an, blieb penDown stehen: jeder Finger galt als Handballen, Knöpfe reagierten nicht mehr (iPad).
+  const penLifted = (e) => { if (e.pointerType === 'pen' && penDown) { penDown = false; penLiftAt = Date.now(); } };
+  document.addEventListener('pointerup', penLifted, true);
+  document.addEventListener('pointercancel', penLifted, true);
 
   /** Schreibfeld an dieser Stelle: Karo-/Linien-Baustein des Dokuments oder ein selbst aufgezogenes Feld. */
   // ---------- Textflächen, freie Bilder und Einfügen ----------
@@ -3867,6 +3872,15 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
 
     p.el.addEventListener('pointerdown', (e) => {
       stopGlide();
+      // Erster Finger einer neuen Berührung (isPrimary): Es liegt kein anderer Finger mehr auf. Kam das Loslassen eines
+      // früheren nicht hier an (z. B. ein Labor zeichnete das Element unter dem Finger neu), galt sonst jeder neue
+      // Finger als zweiter – Scrollen statt Tippen, Taster und „Werkstück einlegen“ reagierten nicht mehr (iPad, 2026-12-08).
+      if (e.pointerType === 'touch' && e.isPrimary && touches.size) {
+        if (gesture && touches.has(gesture.id)) cancelGesture();
+        touches.clear();
+        freeFingers.clear();
+        pan = null;
+      }
       if (e.target.closest?.('.ink-area-bar')) return; // Leiste über dem Bereich bedient sich selbst
       clearArea();
       if (e.target.closest?.('.ink-shape-text-edit')) return; // Schreiben in einer Form
@@ -4864,6 +4878,8 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     document.removeEventListener('touchstart', holdStylus, true);
     document.removeEventListener('touchmove', holdStylus, true);
     document.removeEventListener('pointerdown', penSeen, true);
+    document.removeEventListener('pointerup', penLifted, true);
+    document.removeEventListener('pointercancel', penLifted, true);
     document.removeEventListener('pointermove', penSeen, true);
     document.removeEventListener('pointerup', penFocus, true);
     document.removeEventListener('focusout', pinSoon);

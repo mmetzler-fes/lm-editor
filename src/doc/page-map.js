@@ -8,6 +8,7 @@ import { renderDocSpecHtml, areaPagesLabel } from './docspec.js';
 
 export { areaPagesLabel };
 import { layoutSegments, collectBlocks, bodyPxOf, applyMeasuredStyles, afterBreakPxOf } from './page-layout.js';
+import { expandSpecIncludes } from './include.js';
 
 /**
  * Seitenkarte: { pages, breaks: [{ page, id, part, y, at, para? }], segments } – `at`: Lage des Wechsels im Baustein bzw. bei Text im Absatz `para`
@@ -21,6 +22,8 @@ export async function computePageMap(spec, page, { refs, showSolutions = false, 
   const bodyPx = bodyPxOf(measured);
   if (!bodyPx || !spec) return null;
   const own = page.width > page.height ? 'landscape' : 'portrait';
+  // Eingebundene Dokumente wie im Druck: ihre Bausteine an ihrer Stelle, in der anderen Ausrichtung als Bereich.
+  spec = expandSpecIncludes(spec, own);
   const turned = (spec.content || []).some((b) => b?.type === 'orientation' && areaOrientation(b) !== own);
   const html = renderDocSpecHtml(spec, { blockIds: true, showSolutions, ...(refs ? { refs } : {}) });
   const host = document.createElement('div');

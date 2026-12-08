@@ -23,7 +23,7 @@ import { linkPlan } from './pm-link.js';
 import { penSelects } from '../util/dom.js';
 import { BlockMarks, BlockSelection, groupTr, ungroupTr, markedBlocks } from './pm-block-marks.js';
 
-const ATOMS = ['image', 'group', 'formula', 'karo', 'spacer', 'pagebreak', 'toc', 'quiz', 'lab', 'rawBlock'];
+const ATOMS = ['image', 'group', 'formula', 'karo', 'spacer', 'pagebreak', 'toc', 'quiz', 'lab', 'include', 'rawBlock'];
 const BAR = [['up', '↑', 'Nach oben'], ['down', '↓', 'Nach unten'], ['dup', '⧉', 'Verdoppeln'], ['edit', '✏️', 'Bearbeiten'], ['del', '✕', 'Entfernen']];
 /**
  * Auswahl aus Absätzen und Listen gemischt (z. B. eingefügte Liste, deren erster Punkt zum Absatz
@@ -1263,6 +1263,17 @@ export function createPmEditor(element, spec, host = {}) {
     const tr = state.tr;
     const target = insertTarget && insertTarget.doc === state.doc ? insertTarget.pos : null;
     insertTarget = null;
+    // Nur in der obersten Ebene (Bereich, eingebundenes Dokument): hinter dem Baustein der obersten Ebene.
+    if (nodes.some((n) => n.type.spec.group === 'area')) {
+      const $f = state.selection.$from;
+      const top = target !== null && state.doc.resolve(target).depth === 0 ? target
+        : $f.depth >= 1 ? $f.after(1) : state.selection instanceof NodeSelection ? state.selection.to : state.doc.content.size;
+      tr.insert(top, nodes);
+      tr.setSelection(nodes[0].isAtom ? NodeSelection.create(tr.doc, top) : TextSelection.near(tr.doc.resolve(top + 1)));
+      view.dispatch(tr.scrollIntoView());
+      view.focus();
+      return;
+    }
     if (target !== null) {
       tr.insert(target, nodes);
       tr.setSelection(nodes[0].isAtom ? NodeSelection.create(tr.doc, target) : TextSelection.near(tr.doc.resolve(target + 1)));

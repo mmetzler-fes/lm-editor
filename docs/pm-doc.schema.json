@@ -70,6 +70,9 @@
           "$ref": "#/$defs/node_orientation"
         },
         {
+          "$ref": "#/$defs/node_include"
+        },
+        {
           "$ref": "#/$defs/node_table"
         },
         {
@@ -707,6 +710,32 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/node"
+          }
+        }
+      }
+    },
+    "node_include": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "include"
+        },
+        "attrs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {},
+            "topicId": {},
+            "title": {},
+            "blocks": {},
+            "sourceOrientation": {},
+            "changed": {},
+            "at": {},
+            "extra": {}
           }
         }
       }

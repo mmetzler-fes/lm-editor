@@ -85,6 +85,11 @@
 :is(.ds-pm-orientation, .docspec .ds-orientation) .ds-karo { max-width: 100%; }
 :is(.ds-pm-orientation-landscape, .docspec .ds-orientation-landscape) :is(.ds-image-full > img, .ds-group-full > .ds-group-box) { width: 100% !important; }
 .docspec .ds-orientation-landscape .ds-table:not([style*="width"]) { width: 100%; }
+/* ===== Eingebundenes Dokument (Baustein include): im Blatt nahtlos, im Modul-Editor mit Rand und Beschriftung ===== */
+.docspec .ds-include-head { display: none; }
+.ds-widget[data-pm-atom="include"] { border-left: 3px solid #93c5fd; padding-left: 8px; }
+.ds-widget[data-pm-atom="include"] > .ds-widget-label { color: #1d4ed8; }
+.ds-widget[data-pm-atom="include"] .ds-include[data-changed] { outline: 2px dashed #f59e0b; outline-offset: 2px; }
 /* Messblatt der Seitenrechnung (page-map.js): ohne Rahmen und Beschriftung – sie stehen nicht im Druck. */
 .lm-paper.lm-measure .docspec .ds-orientation { border: 0; padding: 0; margin: 0; box-shadow: none; width: auto; }
 .lm-paper.lm-measure .docspec .ds-orientation::before { content: none; }

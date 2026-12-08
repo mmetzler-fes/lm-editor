@@ -942,6 +942,8 @@ function blockToMd(n, prev, o) {
       return div('zeichenrahmen', rest, items === undefined ? '' : jsonFence(items));
     }
     case 'rawBlock': return div('roh', {}, jsonFence(n.attrs.block));
+    // Eingebundenes Dokument: am Stück als JSON (die Abschrift pflegt der Server, bearbeitet wird an der Quelle).
+    case 'include': return div('roh', {}, jsonFence({ type: 'include', ...Object.fromEntries(Object.entries(n.attrs || {}).filter(([, v]) => v !== null && v !== undefined)) }));
     default: return div(DIV_CLASS[n.type] || n.type, flat(n, o), blocksToMd(n.content, o));
   }
 }

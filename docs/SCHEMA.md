@@ -55,6 +55,7 @@ beim Einlesen ausgepackt: Überschrift, Text als Absatz, dann die Bausteine.
 | `box` | `box` | `id`, `title`, `shaded` | Blöcke |
 | `solution` | `solution` | `id`, `title` | Blöcke |
 | `orientation` (Gruppe `area`) | `orientation` | `id`, `orientation` (`landscape`, `portrait`) – Seiten im anderen Format; nur direkt im Dokument | Blöcke |
+| `include` (Gruppe `area`, am Stück) | `include` | `id`, `topicId`, `title`, `blocks` (Abschrift der Quelle, IDs mit Präfix), `sourceOrientation`, `changed`, `at` – eingebundenes Dokument eines anderen Lernthemas (src/doc/include.js); nur direkt im Dokument, nicht ineinander | – |
 | `columns`, `column` | `columns`, `column` | `id`; `width` bei `column` | `column` bzw. Blöcke |
 | `table` | `table` | `id`, `caption`, `widths`, `heights`, `lineWidth`, `lineStyle`, `lineColor`, `width`, `position`, `spaceBefore`, `spaceAfter`, `padding`, `align`, `valign`, `border` | `tableRow` |
 | `tableRow` | Zeile | `header` (Kopfzeile) | `tableCell` oder `tableHeader` |

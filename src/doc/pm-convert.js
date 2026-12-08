@@ -219,7 +219,7 @@ function tableNode(b) {
   return node('table', attrsOf('table', b, ['header', 'rows']), rows);
 }
 
-const ATOMS = ['image', 'group', 'formula', 'karo', 'spacer', 'pagebreak', 'toc', 'quiz', 'lab'];
+const ATOMS = ['image', 'group', 'formula', 'karo', 'spacer', 'pagebreak', 'toc', 'quiz', 'lab', 'include'];
 
 function blockToPm(b) {
   if (isText(b)) return paragraphNodes(b);

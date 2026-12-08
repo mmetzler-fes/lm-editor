@@ -11,7 +11,7 @@
 // `n_S` mit tiefgestelltem S, Lösungen zunächst ausgeblendet.
 
 export const DOC_BLOCK_TYPES = ['section', 'task', 'subtask', 'heading', 'text', 'list', 'code', 'image', 'group', 'table',
-  'formula', 'note', 'solution', 'box', 'karo', 'spacer', 'pagebreak', 'quiz', 'columns', 'column', 'lab', 'toc', 'orientation'];
+  'formula', 'note', 'solution', 'box', 'karo', 'spacer', 'pagebreak', 'quiz', 'columns', 'column', 'lab', 'toc', 'orientation', 'include'];
 
 /** Bereich hoch/quer (`orientation`): eigene Seiten im anderen Format, gleiche Kopf-/Fußzeile – nur in der obersten Ebene. */
 export const ORIENTATIONS = ['landscape', 'portrait'];
@@ -25,7 +25,7 @@ export function areaPagesLabel(map, id) {
 
 
 const HEADING_TYPES = ['section', 'task', 'subtask'];
-const WITH_BLOCKS = ['section', 'task', 'subtask', 'solution', 'box', 'columns', 'column', 'orientation'];
+const WITH_BLOCKS = ['section', 'task', 'subtask', 'solution', 'box', 'columns', 'column', 'orientation', 'include'];
 const ALIGNS = ['left', 'center', 'right', 'justify'];
 // Absätze: Einzug in cm (1–6), Zeilenabstand; Listen: Zeichen bzw. Nummerierung.
 export const LINE_HEIGHTS = [1, 1.15, 1.5, 2];
@@ -327,8 +327,15 @@ function checkBlock(block, path, errors, inSolution, parent = '') {
     case 'orientation':
       need(ORIENTATIONS.includes(block.orientation), 'orientation: "landscape" (quer) oder "portrait" (hoch).');
       need(Array.isArray(block.blocks), 'blocks: Liste der Bausteine des Bereichs fehlt.');
-      need(parent === '' && !inSolution, 'Ein Hoch-/Querformat-Bereich steht nur in der obersten Ebene des Dokuments.');
+      need((parent === '' || parent === 'include') && !inSolution, 'Ein Hoch-/Querformat-Bereich steht nur in der obersten Ebene des Dokuments.');
       if (Array.isArray(block.blocks)) need(!block.blocks.some((b) => b && typeof b === 'object' && b.type === 'orientation'), 'Bereiche lassen sich nicht ineinander setzen.');
+      break;
+    case 'include':
+      // Eingebundenes Dokument (include.js): Abschrift der Quelle in blocks – nur oben, nicht ineinander.
+      need(typeof block.topicId === 'string' && block.topicId.length > 0, 'topicId: Lernthema, dessen Dokument eingebunden wird.');
+      need(Array.isArray(block.blocks), 'blocks: Abschrift des eingebundenen Dokuments fehlt.');
+      need(parent === '' && !inSolution, 'Ein eingebundenes Dokument steht nur in der obersten Ebene.');
+      if (Array.isArray(block.blocks)) need(!block.blocks.some((b) => b && typeof b === 'object' && b.type === 'include'), 'Eingebundene Dokumente lassen sich nicht ineinander setzen (nur eine Ebene).');
       break;
     case 'columns':
       // Nebeneinander: 2–4 Spalten (type: column), je mit eigenen Bausteinen.
@@ -1444,6 +1451,9 @@ function renderBlockHtml(block, ctx) {
       }).join('')}</div>`;
     case 'column':
       return renderBlocksHtml(block.blocks, ctx);
+    case 'include':
+      // Nahtlos im Blatt; die Beschriftung (🔗 Titel) zeigen nur Editoren (paper.css: .ds-include-head).
+      return `<div class="ds-include" data-topic="${esc(block.topicId || '')}"${block.changed ? ' data-changed="1"' : ''}><div class="ds-include-head" aria-hidden="true">🔗 ${esc(block.title || 'Eingebundenes Dokument')}${block.changed ? ' · Quelle geändert' : ''}</div>${renderBlocksHtml(block.blocks, ctx)}</div>`;
     case 'orientation':
       return `<div class="ds-orientation ds-orientation-${block.orientation === 'portrait' ? 'portrait' : 'landscape'}" data-orientation="${block.orientation === 'portrait' ? 'portrait' : 'landscape'}">${renderBlocksHtml(block.blocks, ctx)}</div>`;
     case 'box': {

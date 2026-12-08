@@ -37,6 +37,8 @@ export const PM_NODES = {
   column: { content: 'block*', attrs: ['id', 'width'] },
   // Seiten im anderen Format (Querformat-/Hochformat-Bereich), gleiche Kopf-/Fußzeile.
   orientation: { group: 'area', content: 'block*', attrs: ['id', 'orientation'] },
+  // Eingebundenes Dokument (include.js): am Stück, Abschrift der Quelle in `blocks` – nur in der obersten Ebene.
+  include: { group: 'area', atom: true, attrs: ['id', 'topicId', 'title', 'blocks', 'sourceOrientation', 'changed', 'at'] },
 
   table: {
     group: 'block', content: 'tableRow+',

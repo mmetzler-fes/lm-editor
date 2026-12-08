@@ -607,8 +607,15 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
   let fitLater = null;     // Werkzeugleiste einpassen (fitToolbar, weiter unten)
   let fitSubLater = null;  // Einstellungsleiste einpassen (fitSubbar)
   let penSaved = '';
+  // Labore im Blatt: Aufbauen (Anlage: Teile ziehen) nur mit dem Pfeil, sonst nur bedienen (plant-ui.js fragt hier).
+  overlay._labBuild = () => state.tool === 'select';
+  let labBuildPainted = null;
   const paintToolbar = () => {
     overlay.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === state.tool));
+    if (labBuildPainted !== overlay._labBuild()) {
+      labBuildPainted = overlay._labBuild();
+      overlay.querySelectorAll('.plant-host').forEach((x) => x.dispatchEvent(new Event('lab-refresh')));
+    }
     {
       // Stift merken (Werkzeug nur Pfeil, Stift, Marker – Radierer, Formen & Co. nicht).
       const prev = storedPen();
@@ -3893,7 +3900,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       { const [lx, ly] = toPage(e); state.lastAt = { page: p.i, x: lx, y: ly }; }
       // Labore (Simulationen) sind für Schreibwerkzeuge gesperrt: Stift, Textfeld, Formen … bedienen dort das Labor,
       // nur der Leuchtstift zeigt darüber (Feedback 2026-12-03 – Schrift auf einer Simulation brachte sie durcheinander).
-      if (p.paper && !['select', 'laser'].includes(state.tool) && e.target.closest?.(LAB_LIVE)) return;
+      if (p.paper && !['select', 'laser'].includes(state.tool) && e.target.closest?.(LAB_LIVE)) {
+        // Finger: der Browser scrollt (Fenster des Labors mit Bildlaufleisten, sonst die Seite) – wie auf einem Quiz.
+        if (e.pointerType === 'touch' && fingerScrolls() && !touches.size) freeFingers.add(e.pointerId);
+        return;
+      }
       const onQuiz = p.paper && !!e.target.closest?.(LIVE_BLOCK);
       // Ein Finger auf einem Quiz bedient es immer – zeichnen geht dort mit Stift oder Maus.
       if (onQuiz && e.pointerType === 'touch' && !touches.size) {

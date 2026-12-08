@@ -66,22 +66,27 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
 
   const bar = h('div', { class: 'lab-row lab-tools sps-run' });
   const canvas = h('div', { class: 'lab-canvas sps-canvas', title: 'Schritt antippen: unten bearbeiten' });
+  // Drei Fenster mit eigenem Zoom und Bildlaufleisten: Kette, Anlage (plant-ui.js), Tabelle.
   const canvasViewport = h('div', { class: 'sps-chain-viewport' }, canvas);
-  const chainZoom = mountZoomViewport(canvasViewport, canvas);
+  const chainZoom = mountZoomViewport(canvasViewport, canvas, { fit: 'contain', what: 'Schrittkette' });
   const plantHost = h('div', { class: 'plant-host' });
   const status = h('div', { class: 'sps-status' });
   const panel = h('div', { class: 'lab-panel' });
-  const chainBar = h('div', { class: 'lab-row sps-chains' });
+  const panelViewport = h('div', { class: 'sps-table-viewport' }, panel);
+  const tableZoom = mountZoomViewport(panelViewport, panel, { what: 'Tabelle' });
+  const chainBar = h('div', { class: 'sps-chains' });
+  // Kopf der Kette: Reiter der Ketten (falls mehrere) und rechts der Zoom – wie die Leiste der Anlage
+  const chainPane = h('div', { class: 'sps-chain-pane' }, h('div', { class: 'lab-row sps-chain-head' }, chainBar, chainZoom.box), canvasViewport);
   // Vollbild: oben Kette und Anlage, unten Statuszeile und Tabelle (scrollt); die waagrechte Trennlinie lässt
   // sich ziehen – st.vsplit = Anteil oben (gespeichert, Doppelklick = Standard). Wie im SPS-Labor Pro.
   const VSPLIT0 = 0.62;
   // Kette | Anlage: im Vollbild senkrechte Trennlinie zum Ziehen – st.hsplit = Anteil der Kette (gespeichert, Doppelklick = Standard).
   const HSPLIT0 = 0.34;
   const hsplit = h('div', { class: 'pro-split sps-hsplit', role: 'separator', 'aria-orientation': 'vertical', title: 'Ziehen: Kette und Anlage breiter/schmaler – Doppelklick: Standard' });
-  const mainBox = h('div', { class: 'sps-main' }, canvasViewport, hsplit, plantHost);
+  const mainBox = h('div', { class: 'sps-main' }, chainPane, hsplit, plantHost);
   const applyHsplit = (f = st.hsplit) => {
     const k = Math.min(0.8, Math.max(0.15, Number(f) || HSPLIT0));
-    canvas.style.flexBasis = isFull() ? `${Math.round(k * 1000) / 10}%` : '';
+    chainPane.style.flexBasis = isFull() ? `${Math.round(k * 1000) / 10}%` : '';
   };
   hsplit.addEventListener('pointerdown', (e) => {
     if (!isFull()) return;
@@ -109,9 +114,9 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   });
   hsplit.addEventListener('dblclick', () => { delete st.hsplit; applyHsplit(); onChange(canon()); });
   const vsplit = h('div', { class: 'pro-vsplit sps-vsplit', role: 'separator', 'aria-orientation': 'horizontal', title: 'Ziehen: oben Kette und Anlage, unten Tabelle größer/kleiner – Doppelklick: Standard' });
-  const lower = h('div', { class: 'sps-lower' }, status, panel);
+  const lower = h('div', { class: 'sps-lower' }, h('div', { class: 'lab-row sps-lower-head' }, status, tableZoom.box), panelViewport);
   el.classList.add('sps-root');
-  el.append(bar, chainBar, mainBox, vsplit, lower);
+  el.append(bar, mainBox, vsplit, lower);
   const isFull = () => el.classList.contains('sps-full');
   /** Höhe für beide Bereiche im Vollbild (ohne Leisten, Trennlinie, Rand). */
   const avail = () => Math.max(160, el.clientHeight - mainBox.offsetTop - vsplit.offsetHeight - 10);
@@ -686,6 +691,6 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       if (wasRunning) start();
       else stop();
     },
-    destroy: () => { clearInterval(timer); chainZoom.destroy(); el.replaceChildren(); },
+    destroy: () => { clearInterval(timer); chainZoom.destroy(); tableZoom.destroy(); el.replaceChildren(); },
   };
 }

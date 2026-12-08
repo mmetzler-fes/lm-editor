@@ -8,7 +8,7 @@ import { folderOptions } from './plant-library.js';
 import { mountPlantLibrary, plantStore, builtinEntries, pickPlcFiles, plcEntry, readAs, loadImg, toPng } from './plant-library-ui.js';
 import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize } from './plant-core.js';
 import { spsWalk, spsIsStep, spsInsertIo, spsNextAddr } from './lab-core.js';
-import { h, field, svgPoint } from './labs.js';
+import { h, field, svgPoint, zoomScrollOffset } from './labs.js';
 
 const PALETTE = [
   ['button', '🔘 Taster', 'Taster oder Schalter – Schließer, Öffner oder rastend (Kontaktart in der Zuordnungstabelle), wahlweise beleuchtet'],
@@ -75,7 +75,14 @@ const NEW = {
 export function mountPlant(host, ctx) {
   const { getSt, changed, pressed, ioByName, openPop, closePop, teacher, say, uid } = ctx;
   const plant = () => getSt().plant;
-  const canEdit = () => !ctx.running() && (teacher || !plant()?.locked);
+  // Stift-Editor: Aufbauen (Elemente ziehen, antippen → Eigenschaften) nur mit dem Pfeil – mit Stift, Marker & Co.
+  // wird die Anlage nur bedient, ein Finger scrollt die Seite (Klassenarbeit am iPad, Feedback 2026-12-07).
+  // Im Vollbild hängt das Labor an der Seite: dann über den Platzhalter im Blatt nachsehen.
+  const operateOnly = () => {
+    const o = (placeholder?.parentNode || host).closest?.('.ink-overlay');
+    return typeof o?._labBuild === 'function' && !o._labBuild();
+  };
+  const canEdit = () => !ctx.running() && (teacher || !plant()?.locked) && !operateOnly();
   let world = null;
   let vars = {};
   let sel = null;       // gewähltes Element (id) – oder mehrere (Array) bei Strg-Klick bzw. Gruppe
@@ -91,65 +98,89 @@ export function mountPlant(host, ctx) {
   const bar = h('div', { class: 'lab-row plant-bar' });
   const stage = h('div', { class: 'plant-stage' });
   host.append(bar, stage);
+  // Werkzeug im Stift-Editor gewechselt: Leiste und Bild neu (Aufbauen an/aus)
+  host.addEventListener('lab-refresh', () => { if (plant()) render(); else renderBar(); });
 
   // ---------- Zeichnen (plantSvg in plant-core.js – dasselbe Bild wie im Druck) ----------
   function svg() {
-    const out = plantSvg(plant(), { world, vars, io: getSt().io || [], pressed, edit: canEdit(), sel, cls: true });
-    const v = viewBox();
-    return v ? out.replace(/viewBox="[^"]*"/, `viewBox="${v}"`) : out;
+    return plantSvg(plant(), { world, vars, io: getSt().io || [], pressed, edit: canEdit(), sel, cls: true });
   }
 
-  // ---------- Zoom und Ausschnitt (nur Ansicht: nicht im Dokument, nicht im Druck) ----------
-  // view.z: Vergrößerung (1 = ganze Anlage), view.cx/cy: Mitte des Ausschnitts in Einheiten der Anlage.
+  // ---------- Zoom (nur Ansicht: nicht im Dokument, nicht im Druck) ----------
+  // view.z: Vergrößerung (1 = ganze Anlage eingepasst). Vergrößert wird das Bild selbst größer, die Bühne
+  // scrollt (Bildlaufleisten; auf freier Fläche ziehen bzw. zwei Finger verschieben den Ausschnitt).
   const ZMIN = 1;
   const ZMAX = 8;
-  const view = { z: 1, cx: 0, cy: 0 };
-  const size = () => { const p = plant(); return [p?.w || 24, p?.h || 12]; };
-  function clampView() {
-    const [W, H] = size();
-    view.z = Math.max(ZMIN, Math.min(ZMAX, view.z));
-    const vw = W / view.z;
-    const vh = H / view.z;
-    view.cx = Math.max(vw / 2, Math.min(W - vw / 2, view.cx || W / 2));
-    view.cy = Math.max(vh / 2, Math.min(H - vh / 2, view.cy || H / 2));
+  const view = { z: 1 };
+  let base = null; // Größe des eingepassten Bilds (Layoutpixel), gemessen bei 100 %
+  /** Verkleinertes Blatt (Stift-Editor: transform): Bildschirm- in Layoutpixel. */
+  const pxScale = () => { const r = stage.getBoundingClientRect(); return (r.width / (stage.offsetWidth || r.width || 1)) || 1; };
+  /** Eingepasste Größe messen (Bild kurz ohne Zoom). */
+  function measure() {
+    const svgEl = stage.querySelector('svg');
+    if (!svgEl) return null;
+    const keep = [stage.scrollLeft, stage.scrollTop];
+    stage.classList.remove('plant-zoomed');
+    stage.style.height = '';
+    svgEl.style.width = '';
+    svgEl.style.height = '';
+    const m = { w: svgEl.clientWidth || svgEl.getBoundingClientRect().width / pxScale(), h: svgEl.clientHeight || svgEl.getBoundingClientRect().height / pxScale() };
+    applySize();
+    [stage.scrollLeft, stage.scrollTop] = keep;
+    return m.w > 0 && m.h > 0 ? m : null;
   }
-  /** viewBox des Ausschnitts – oder null (ganze Anlage). */
-  function viewBox() {
-    if (view.z <= 1.001) return null;
-    clampView();
-    const [W, H] = size();
-    const vw = W / view.z;
-    const vh = H / view.z;
-    const r = (x) => Math.round(x * 1000) / 1000;
-    return `${r(view.cx - vw / 2)} ${r(view.cy - vh / 2)} ${r(vw)} ${r(vh)}`;
+  /** Größe des Bilds nach dem Zoom (nach jedem Neuzeichnen). */
+  function applySize() {
+    const svgEl = stage.querySelector('svg');
+    const zoomed = view.z > 1.001 && !!base;
+    stage.classList.toggle('plant-zoomed', zoomed);
+    // Im Blatt behält die Bühne die Höhe des eingepassten Bilds (im Vollbild gibt sie das Fenster vor)
+    stage.style.height = zoomed && !(isFull() && ctx.fullEl?.classList.contains('sps-root')) ? `${Math.ceil(base.h) + 2}px` : '';
+    if (!svgEl) return;
+    svgEl.style.width = zoomed ? `${base.w * view.z}px` : '';
+    svgEl.style.height = zoomed ? `${base.h * view.z}px` : '';
   }
-  /** Zoomen um den Punkt (px, py) der Anlage (Standard: Mitte des Ausschnitts) – er bleibt, wo er ist. */
-  function zoomTo(z, px, py) {
-    const [W, H] = size();
-    if (view.z <= 1.001) { view.cx = W / 2; view.cy = H / 2; }
+  /** Zoomen um den Bildschirmpunkt (cx, cy) – sonst um die Mitte der Bühne; er bleibt, wo er ist. */
+  function zoomTo(z, cx, cy) {
     const old = view.z;
     const next = Math.max(ZMIN, Math.min(ZMAX, z));
-    if (px !== undefined) {
-      view.cx = px - ((px - view.cx) * old) / next;
-      view.cy = py - ((py - view.cy) * old) / next;
-    }
+    if (Math.abs(next - old) < 1e-4) return;
+    if (old <= 1.001 || !base) base = measure();
+    if (!base) return;
+    const r = stage.getBoundingClientRect();
+    const k = pxScale();
+    const x = cx === undefined ? stage.clientWidth / 2 : (cx - r.left) / k;
+    const y = cy === undefined ? stage.clientHeight / 2 : (cy - r.top) / k;
+    const left = zoomScrollOffset(stage.scrollLeft, x, old, next);
+    const top = zoomScrollOffset(stage.scrollTop, y, old, next);
     view.z = next;
-    clampView();
-    paintStage();
+    applySize();
+    stage.scrollLeft = Math.max(0, left);
+    stage.scrollTop = Math.max(0, top);
     renderZoom();
   }
-  const fit = () => { view.z = 1; paintStage(); renderZoom(); };
+  const fit = () => { view.z = 1; applySize(); stage.scrollLeft = 0; stage.scrollTop = 0; renderZoom(); };
   function paintStage() {
     if (!plant()) return;
+    const keep = [stage.scrollLeft, stage.scrollTop];
     stage.innerHTML = svg();
-    stage.classList.toggle('plant-zoomed', view.z > 1.001);
+    applySize();
+    if (view.z > 1.001) [stage.scrollLeft, stage.scrollTop] = keep;
   }
+  // Fenster ändert die Breite (Vollbild, Trennlinie, Drehen): eingepasste Größe neu messen
+  let lastW = 0;
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => {
+    const w = host.clientWidth;
+    if (Math.abs(w - lastW) < 1) return;
+    lastW = w;
+    if (view.z > 1.001) { base = measure() || base; applySize(); }
+  }).observe(host);
   // Knöpfe (in der Anlagenleiste, auch im Lauf und für Schüler)
-  const zoomBox = h('span', { class: 'plant-zoom' });
+  const zoomBox = h('span', { class: 'lab-zoom plant-zoom' });
   function renderZoom() {
     zoomBox.replaceChildren(
       h('button', { type: 'button', class: 'lab-mini', title: 'Verkleinern (Strg + Mausrad)', disabled: view.z <= 1.001, onclick: () => zoomTo(view.z / 1.25) }, '−'),
-      h('button', { type: 'button', class: 'lab-mini plant-zoom-pct', title: 'Ganze Anlage zeigen (Einpassen)', onclick: fit }, `${Math.round(view.z * 100)} %`),
+      h('button', { type: 'button', class: 'lab-mini lab-zoom-pct', title: 'Ganze Anlage zeigen (Einpassen)', onclick: fit }, `${Math.round(view.z * 100)} %`),
       h('button', { type: 'button', class: 'lab-mini', title: 'Vergrößern (Strg + Mausrad, zwei Finger auseinander) – Ausschnitt verschieben: auf freier Fläche ziehen bzw. mit zwei Fingern', disabled: view.z >= ZMAX, onclick: () => zoomTo(view.z * 1.25) }, '+'));
   }
   /** ⛶ Vollbild – steht in der Leiste mit ▶ Start des Labors (der Gastgeber holt ihn mit fullButton()). */
@@ -597,24 +628,23 @@ export function mountPlant(host, ctx) {
   // ---------- Zoomen mit Strg + Mausrad, zwei Fingern; Ausschnitt verschieben ----------
   stage.addEventListener('wheel', (e) => {
     if (!e.ctrlKey && !e.metaKey) return; // ohne Strg: Seite scrollt wie gewohnt
-    const svgEl = stage.querySelector('svg');
-    if (!svgEl) return;
+    if (!stage.querySelector('svg')) return;
     e.preventDefault();
-    const [px, py] = svgPoint(svgEl, e);
-    zoomTo(view.z * Math.exp(-e.deltaY * 0.0025), px, py);
+    zoomTo(view.z * Math.exp(-e.deltaY * 0.0025), e.clientX, e.clientY);
   }, { passive: false });
   const touches = new Map(); // pointerId → [clientX, clientY] (Finger)
   let pinch = null; // zwei Finger: Abstand, Mitte, Zoom und Punkt der Anlage beim Aufsetzen
   let pan = null; // Ausschnitt mit Maus/Stift/einem Finger auf freier Fläche verschieben
-  const unitsPerPx = () => { const r = stage.querySelector('svg')?.getBoundingClientRect(); const [W] = size(); return r?.width ? (W / view.z) / r.width : 0; };
   function pinchStart() {
     const [a, b] = [...touches.values()];
-    const svgEl = stage.querySelector('svg');
-    if (!svgEl) return;
-    const [W, H] = size();
-    if (view.z <= 1.001) { view.cx = W / 2; view.cy = H / 2; }
+    if (!stage.querySelector('svg')) return;
+    if (view.z <= 1.001 || !base) base = measure();
+    if (!base) return;
     const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mid, z: view.z, pt: svgPoint(svgEl, { clientX: mid[0], clientY: mid[1] }), cx: view.cx, cy: view.cy };
+    const r = stage.getBoundingClientRect();
+    const k = pxScale();
+    // Punkt des Bilds (bei 100 %) unter der Fingermitte
+    pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, z: view.z, px: (stage.scrollLeft + (mid[0] - r.left) / k) / view.z, py: (stage.scrollTop + (mid[1] - r.top) / k) / view.z };
     if (drag?.moved) changed();
     drag = null; // zweiter Finger: kein Ziehen eines Elements
     pan = null;
@@ -632,29 +662,22 @@ export function mountPlant(host, ctx) {
       const [a, b] = [...touches.values()];
       const d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
       const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      const z = Math.max(ZMIN, Math.min(ZMAX, (pinch.z * d) / pinch.d));
-      // Punkt unter der Fingermitte bleibt, dann folgt der Ausschnitt der Bewegung der Mitte
-      view.cx = pinch.pt[0] - ((pinch.pt[0] - pinch.cx) * pinch.z) / z;
-      view.cy = pinch.pt[1] - ((pinch.pt[1] - pinch.cy) * pinch.z) / z;
-      view.z = z;
-      const r = stage.querySelector('svg')?.getBoundingClientRect();
-      const [W] = size();
-      const k = r?.width ? (W / z) / r.width : 0;
-      view.cx -= (mid[0] - pinch.mid[0]) * k;
-      view.cy -= (mid[1] - pinch.mid[1]) * k;
-      clampView();
-      paintStage();
+      view.z = Math.max(ZMIN, Math.min(ZMAX, (pinch.z * d) / pinch.d));
+      applySize();
+      // Punkt unter der Fingermitte bleibt – auch wenn die Finger dabei wandern
+      const r = stage.getBoundingClientRect();
+      const k = pxScale();
+      stage.scrollLeft = Math.max(0, pinch.px * view.z - (mid[0] - r.left) / k);
+      stage.scrollTop = Math.max(0, pinch.py * view.z - (mid[1] - r.top) / k);
       renderZoom();
       e.preventDefault();
       return;
     }
     if (pan) {
-      const k = unitsPerPx();
-      view.cx = pan.cx - (e.clientX - pan.x) * k;
-      view.cy = pan.cy - (e.clientY - pan.y) * k;
+      const k = pxScale();
+      stage.scrollLeft = pan.sx - (e.clientX - pan.x) / k;
+      stage.scrollTop = pan.sy - (e.clientY - pan.y) / k;
       if (Math.hypot(e.clientX - pan.x, e.clientY - pan.y) > 4) pan.moved = true;
-      clampView();
-      paintStage();
     }
   });
   const touchEnd = (e) => {
@@ -753,7 +776,7 @@ export function mountPlant(host, ctx) {
     const svgEl = stage.querySelector('svg');
     if (!svgEl || pinch) return;
     // Mittlere Maustaste: Ausschnitt verschieben
-    if (e.button === 1 && view.z > 1.001) { e.preventDefault(); pan = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, id: e.pointerId }; stage.setPointerCapture?.(e.pointerId); return; }
+    if (e.button === 1 && view.z > 1.001) { e.preventDefault(); pan = { x: e.clientX, y: e.clientY, sx: stage.scrollLeft, sy: stage.scrollTop, id: e.pointerId }; stage.setPointerCapture?.(e.pointerId); return; }
     // Im Lauf: Werkstück einlegen (Erzeuger) oder entnehmen
     if (ctx.running() && world) {
       const cr = e.target.closest?.('[data-pcreate]');
@@ -803,7 +826,7 @@ export function mountPlant(host, ctx) {
     const g = canEdit() ? e.target.closest?.('[data-pit]') : null;
     if (!g) {
       // Freie Fläche: vergrößert → Ausschnitt verschieben; sonst (Aufbauen) Auswahl aufheben
-      if (view.z > 1.001) { pan = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, id: e.pointerId }; stage.setPointerCapture?.(e.pointerId); e.preventDefault(); return; }
+      if (view.z > 1.001) { pan = { x: e.clientX, y: e.clientY, sx: stage.scrollLeft, sy: stage.scrollTop, id: e.pointerId }; stage.setPointerCapture?.(e.pointerId); e.preventDefault(); return; }
       if (canEdit()) { sel = null; render(); }
       return;
     }

@@ -20,6 +20,7 @@ export const LABS = [
   { name: 'logik', label: 'Logikschaltung', icon: '&', what: 'Gatter verbinden, Eingänge schalten, Wahrheitstabelle' },
   { name: 'sps', label: 'SPS-Labor', icon: '⏭', what: 'Ablaufkette (IEC 61131-3) mit Zuordnungstabelle erstellen und simulieren' },
   { name: 'spspro', label: 'SPS-Labor Pro', icon: '🧩', what: 'Bausteine OB1, FB, FC, DB in SCL und FUP mit Anlage und HMI simulieren' },
+  { name: 'sql', label: 'SQL-Labor', icon: '🗄', what: 'SQL-Abfragen an einer vorgegebenen Datenbank üben (MySQL-nah)', group: 'it' },
 ];
 export const LAB_NAMES = LABS.map((l) => l.name);
 export const LAB_MAX_JSON = 200000;
@@ -1874,7 +1875,7 @@ export function spsSvg(state, { active = [], vars = {}, edit = false } = {}) {
 
 // ==================== Vorgabe + Schülerstand, Prüfen, Zeichnen ====================
 
-const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }) };
+const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }), sql: sqlDefault };
 /** Listen, deren Einträge die Lehrkraft einzeln mit locked: true festlegen kann. */
 const LOCKABLE = { zeiger: ['items'], bode: ['params', 'curves'], ortskurve: ['params', 'curves'], logik: ['parts', 'wires'], sps: ['io', 'steps'], spspro: ['io', 'blocks'] };
 
@@ -1887,6 +1888,8 @@ export function labMerge(name, preset, state) {
   const base = preset && typeof preset === 'object' && Object.keys(preset).length ? preset : labDefault(name);
   if (!state || typeof state !== 'object') return JSON.parse(JSON.stringify(base));
   const out = { ...JSON.parse(JSON.stringify(base)), ...JSON.parse(JSON.stringify(state)) };
+  // SQL-Labor: Datenbank und Rechte bestimmt immer die Vorgabe.
+  if (name === 'sql') for (const k of ['db', 'script', 'dbLabel', 'schema', 'allowWrite']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
   for (const key of LOCKABLE[name] || []) {
     const fixed = (Array.isArray(base[key]) ? base[key] : []).filter((x) => x && x.locked);
     if (name === 'logik' && key === 'wires' && base.lockAll) {
@@ -1968,6 +1971,12 @@ export function labValidate(block) {
       if ((block.lab === 'sps' || block.lab === 'spspro') && p.plant !== undefined && (!p.plant || typeof p.plant !== 'object' || !Array.isArray(p.plant.items) || p.plant.items.length > 200)) {
         errors.push('preset.plant: { w, h, items: [...] } mit höchstens 200 Elementen.');
       }
+      if (block.lab === 'sql') {
+        if (p.db !== undefined && !SQL_DB_NAMES.includes(p.db)) errors.push(`preset.db: eine von ${SQL_DB_NAMES.join(', ')} – oder eigenes Skript in preset.script.`);
+        if (p.script !== undefined && typeof p.script !== 'string') errors.push('preset.script: MySQL-Skript (CREATE TABLE … ; INSERT INTO …) als Text.');
+        if (p.allowWrite !== undefined && typeof p.allowWrite !== 'boolean') errors.push('preset.allowWrite: true oder false.');
+        if (p.query !== undefined && typeof p.query !== 'string') errors.push('preset.query: SQL-Befehl als Text.');
+      }
       if (block.lab === 'logik' && Array.isArray(p.parts)) {
         for (const part of p.parts) if (!LOGIK_TYPES[part?.type]) { errors.push(`preset.parts: unbekannter Typ „${part?.type}“ (${Object.keys(LOGIK_TYPES).join(', ')}).`); break; }
       }
@@ -2012,6 +2021,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'logik': return logikSvg(st, opts);
       case 'sps': return st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts);
       case 'spspro': return proSvg(st, opts);
+      case 'sql': return sqlSvg(st, opts);
       default: return '';
     }
   } catch (e) {
@@ -2103,4 +2113,101 @@ function proSvg(st, opts = {}) {
 export function labSvgWidthCm(svg) {
   const m = /width="([\d.]+)cm"/.exec(String(svg || ''));
   return m ? Number(m[1]) : 16;
+}
+
+// ==================== SQL-Labor: Druckbild ====================
+//
+// Rechnen geht nur im Browser (sql.js, sql-core.js); gedruckt wird, was das Labor im Stand mitführt:
+// den Aufbau der Datenbank (schema), den Befehl (query) und das letzte Ergebnis (result).
+
+/** Mitgelieferte Datenbanken (src/labs/sql-db/<name>.sql). */
+export const SQL_DATABASES = [
+  { name: 'fahrschule_1', label: 'Fahrschule (1 Tabelle)' },
+  { name: 'fahrschule_3', label: 'Fahrschule (3 Tabellen)' },
+  { name: 'fahrschule_5', label: 'Fahrschule (5 Tabellen)' },
+  { name: 'fahrradvermietung_1', label: 'Fahrradvermietung (1 Tabelle)' },
+  { name: 'fahrradvermietung_4', label: 'Fahrradvermietung (4 Tabellen)' },
+  { name: 'fahrradvermietung_7', label: 'Fahrradvermietung (7 Tabellen, mit allen Orten)' },
+  { name: 'kino_1', label: 'Kino (1 Tabelle)' },
+  { name: 'musikschule_4', label: 'Musikschule (4 Tabellen)' },
+];
+export const SQL_DB_NAMES = SQL_DATABASES.map((d) => d.name);
+
+function sqlDefault() {
+  return { db: 'fahrschule_5', allowWrite: false, query: '' };
+}
+
+const MONO = 'font-family="DejaVu Sans Mono, Liberation Mono, monospace"';
+/** Textbreite (cm) grob: Ziffern/Kleinbuchstaben schmaler als Großbuchstaben. */
+const sqlW = (s, size, mono = false) => [...String(s)].reduce((w, c) => w + size * (mono ? 0.6 : /[A-ZÄÖÜMWmw]/.test(c) ? 0.68 : /[ilj.,:;'|!() ]/.test(c) ? 0.26 : /[tfr]/.test(c) ? 0.36 : 0.56), 0);
+
+function sqlSvg(st, { width = 16 } = {}) {
+  const W = width;
+  const parts = [];
+  let y = 0.55;
+  const dbLabel = st.dbLabel || SQL_DATABASES.find((d) => d.name === st.db)?.label || (st.script ? 'eigene Datenbank' : st.db || '');
+  parts.push(text(0.1, y, `SQL-Labor – Datenbank ${dbLabel}`, { size: 0.36, bold: true }));
+  y += 0.25;
+  // Aufbau: tabelle (schlüssel, spalte, ↑fremdschlüssel)
+  for (const t of Array.isArray(st.schema) ? st.schema.slice(0, 12) : []) {
+    y += 0.5;
+    let x = 0.1;
+    const size = 0.3;
+    const put = (s, { under = false, bold = false } = {}) => {
+      const w = sqlW(s, size) * (bold ? 1.12 : 1);
+      if (x + w > W - 0.1) { y += 0.42; x = 0.6; }
+      parts.push(text(x, y, s, { size, bold }));
+      if (under) parts.push(line(x, y + 0.06, x + w, y + 0.06, '#222', 0.02));
+      x += w;
+    };
+    put(t.name, { bold: true });
+    x += 0.1;
+    put('(');
+    (t.columns || []).forEach((c, i) => {
+      if (i) { put(','); x += 0.1; }
+      put(`${c.fk ? '↑' : ''}${c.name}`, { under: !!c.pk });
+    });
+    put(')');
+  }
+  const query = String(st.query || '').trim();
+  if (query) {
+    y += 0.45;
+    const lines = query.split('\n').slice(0, 14);
+    const h = lines.length * 0.42 + 0.3;
+    parts.push(`<rect x="0.1" y="${r3(y)}" width="${r3(W - 0.2)}" height="${r3(h)}" fill="#f4f6fa" stroke="#9aa5b8" stroke-width="0.02"/>`);
+    lines.forEach((l, i) => parts.push(`<text x="0.3" y="${r3(y + 0.45 + i * 0.42)}" font-size="0.32" ${MONO} fill="#1b2a4a">${escX(l)}</text>`));
+    y += h;
+  }
+  const res = st.result;
+  if (res && (res.error || res.message)) {
+    y += 0.55;
+    parts.push(text(0.1, y, res.error ? `Fehler: ${res.error}` : res.message, { size: 0.3, fill: res.error ? '#b00' : '#226622' }));
+  } else if (res && Array.isArray(res.columns) && res.columns.length) {
+    y += 0.3;
+    const cols = res.columns.slice(0, 10);
+    const rows = (res.rows || []).slice(0, 25);
+    const size = 0.28;
+    const need = cols.map((c, i) => Math.max(sqlW(c, size), ...rows.map((r) => sqlW(r[i] === null ? 'NULL' : r[i], size))) + 0.3);
+    const total = need.reduce((a, b) => a + b, 0);
+    const k = total > W - 0.2 ? (W - 0.2) / total : 1;
+    const ws = need.map((n) => n * k);
+    const rh = 0.42;
+    const tableH = (rows.length + 1) * rh;
+    parts.push(`<rect x="0.1" y="${r3(y)}" width="${r3(ws.reduce((a, b) => a + b, 0))}" height="${r3(rh)}" fill="#e8ecf3"/>`);
+    let x = 0.1;
+    cols.forEach((c, i) => {
+      parts.push(text(x + 0.12, y + 0.3, c, { size: size * Math.min(1, k + 0.15), bold: true }));
+      rows.forEach((r, j) => parts.push(text(x + 0.12, y + 0.3 + (j + 1) * rh, r[i] === null || r[i] === undefined ? 'NULL' : String(r[i]), { size: size * Math.min(1, k + 0.15) })));
+      parts.push(line(x, y, x, y + tableH, '#9aa5b8', 0.015));
+      x += ws[i];
+    });
+    parts.push(line(x, y, x, y + tableH, '#9aa5b8', 0.015));
+    for (let j = 0; j <= rows.length + 1; j++) parts.push(line(0.1, y + j * rh, x, y + j * rh, '#9aa5b8', 0.015));
+    y += tableH;
+    const more = (res.total ?? rows.length) - rows.length;
+    y += 0.4;
+    parts.push(text(0.1, y, `${res.total ?? rows.length} ${(res.total ?? rows.length) === 1 ? 'Zeile' : 'Zeilen'}${more > 0 ? ` (${more} nicht gezeigt)` : ''}`, { size: 0.26, fill: '#555' }));
+  }
+  y += 0.35;
+  return `${svgOpen(W, y)}${parts.join('')}</svg>`;
 }

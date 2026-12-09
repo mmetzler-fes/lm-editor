@@ -73,6 +73,9 @@ export function openTextEditor(doc, { onDone }) {
         { label: '⏭ SPS-Labor (Ablaufkette)', onClick: () => putAndEdit({ type: 'lab', lab: 'sps' }) },
         { label: '🧩 SPS-Labor Pro (SCL/FUP)', onClick: () => putAndEdit({ type: 'lab', lab: 'spspro' }) },
       ] },
+      { label: '💻 IT-Labore', submenu: [
+        { label: '🗄 SQL-Labor (Datenbank abfragen)', onClick: () => putAndEdit({ type: 'lab', lab: 'sql' }) },
+      ] },
       { label: '▤ Tabelle…', onClick: async () => { const block = await askTable(); if (block) put([block]); } },
       { label: '▢ Kasten', onClick: () => put([{ type: 'box', title: 'Merke', blocks: [{ type: 'text', text: '…' }] }]) },
       { label: '▥ Spalten (nebeneinander)', onClick: () => put([{ type: 'columns', blocks: [{ type: 'column', blocks: [{ type: 'text', text: 'links …' }] }, { type: 'column', blocks: [{ type: 'text', text: 'rechts …' }] }] }]) },

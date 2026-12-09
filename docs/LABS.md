@@ -16,6 +16,7 @@ Im Druck erscheint das Bild der Vorgabe.
 | `ortskurve` | Ortskurve in der komplexen Ebene      | `params`, `curves`, `var` (Laufparameter), `from`, `to`, `log`, `unit`, `cursor` |
 | `logik`     | Logikschaltung nach DIN EN 60617      | `parts: [{ id, type: in\|out\|and\|or\|not\|nand\|nor\|xor\|xnor, x, y, n, label }]`, `wires: [{ from, to, pin }]`, `lockAll` |
 | `sps`       | Ablaufkette nach IEC 61131-3 (SPS)    | `io: [{ id, kind: in\|out\|mem\|tim, name, addr, desc, contact }]`, `steps: [Schritt \| { type: 'alt', branches: [{ id, trans, steps, jump? }] } \| { type: 'par', branches: [{ id, steps }], trans }]`, `back` – Schritt `{ id, name, initial, trans, actions: [{ q, time, text, var, cond }] }` |
+| `sql`       | SQL-Labor: Abfragen an einer Datenbank | `db` (mitgeliefert: `fahrschule_1`, `fahrschule_3`, `fahrschule_5`, `fahrradvermietung_1`, `fahrradvermietung_4`, `fahrradvermietung_7`, `kino_1`, `musikschule_4` – `src/labs/sql-db/`) oder `script` (eigenes MySQL-Skript) mit `dbLabel`, `allowWrite` (INSERT/UPDATE/DELETE erlaubt), `query` (Anfangstext), `schema` (Aufbau, trägt das Labor selbst ein – für den Druck). Kern: `src/labs/sql-core.js` (sql.js in `src/vendor/sqljs`) |
 | `spspro`    | SPS-Labor Pro: Bausteine in SCL/FUP   | `io` wie `sps` (plus `type` BOOL\|INT\|DINT\|REAL), `blocks: [{ id, type: OB\|FB\|FC\|DB\|UDT, name, no, vars: { input, output, inout, static, temp, const }, nets: [{ id, lang: 'SCL', code } \| { id, lang: 'FUP', rungs: [{ id, src: Pin, coils: [{ op: '='\|'S'\|'R', var }] }] }], ret?, of? (Instanz-DB), hmi? (HMI-DB), locked?, lockVars? (nur Schnittstelle fest) }]` – Datentypen auch `ARRAY[lo..hi] OF T` und PLC-Datentypen (UDT, `vars.fields`), `hmi: { w, h, locked?, items: [{ id, type: button\|switch\|lamp\|display\|input\|bar\|text\|frame, x, y, w, h, var, label, … }] }` (HMI-Bild, Variablen aus dem HMI-DB), `split` (Anteil der Anlage an der Breite neben dem HMI, Trennlinie ziehen), `vsplit` (Vollbild: Anteil der Bausteine oben), `plant` – Pin `{ var, neg? }` oder `{ box: { op, ins, inst?, mem?, cmp?, block?, args?, outs? } }`; Kern: `src/labs/plc-core.js` |
 
 Formeln (alle Labore): `3 + j4`, `5∠30°`, `10k`, `4,7µ`, `R || X` (parallel), `abs`, `arg` (Grad), `conj`,
@@ -27,6 +28,7 @@ Bode/Ortskurve zusätzlich `f`, `w` (= ω) und `s` (= jω).
 - `src/labs/lab-core.js` – Rechnen und Zeichnen (SVG), **ohne import und ohne DOM**: Der Server von
   LearningModules lädt dieselbe Datei für Prüfung und Druck (`src/worksheets/docspec.ts`).
 - `src/labs/labs.js` – Anmeldung, Aufbau im Blatt (`mountLabs`), Stand je Gerät, Vorgabe-Dialog (`openLabDialog`).
+- `src/labs/sql-core.js` (MySQL-Skripte übernehmen, Befehle prüfen, deutsche Fehlermeldungen, Ergebnisse vergleichen) und `sql-ui.js` – SQL-Labor; SQLite als WebAssembly aus `src/vendor/sqljs`.
 - `src/labs/zeiger-ui.js`, `curves-ui.js` (Bode, Ortskurve), `logik-ui.js`, `sps-ui.js`, `plcpro-ui.js`, `hmi-ui.js` (HMI-Bild) – die Bedienung. `plc-core.js`: SCL-Übersetzer und Laufzeit, FUP → SCL, Zeiten/Zähler (IEC) für das SPS-Labor Pro.
 - `src/labs/register.js` – meldet `lab-core.js` bei `docspec.js` an (wie `src/doc/latex.js`).
 

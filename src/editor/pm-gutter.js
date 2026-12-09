@@ -31,7 +31,32 @@ export function mountBlockGutter(scroller, pm, openMenu) {
   plus.type = 'button';
   plus.className = 'ds-pm-gplus';
   plus.textContent = '+';
-  bar.append(grip, plus);
+  // ↑/↓: Baustein eins nach oben/unten – für Tabellen, Überschriften und alles ohne eigene Leiste
+  // (Lösung, Grafik haben ihre eigene). Feedback: bei Tabellen und Überschriften fehlte das.
+  const mk = (text, title, dir) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ds-pm-gmove';
+    b.textContent = text;
+    b.title = title;
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (!cur) return;
+      const at = pm.moveAt(cur.pos, dir);
+      if (at === null || at === undefined) return;
+      const node = view.state.doc.nodeAt(at);
+      const dom = view.nodeDOM(at);
+      if (node && dom?.getBoundingClientRect) { cur = { pos: at, node, dom, before: cur.before }; requestAnimationFrame(place); } else hide();
+    });
+    return b;
+  };
+  const up = mk('↑', 'Nach oben', -1);
+  const down = mk('↓', 'Nach unten', 1);
+  const moves = document.createElement('span');
+  moves.className = 'ds-pm-gmoves';
+  moves.append(up, down);
+  bar.append(grip, plus, moves);
   const line = document.createElement('div');
   line.className = 'ds-pm-gline';
   line.hidden = true;
@@ -87,6 +112,10 @@ export function mountBlockGutter(scroller, pm, openMenu) {
     bar.style.top = `${y(r.top)}px`;
     bar.hidden = false;
     plus.title = cur.before ? 'Davor einfügen' : 'Danach einfügen';
+    moves.hidden = cur.node.type.name === 'paragraph';
+    const $p = view.state.doc.resolve(cur.pos);
+    up.disabled = $p.index() === 0;
+    down.disabled = $p.index() >= $p.parent.childCount - 1;
     line.style.left = `${left}px`;
     line.style.width = `${Math.max(40, x(view.dom.getBoundingClientRect().right - pr) - left)}px`;
     line.style.top = `${y(cur.before ? r.top : r.bottom)}px`;

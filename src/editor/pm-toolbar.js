@@ -924,7 +924,29 @@ export function mountTiptapSurface(box, host) {
     const inner = innerHit && !innerHit.node.isAtom && innerHit.pos !== under?.pos ? innerHit : null;
     const areaAt = under?.node.type.name === 'orientation' ? under : pm.enclosing('orientation');
     const area = () => areaAt;
-    const innerName = inner && (BLOCK_NAMES[inner.node.type.name] || 'Baustein');
+    const underName0 = under && (BLOCK_NAMES[under.node.type.name] || 'Baustein');
+    // Tabelle in der Tabelle: „Innere“/„Äußere“, sonst stünde zweimal „Tabelle entfernen“ da.
+    const twin = inner && under && inner.node.type.name === under.node.type.name;
+    const innerName = inner && (twin ? `Innere ${BLOCK_NAMES[inner.node.type.name] || 'Baustein'}` : (BLOCK_NAMES[inner.node.type.name] || 'Baustein'));
+    const underName = twin ? `Äußere ${underName0}` : underName0;
+    // Tabelle als Rahmen um Bausteine (Aufgaben-Tabellen, Karos, Lösungen …): auflösen, Inhalt bleibt.
+    const TEXTY = ['paragraph', 'heading', 'bulletList', 'orderedList'];
+    const wraps = (node) => { let found = false; node.forEach((row) => row.forEach((cell) => cell.forEach((c) => { if (!TEXTY.includes(c.type.name)) found = true; }))); return found; };
+    const tableHere = pm.enclosing('table');
+    const clip = (cut, pos = null) => {
+      let ok = false;
+      try { ok = pm.copyAt(pos, cut); } catch (_) { ok = false; }
+      if (!ok) host.status?.(`Bitte ${cut ? 'Strg+X' : 'Strg+C'} drücken – die Markierung bleibt.`);
+    };
+    const clipEntries = [
+      ...(pm.hasSelection() ? [
+        { label: '✂ Ausschneiden', hint: 'Strg+X', onClick: () => clip(true) },
+        { label: '⧉ Kopieren', hint: 'Strg+C', onClick: () => clip(false) },
+      ] : []),
+      { label: '📋 Einfügen', hint: 'Strg+V', onClick: async () => {
+        if (!(await pm.pasteFromClipboard())) host.status?.('📋 Der Browser lässt das Lesen der Zwischenablage nicht zu – bitte Strg+V drücken (oder in den Website-Einstellungen „Zwischenablage“ erlauben).');
+      } },
+    ];
     const images = drawioAvailable() ? pm.imagesInSelection() : [];
     const selBlock = pm.selectedBlock();
     const selInline = !selBlock ? pm.selectedInlineImage?.() : null;
@@ -966,6 +988,11 @@ export function mountTiptapSurface(box, host) {
         { label: `¶ Absatz nach ${innerName === 'Baustein' ? 'dem Baustein' : `„${innerName}“`}`, onClick: () => pm.paragraphBeside(inner, true) },
         { label: `🗑 ${innerName} entfernen`, danger: true, onClick: () => pm.removeBlock(inner) },
       ] : []),
+      ...(under?.node.type.name === 'table' && wraps(under.node) ? [{
+        label: `⊟ ${twin ? 'Äußere Tabelle' : 'Tabelle'} auflösen`,
+        title: 'Der Inhalt der Zellen (z. B. die inneren Tabellen) bleibt und steht untereinander – dann lassen sich Lösungen dazwischen einfügen',
+        onClick: () => pm.ungroup(under.pos),
+      }] : []),
       ...(under && ['box', 'columns'].includes(under.node.type.name) ? [{
         label: under.node.type.name === 'box' ? '⊟ Kasten auflösen' : '⊟ Spalten auflösen',
         onClick: () => pm.ungroup(under.pos),
@@ -976,27 +1003,40 @@ export function mountTiptapSurface(box, host) {
         title: 'Die Bausteine bleiben, sie stehen wieder im Format des Blatts',
         onClick: () => pm.ungroup(area().pos),
       }] : []),
-      ...(under ? [{ label: `🗑 ${BLOCK_NAMES[under.node.type.name] || 'Baustein'} entfernen`, danger: true, onClick: () => pm.removeBlock(under) }] : []),
+      ...(under ? [{ label: `🗑 ${underName} entfernen`, danger: true, onClick: () => pm.removeBlock(under) }] : []),
     ];
+    /** Die Tabelle an der Schreibmarke (die innerste) als Ganzes: wählen, kopieren, ausschneiden. */
+    function tableWhole() {
+      if (!tableHere) return [];
+      const name = twin && tableHere.pos !== under?.pos ? 'Innere Tabelle' : 'Tabelle';
+      return ['-',
+        { label: `⬚ ${name} auswählen`, onClick: () => pm.selectAt(tableHere.pos) },
+        { label: `⧉ ${name} kopieren`, onClick: () => clip(false, tableHere.pos) },
+        { label: `✂ ${name} ausschneiden`, onClick: () => clip(true, tableHere.pos) },
+      ];
+    }
     // Bei Bildern (in Tabellen, im Text oder als Baustein) bleiben die Bild-Aktionen direkt oben;
     // Tabelle, Text und Baustein-Aktionen wandern in übersichtliche Untermenüs, damit das Menü kurz bleibt.
     const tableSub = pm.inTable() ? {
       label: '▦ Tabelle',
       submenu: [
         ...tableMenu(),
-        ...(under?.node.type.name === 'table' ? ['-', { label: '🗑 Tabelle entfernen', danger: true, onClick: () => pm.removeBlock(under) }] : []),
+        ...tableWhole(),
+        ...(under?.node.type.name === 'table' ? ['-', { label: `🗑 ${underName} entfernen`, danger: true, onClick: () => pm.removeBlock(under) }] : []),
       ],
     } : null;
     const entries = isImageCtx ? [
       ...primaryEntries,
       '-',
+      ...clipEntries, '-',
       ...(tableSub ? [tableSub] : []),
       ...(textEntries.length ? [{ label: pm.inTable() ? '¶ Zelle & Text' : '¶ Text & Absatz', submenu: textEntries }] : []),
       { label: '↕ Baustein', submenu: under?.node.type.name === 'table' ? blockEntries.slice(0, -1) : blockEntries },
       { label: '➕ Einfügen', submenu: insertMenu() },
     ] : [
       ...primaryEntries, ...(primaryEntries.length ? ['-'] : []),
-      ...(pm.inTable() ? [...tableMenu(), '-'] : []),
+      ...clipEntries, '-',
+      ...(pm.inTable() ? [...tableMenu(), ...tableWhole(), '-'] : []),
       ...textEntries,
       ...blockEntries,
       // Alles zum Einfügen als Untermenü – das Menü bleibt kurz (➕ in der Leiste und (+) am Rand zeigen die Liste direkt).

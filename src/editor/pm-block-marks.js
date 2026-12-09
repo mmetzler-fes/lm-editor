@@ -155,9 +155,17 @@ export function groupTr(state, positions, kind, cols = 2) {
 export function ungroupTr(state, pos) {
   const { doc, schema } = state;
   const node = doc.nodeAt(pos);
-  if (!node || !['box', 'columns', 'orientation'].includes(node.type.name)) return null;
+  if (!node || !['box', 'columns', 'orientation', 'table'].includes(node.type.name)) return null;
   const inner = [];
   if (node.type.name === 'columns') node.forEach((col) => col.forEach((n) => inner.push(n)));
+  // Tabelle als Rahmen um Bausteine (z. B. mehrere Aufgaben-Tabellen aus einem Import): Inhalt der Zellen
+  // Zeile für Zeile untereinander; leere Zellen fallen weg.
+  else if (node.type.name === 'table') {
+    node.forEach((row) => row.forEach((cell) => {
+      const empty = cell.childCount === 1 && cell.firstChild.type.name === 'paragraph' && !cell.firstChild.content.size;
+      if (!empty) cell.forEach((n) => inner.push(n));
+    }));
+  }
   else {
     if (node.attrs.title) inner.push(schema.nodes.paragraph.create(null, schema.text(String(node.attrs.title), [schema.marks.bold.create()])));
     node.forEach((n) => inner.push(n));

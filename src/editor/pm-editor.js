@@ -1972,6 +1972,75 @@ export function createPmEditor(element, spec, host = {}) {
       return true;
     },
     move: (dir) => moveBlock(editor, dir),
+    /** Baustein an `pos` (z. B. vom Rand ⠿) eins nach oben/unten. → neue Position oder null. */
+    moveAt(pos, dir) {
+      const { state, view } = editor;
+      const node = state.doc.nodeAt(pos);
+      if (!node) return null;
+      const $pos = state.doc.resolve(pos);
+      const other = $pos.index() + dir;
+      if (other < 0 || other >= $pos.parent.childCount) return null;
+      const tr = state.tr.delete(pos, pos + node.nodeSize);
+      const target = dir < 0 ? pos - $pos.parent.child(other).nodeSize : pos + $pos.parent.child(other).nodeSize;
+      tr.insert(target, node);
+      if (NodeSelection.isSelectable(node)) tr.setSelection(NodeSelection.create(tr.doc, target));
+      view.dispatch(tr.scrollIntoView());
+      return target;
+    },
+    /** Baustein an `pos` als Ganzes wählen und kopieren bzw. ausschneiden (Zwischenablage des Browsers). */
+    copyAt(pos, cut = false) {
+      const { state, view } = editor;
+      if (pos !== undefined && pos !== null && state.doc.nodeAt(pos) && NodeSelection.isSelectable(state.doc.nodeAt(pos))) {
+        view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, pos)));
+      }
+      view.focus();
+      return document.execCommand(cut ? 'cut' : 'copy');
+    },
+    /** Was die Markierung hergibt: Text markiert, Baustein gewählt (… oder nichts). */
+    hasSelection: () => !editor.state.selection.empty,
+    /**
+     * Einfügen aus dem Menü: Zwischenablage lesen (braucht die Erlaubnis des Browsers) und wie Strg+V einfügen –
+     * Bausteine aus diesem Editor, HTML (LibreOffice, Web), Text oder ein Bild. false: nicht lesbar.
+     */
+    async pasteFromClipboard() {
+      const { view } = editor;
+      let items = null;
+      try { items = await navigator.clipboard.read(); } catch (_) { items = null; }
+      if (!items) {
+        let text;
+        try { text = await navigator.clipboard.readText(); } catch (_) { return false; }
+        view.focus();
+        plainUntil = Date.now() + 2000;
+        if (text) view.pasteText(text);
+        return true;
+      }
+      const get = async (type) => {
+        for (const it of items) if (it.types.includes(type)) { try { return await (await it.getType(type)).text(); } catch (_) { /* weiter */ } }
+        return '';
+      };
+      const html = await get('text/html');
+      const text = await get('text/plain');
+      view.focus();
+      if (!html && !text) {
+        for (const it of items) {
+          const type = it.types.find((t) => t.startsWith('image/'));
+          if (type && host.imageFromFile) {
+            const blob = await it.getType(type);
+            const block = await host.imageFromFile(new File([blob], `eingefuegt-${Date.now().toString(36)}.${type.includes('svg') ? 'svg' : 'png'}`, { type }));
+            if (block) insertAtSelection([block]);
+            return true;
+          }
+        }
+        return true;
+      }
+      // Aus diesem Editor (Felder im HTML): ProseMirror liest das HTML selbst; sonst wie Strg+V.
+      // pasteHTML/pasteText laufen durch handlePaste – ohne echte Zwischenablage dort: wie reiner Text durchlassen.
+      const viaPm = (fn) => { plainUntil = Date.now() + 2000; fn(); plainUntil = 0; };
+      if (html.includes('data-pm=')) { viaPm(() => view.pasteHTML(html)); return true; }
+      if (view.state.selection.$from.parent.type.spec.code || (!html && text)) { viaPm(() => view.pasteText(text)); return true; }
+      if (!pasteForeign(view, text, html)) viaPm(() => view.pasteHTML(html));
+      return true;
+    },
     duplicate: () => duplicate(editor),
     inTable: () => isInTable(editor.state),
     table: {

@@ -120,8 +120,16 @@ describe('Gruppieren', () => {
   });
 
   it('kein Behälter: nichts', () => {
-    const state = stateOf(four);
+    const state = stateOf([{ type: 'text', text: 'x' }, ...four]);
     expect(ungroupTr(state, 0)).toBe(null);
+  });
+
+  it('Tabelle als Rahmen auflösen: der Inhalt der Zellen steht untereinander', () => {
+    const state = stateOf([{ type: 'table', rows: [[{ blocks: [table('A')] }], [{ blocks: [table('B')] }], ['']] }]);
+    const tr = ungroupTr(state, 0);
+    const kids = [];
+    tr.doc.forEach((n) => kids.push(n.type.name));
+    expect(kids.join()).toBe('table,table');
   });
 
   it('im Bereich markieren wie im Dokument, aber nicht über seinen Rand', () => {

@@ -46,6 +46,12 @@
 .ds-pm-grip:active { cursor: grabbing; }
 .ds-pm-gplus { width: 22px; height: 22px; padding: 0; border: 1px solid #94a3b8; border-radius: 50%; background: #fff; color: #2563eb; font: 600 16px/20px 'LM Sans', Arial, sans-serif; cursor: pointer; }
 .ds-pm-gplus:hover { background: #2563eb; border-color: #2563eb; color: #fff; }
+/* ↑/↓ unter ⠿ und (+) */
+.ds-pm-gmoves { position: absolute; left: 0; top: 24px; display: flex; gap: 2px; }
+.ds-pm-gmoves[hidden] { display: none; }
+.ds-pm-gmove { width: 20px; height: 20px; padding: 0; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; color: #334155; font: 13px/18px 'LM Sans', Arial, sans-serif; cursor: pointer; }
+.ds-pm-gmove:hover:not(:disabled) { background: #e2e8f0; }
+.ds-pm-gmove:disabled { opacity: 0.35; cursor: default; }
 .ds-pm-gline { position: absolute; z-index: 4; height: 0; border-top: 2px solid #2563eb; pointer-events: none; margin-top: -1px; }
 @media print { .ds-pm-gutter, .ds-pm-gline { display: none !important; } }
 

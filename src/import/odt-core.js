@@ -1741,7 +1741,8 @@ export function odtPackageToHtml(pkg, fileName = '', opts = {}) {
      * Ansicht mitten im Wort um.
      */
     const smallCellText = (cell, html) => {
-        if (!html || elements(cell).some((c) => c.name !== 'text:p')) return html;
+        // Code (Schreibmaschinenschrift) bringt seine Größe selbst mit (Code-Baustein mit size).
+        if (!html || html.includes('<code') || html.includes('<img') || elements(cell).some((c) => c.name !== 'text:p')) return html;
         const sizes = new Set();
         for (const p of elements(cell)) {
             if (!textOf(p).trim()) continue;

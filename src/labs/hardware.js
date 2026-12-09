@@ -125,6 +125,9 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
     const portGuess = /win/i.test(navigator.platform || '') ? 'COM3' : /mac/i.test(navigator.platform || '') ? '/dev/cu.usbserial-0001' : '/dev/ttyUSB0';
     const port = h('input', { type: 'text', class: 'lab-input', value: portGuess, size: 14, title: 'USB-Anschluss des ESP32 am PC (Windows: Geräte-Manager → COM-Ports)' });
     const flowRow = h('div', { class: 'lab-row' });
+    const low = h('input', { type: 'checkbox' });
+    try { low.checked = localStorage.getItem('lm-hw-low') === '1'; } catch (_) { /* ohne */ }
+    low.addEventListener('change', () => { try { localStorage.setItem('lm-hw-low', low.checked ? '1' : '0'); } catch (_) { /* ohne */ } });
     const paintFlow = () => flowRow.replaceChildren(lastFlow
       ? h('button', { type: 'button', class: 'lab-btn', title: 'In Node-RED: Menü → Importieren → einfügen. Braucht die Palette „node-red-node-serialport“.', onclick: async () => {
         say((await copyText(JSON.stringify(nodeRedFlow(lastFlow, { port: port.value.trim() || portGuess }), null, 2))) ? '📋 Node-RED-Flow kopiert – in Node-RED importieren' : 'Kopieren ging nicht');
@@ -147,7 +150,8 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
         h('summary', { text: 'Node-RED und ESP32 einrichten' }),
         h('p', { class: 'lab-hint', text: '1. ESP32-Sketch kopieren, Pins anpassen, mit der Arduino-IDE aufspielen. 2. Zugang erzeugen und Flow kopieren, in Node-RED importieren, Port prüfen, „Deploy“. 3. Hier „Verbinden“ und ▶ Start.' }),
         h('div', { class: 'lab-row' },
-          h('button', { type: 'button', class: 'lab-btn', title: 'Arduino-Sketch nach dieser Zuordnungstabelle', onclick: async () => say((await copyText(esp32Sketch(io()))) ? '📋 ESP32-Sketch kopiert' : 'Kopieren ging nicht') }, '📋 ESP32-Sketch kopieren')),
+          h('button', { type: 'button', class: 'lab-btn', title: 'Arduino-Sketch nach dieser Zuordnungstabelle', onclick: async () => say((await copyText(esp32Sketch(io(), { lowActive: low.checked }))) ? '📋 ESP32-Sketch kopiert' : 'Kopieren ging nicht') }, '📋 ESP32-Sketch kopieren'),
+          h('label', { class: 'lab-hint', title: 'Ausgänge low-aktiv: LED gegen 3,3 V (z. B. ESP32 Carrier Board von AS-Elektronik)' }, low, ' LEDs leuchten bei LOW')),
         h('div', { class: 'lab-row' }, h('span', { class: 'lab-hint', text: 'USB-Port:' }), port),
         flowRow,
         devBox));

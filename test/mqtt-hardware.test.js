@@ -62,6 +62,7 @@ test('Hardware: ESP32-Sketch nach der Zuordnungstabelle', () => {
   assert.match(sk, /\{ "Q0\.0", 16, false, false, -1 \},  \/\/ Y1 – Motor ein/);
   assert.ok(!sk.includes('IW64'));
   assert.ok(sk.includes('Serial.printf("%s=%d\\n"'));
+  assert.match(esp32Sketch([{ kind: 'out', name: 'Y1', addr: '%Q0.0' }], { lowActive: true }), /\{ "Q0\.0", 16, false, true , -1 \}/);
 });
 
 test('Hardware: Node-RED-Flow mit Broker, Themen und Port', () => {

@@ -29,13 +29,13 @@ const cstr = (s) => JSON.stringify(String(s));
 const comment = (s) => String(s ?? '').replace(/[\r\n*/]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** Arduino-Sketch für den ESP32 nach der Zuordnungstabelle (digitale Ein- und Ausgänge). */
-export function esp32Sketch(io = []) {
+export function esp32Sketch(io = [], { lowActive = false } = {}) {
   const ins = io.filter((x) => hwIsInput(x) && hwKey(x) && !/^[IE][WD]/.test(hwKey(x)));
   const outs = io.filter((x) => hwIsOutput(x) && hwKey(x) && !/^[QA][WD]/.test(hwKey(x)));
   const row = (x, i, input) => {
     const pin = (input ? IN_PINS : OUT_PINS)[i];
     const label = [x.name, x.desc].filter(Boolean).map(comment).join(' – ');
-    return `  { ${cstr(hwKey(x))}, ${pin ?? -1}, ${input}, ${input ? 'true ' : 'false'}, -1 },  // ${label}${pin === undefined ? ' (Pin eintragen!)' : ''}`;
+    return `  { ${cstr(hwKey(x))}, ${pin ?? -1}, ${input}, ${input || lowActive ? 'true ' : 'false'}, -1 },  // ${label}${pin === undefined ? ' (Pin eintragen!)' : ''}`;
   };
   const rows = [...ins.map((x, i) => row(x, i, true)), ...outs.map((x, i) => row(x, i, false))];
   return `// LearningModules – SPS-Labor ↔ ESP32 über USB

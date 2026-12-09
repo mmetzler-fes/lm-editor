@@ -49,7 +49,8 @@ export function imageSvg(item) {
 
 /** Textfläche für Ansicht und Browser-Druck: gesetzt wie im Dokument, auch mit Formeln. */
 function richForeign(item) {
-  const h = item.h || 20;
+  // Feste Fläche (aufgezogen): Im Druck steht der ganze Text, auch was auf dem Schirm scrollt.
+  const h = Math.max(item.h || 20, item.fixedH ? item.fullH || 0 : 0);
   const fo = svgEl('foreignObject', { x: item.x, y: item.y, width: item.w, height: h, 'data-id': item.id });
   if (item.rot) fo.setAttribute('transform', `rotate(${item.rot} ${item.x + item.w / 2} ${item.y + h / 2})`);
   const div = document.createElementNS('http://www.w3.org/1999/xhtml', 'div');

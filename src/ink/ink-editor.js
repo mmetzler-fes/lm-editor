@@ -131,6 +131,7 @@ let clipboard = null;         // { items, pasted }
 // außer er greift eine Auswahl – und lange Drücken öffnet das Menü.
 const LOCK_TOOLS = ['select', 'area', 'pen', 'marker', 'eraser', 'shape', 'laser', 'field'];
 const RICH_WIDTH = 300;       // Breite einer neuen Textfläche in Punkten
+const RICH_MIN_H = 20;       // kleinste Höhe einer aufgezogenen Textfläche (Punkte)
 const IMAGE_MAX_PX = 1400;    // längere Kante eines freien Bilds: Es liegt in der Ebene, die höchstens 20 MB groß sein darf
 const FINGER_KEY = 'lm_ink_finger';           // „Finger schreibt“ gilt je Gerät
 const FINGER_HINT_KEY = 'lm_ink_finger_hint'; // Hinweis dazu nur einmal
@@ -2519,7 +2520,12 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     // Die Höhe einer Textfläche ergibt der gesetzte Text.
     for (const box of p.texts.querySelectorAll('.ink-rich')) {
       const item = items.find((it) => it.id === box.dataset.id);
-      const h = box.firstElementChild.offsetHeight * RICH_PX_PT;
+      const h = box.querySelector('.ink-rich-inner').offsetHeight * RICH_PX_PT;
+      if (item?.fixedH) {
+        // Feste Fläche: Die Größe bleibt; der ganze Text zählt nur für den Druck.
+        if (h && Math.abs(h - (item.fullH || 0)) > 0.5) item.fullH = h;
+        continue;
+      }
       if (item && h && Math.abs(h - item.h) > 0.5) {
         item.h = h;
         box.style.height = `${(h / p.h) * 100}%`;
@@ -2544,6 +2550,14 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     inner.style.width = `${item.w / RICH_PX_PT}px`;
     inner.innerHTML = richHtml(item);
     box.appendChild(inner);
+    if (item.fixedH) {
+      // Aufgezogene Textfläche: feste Größe, der Text bricht um und scrollt darin (im Druck: ganz).
+      box.classList.add('ink-rich-fixed');
+      const scroll = document.createElement('div');
+      scroll.className = 'ink-rich-scroll';
+      scroll.appendChild(inner);
+      box.appendChild(scroll);
+    }
     return box;
   }
 
@@ -2684,7 +2698,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         for (const [x, y] of it.points) handles.appendChild(svgEl('circle', { cx: x, cy: y, r: HANDLE / state.zoom, class: 'ink-handle' }));
       }
       paintGrabs(p);
-      p.el.querySelector('.ink-rich-edit')?.remove();
+      p.el.querySelectorAll('.ink-rich-edit').forEach((b) => b.remove());
       const rich = selectedText(p.i);
       if (isRich(rich)) {
         const edit = document.createElement('button');
@@ -2698,6 +2712,18 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         edit.addEventListener('pointerdown', (e) => e.stopPropagation());
         edit.addEventListener('click', (e) => { e.stopPropagation(); void editRich(rich.id); });
         p.el.appendChild(edit);
+        // ✕ daneben: Textfläche löschen (wie Entf bzw. „Löschen“ im Menü).
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'ink-rich-edit ink-rich-del';
+        del.title = 'Textfläche löschen';
+        del.setAttribute('aria-label', 'Textfläche löschen');
+        del.textContent = '✕';
+        del.style.left = edit.style.left;
+        del.style.top = edit.style.top;
+        del.addEventListener('pointerdown', (e) => e.stopPropagation());
+        del.addEventListener('click', (e) => { e.stopPropagation(); deleteSelection(); });
+        p.el.appendChild(del);
       } else if (p.i === 0 && state.blocks.size === 1 && !state.selection && editableBlock([...state.blocks][0])) {
         const bid = [...state.blocks][0];
         const box = blockBox(bid);
@@ -3318,12 +3344,58 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   async function shotBlob(pg, rect) {
     const { domToBlob } = await import('../vendor/modern-screenshot/index.mjs');
     const z = state.zoom;
-    return domToBlob(pg.el, {
-      width: Math.max(1, Math.round(rect.w * z)), height: Math.max(1, Math.round(rect.h * z)),
-      scale: Math.min(2, window.devicePixelRatio || 1), backgroundColor: '#ffffff', type: 'image/png',
-      style: { transform: `translate(${-rect.x * z}px, ${-rect.y * z}px)`, transformOrigin: 'top left', margin: '0' },
-      filter: (n) => !(n.classList && SHOT_SKIP.some((c) => n.classList.contains(c))),
-    });
+    // Bilder nicht neu laden: Die Kopie bekäme sonst (Nextcloud, Anmeldung, Zeitlimit) nur einen
+    // Platzhalter – das Bild fiele zusammen und alles darunter rutschte im Ausschnitt nach oben.
+    // Darum: Größe fest wie auf dem Schirm, Inhalt aus dem schon geladenen Bild.
+    const imgs = [...pg.el.querySelectorAll('img')].filter((im) => im.getClientRects().length);
+    const sizes = imgs.map((im) => [im, im.style.width, im.style.height]);
+    for (const im of imgs) {
+      const r = im.getBoundingClientRect();
+      im.style.width = `${im.offsetWidth || r.width}px`;
+      im.style.height = `${im.offsetHeight || r.height}px`;
+    }
+    const loaded = new Map();
+    for (const im of imgs) if (im.complete && im.naturalWidth) for (const u of [im.currentSrc, im.src]) if (u) loaded.set(u, im);
+    const fetchFn = async (url) => {
+      const im = loaded.get(url);
+      if (!im) return false;
+      try {
+        const c = document.createElement('canvas');
+        c.width = im.naturalWidth;
+        c.height = im.naturalHeight;
+        c.getContext('2d').drawImage(im, 0, 0);
+        return c.toDataURL('image/png'); // fremde Quelle ohne CORS: wirft – dann eben laden
+      } catch (_) { return false; }
+    };
+    try {
+      return await domToBlob(pg.el, {
+        width: Math.max(1, Math.round(rect.w * z)), height: Math.max(1, Math.round(rect.h * z)),
+        scale: Math.min(2, window.devicePixelRatio || 1), backgroundColor: '#ffffff', type: 'image/png',
+        style: { transform: `translate(${-rect.x * z}px, ${-rect.y * z}px)`, transformOrigin: 'top left', margin: '0' },
+        filter: (n) => !(n.classList && SHOT_SKIP.some((c) => n.classList.contains(c))),
+        fetchFn,
+        onCloneEachNode: keepCollapsingMargins,
+      });
+    } finally {
+      for (const [im, w, h] of sizes) { im.style.width = w; im.style.height = h; }
+    }
+  }
+  /**
+   * Die Kopie bekommt für jedes Element eine feste Höhe. Bei einem Baustein ohne Rand und Innenabstand
+   * schlüge dann der Absatzabstand seines Kinds nicht mehr nach außen durch – alles darunter rückte
+   * hoch, der Ausschnitt zeigte Tieferes. Dort die Höhe wieder frei lassen.
+   */
+  function keepCollapsingMargins(el) {
+    const s = el.style;
+    if (!s || !s.height || /^(IMG|SVG|CANVAS|IFRAME|VIDEO|INPUT|TEXTAREA|SELECT|svg)$/.test(el.tagName)) return;
+    if (!/^(block|list-item|)$/.test(s.display || '')) return;
+    const zero = (v) => !v || parseFloat(v) === 0;
+    const child = (first) => { let c = first ? el.firstElementChild : el.lastElementChild; while (c && c.style?.position === 'absolute') c = first ? c.nextElementSibling : c.previousElementSibling; return c; };
+    const top = child(true);
+    const bottom = child(false);
+    const throughTop = top && !zero(top.style.marginTop) && zero(s.paddingTop) && zero(s.borderTopWidth);
+    const throughBottom = bottom && !zero(bottom.style.marginBottom) && zero(s.paddingBottom) && zero(s.borderBottomWidth);
+    if (throughTop || throughBottom) { s.removeProperty('height'); s.removeProperty('block-size'); }
   }
   // Bedienelemente gehören nicht ins Bild: Leiste, Rahmen, Anfasser, ⊕, Griffe.
   const SHOT_SKIP = ['ink-area-bar', 'ink-sel-rect', 'ink-sel-box', 'ink-top', 'ink-karo-handle', 'ink-karo-tools', 'ink-insert-mark', 'ink-block-grip', 'ink-sel-grabs'];
@@ -3494,7 +3566,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     const item = doc.pages[page]?.items.find((it) => it.id === id);
     if (!item) return;
     const result = await openEditor({ title: 'Textfläche', spec: { content: item.content }, widthCm: item.w / CM },
-      { free: { page, x: item.x, y: item.y, w: item.w, id: item.id } });
+      { free: { page, x: item.x, y: item.y, w: item.w, ...(item.fixedH ? { h: item.h } : {}), id: item.id } });
     if (!result) return;
     // Während der Bearbeitung kann das Blatt neu vermessen worden sein (reflowPaper legt die Objekte
     // neu an) – daher die Textfläche über ihre Kennung neu suchen, nicht das alte Objekt ändern.
@@ -3528,6 +3600,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       host.classList.add('ink-rich-inner');
       host.style.width = `${place.free.w / RICH_PX_PT}px`;
       host.style.zoom = String(RICH_PX_PT * state.zoom); // wie das Blatt, damit der Text gleich groß bleibt
+      if (place.free.h) {
+        // Aufgezogene Größe: Der Text bricht um und scrollt, statt die Fläche wachsen zu lassen.
+        outer.classList.add('ink-rich-fixed');
+        host.style.setProperty('--ink-fixed-h', `${place.free.h / RICH_PX_PT}px`);
+      }
       outer.appendChild(host);
       p.el.appendChild(outer);
       state.editingId = place.free.id || null;
@@ -3571,7 +3648,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       return result;
     };
     // Im Blatt: „volle Breite“ ist die Zeile des Blatts – quer breiter als 16,5 cm.
-    const editing = openRichEditor({ ...(place.free ? {} : { widthCm: fieldMaxCm(!!paper.landscape, paper.page) }), ...opts, surfaceHost: host, barHost: overlay });
+    const editing = openRichEditor({
+      ...(place.free ? {} : { widthCm: fieldMaxCm(!!paper.landscape, paper.page) }), ...opts, surfaceHost: host, barHost: overlay,
+      // Textfläche: ✕ an der Fläche und „Löschen“ in der Leiste – auch mitten im Schreiben.
+      ...(place.free ? { removeHost: host.parentElement } : {}),
+    });
     if (!place.free) reflowPaper();
     // Nur das Blatt scrollen: scrollIntoView schöbe auf dem iPad auch die Seite mit der Leiste weg.
     {
@@ -3592,13 +3673,16 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     drawItems(page);
     paintToolbar();
   }
-  const addRich = (page, x, y, content, w = RICH_WIDTH) => addFreeItem(page, {
-    id: uid(), type: 'text', x, y, w: Math.min(w, Math.max(40, pages[page].w - x - 4)), h: 20, content, color: state.color,
+  const addRich = (page, x, y, content, w = RICH_WIDTH, fixedH = 0) => addFreeItem(page, {
+    id: uid(), type: 'text', x, y, w: Math.min(w, Math.max(40, pages[page].w - x - 4)), h: fixedH || 20, content, color: state.color,
+    ...(fixedH ? { fixedH: true } : {}),
   });
-  async function newRich(page, x, y, w) {
+  /** Neue Textfläche; mit `h` (aufgezogen) in fester Größe, sonst wächst sie mit dem Text. */
+  async function newRich(page, x, y, w, h = 0) {
     const width = Math.min(w || RICH_WIDTH, Math.max(40, pages[page].w - x - 4));
-    const result = await openEditor({ title: 'Neue Textfläche', spec: { content: [] }, widthCm: width / CM }, { free: { page, x, y, w: width } });
-    if (result?.content.length) addRich(page, x, y, result.content, width);
+    const height = h ? Math.max(RICH_MIN_H, Math.min(h, pages[page].h - y)) : 0;
+    const result = await openEditor({ title: 'Neue Textfläche', spec: { content: [] }, widthCm: width / CM }, { free: { page, x, y, w: width, ...(height ? { h: height } : {}) } });
+    if (result?.content.length) addRich(page, x, y, result.content, width, height);
   }
 
   /** Wo eingefügt wird: die Stelle aus dem Menü, sonst die zuletzt berührte, sonst die Mitte des Sichtfelds. */
@@ -3775,6 +3859,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       return [((e.clientX - r.left) / r.width) * p.w, ((e.clientY - r.top) / r.height) * p.h];
     };
     let gesture = null;
+    const onSheet = ([x, y]) => [Math.max(0, Math.min(p.w, x)), Math.max(0, Math.min(p.h, y))];
     // Der Finger scrollt (Browser, touch-action), solange er nichts greift. Greift er eine Auswahl
     // oder ist „Finger schreibt“ an, steht das Blatt still; dann scrollen zwei Finger (der begonnene Strich entfällt).
     const touches = new Map(); // pointerId → [clientX, clientY]
@@ -3915,6 +4000,15 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         pan = null;
       }
       if (e.target.closest?.('.ink-area-bar')) return; // Leiste über dem Bereich bedient sich selbst
+      // Bildlaufleiste einer Textfläche fester Größe: Sie scrollt deren Text, nichts sonst.
+      {
+        const sc = e.target.closest?.('.ink-rich-scroll');
+        if (sc && sc.scrollHeight > sc.clientHeight) {
+          const r = sc.getBoundingClientRect();
+          const bar = (sc.offsetWidth - sc.clientWidth) * (r.width / (sc.offsetWidth || 1));
+          if (bar > 0 && e.clientX >= r.right - bar) { e.stopPropagation(); return; }
+        }
+      }
       clearArea();
       if (e.target.closest?.('.ink-shape-text-edit')) return; // Schreiben in einer Form
       // Handballen: Solange der Stift schreibt und kurz danach zählt kein Finger.
@@ -4203,14 +4297,15 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         }
         if (gesture.line) {
           // Schon eine Linie: das Ende folgt dem Stift (am Geodreieck auf der Kante).
-          let [x, y] = toPage(e);
+          let [x, y] = onSheet(toPage(e));
           if (gesture.snap) [x, y] = projectOnSegment(x, y, gesture.snap[0], gesture.snap[1]);
           gesture.item.points[1] = [x, y, gesture.item.points[0][2]];
           gesture.el.setAttribute('d', gesture.item.tool === 'marker' ? polyline(gesture.item.points) : strokeOutline(gesture.item.points, gesture.item.width));
           return;
         }
         for (const ev of events.length ? events : [e]) {
-          let [x, y] = toPage(ev);
+          // Nicht über den Rand des Blatts hinaus (die Seite fängt den Stift auch daneben noch).
+          let [x, y] = onSheet(toPage(ev));
           // Am Geodreieck: genau auf der Kante bleiben.
           if (gesture.snap) [x, y] = projectOnSegment(x, y, gesture.snap[0], gesture.snap[1]);
           const last = gesture.item.points[gesture.item.points.length - 1];
@@ -4306,6 +4401,10 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
           if (it.id !== gesture.item) return it;
           if (it.type === 'shape' && gesture.corner !== undefined) return resizedShape(it, gesture.corner, x, y, 4 / state.zoom);
           if (it.type === 'image') return resizedKeepingRatio(it, gesture.corner, x, y);
+          if (isRich(it) && it.fixedH) {
+            const r = resizedBox(it, gesture.corner, x, y, RICH_MIN_H);
+            return r.w >= 40 ? r : { ...r, w: it.w, x: it.x };
+          }
           if (isRich(it)) return { ...resizedBox(it, gesture.corner, x, y, 40), h: it.h, y: it.y };
           if (gesture.corner !== undefined) return resizedBox(it, gesture.corner, x, y);
           const points = it.points.map((q) => q.slice());
@@ -4411,7 +4510,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         if (e.type !== 'pointerup') return;
         const [fx, fy] = g.from;
         const [tx, ty] = g.to || g.from;
-        if (Math.abs(tx - fx) >= 24 && Math.abs(ty - fy) >= 8) void newRich(p.i, Math.min(fx, tx), Math.min(fy, ty), Math.abs(tx - fx));
+        if (Math.abs(tx - fx) >= 24 && Math.abs(ty - fy) >= 8) void newRich(p.i, Math.min(fx, tx), Math.min(fy, ty), Math.abs(tx - fx), Math.abs(ty - fy));
         else placeText(p, fx, fy);
       } else if (g.kind === 'rect' && g.field) {
         showSvg(p.svg.querySelector('.ink-sel-rect'), false);

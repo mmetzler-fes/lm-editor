@@ -153,6 +153,13 @@ body.ink-open { overflow: hidden; }
 .ink-rich-inner .docspec > :first-child, .ink-rich-inner .docspec > .ds-b:first-child > :first-child { margin-top: 0; }
 .ink-rich-inner .docspec > :last-child, .ink-rich-inner .docspec > .ds-b:last-child > :last-child { margin-bottom: 0; }
 .ink-rich-edit { position: absolute; z-index: 5; width: 38px; height: 38px; margin: 14px 0 0 -52px; border: 1px solid #3b82f6; border-radius: 8px; background: #fff; font-size: 16px; line-height: 1; cursor: pointer; touch-action: manipulation; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); }
+.ink-rich-del { margin-top: 58px; color: #dc2626; border-color: #dc2626; }
+/* Aufgezogene Textfläche: feste Größe, der Text scrollt darin (Leiste knapp rechts neben der Fläche). */
+.ink-rich-fixed .ink-rich-scroll { position: absolute; top: 0; bottom: 0; left: 0; right: -12px; overflow-x: hidden; overflow-y: auto; pointer-events: auto; scrollbar-width: thin; }
+.ink-rich-fixed .ink-rich-scroll > .ink-rich-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; transform: scale(calc(var(--z) * 0.75)); }
+.ink-tool-text .ink-rich-fixed, .ink-rich-fixed.ink-selected { outline: 1px dashed #94a3b8; }
+.ink-rich-inline-free.ink-rich-fixed .ds-pm-surface { height: var(--ink-fixed-h); min-height: 0; overflow-x: hidden; overflow-y: auto; }
+.ink-rich-close { position: absolute; top: -16px; right: -16px; z-index: 6; width: 32px; height: 32px; padding: 0; border: 1px solid #dc2626; border-radius: 50%; background: #fff; color: #dc2626; font-size: 16px; line-height: 1; cursor: pointer; touch-action: manipulation; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); }
 .ink-sel-grabs { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .ink-sel-grabs > div { position: absolute; pointer-events: auto; touch-action: none; }
 .ink-text-editing .ink-sel-grabs, .ink-text-editing .ink-handles, .ink-text-editing .ink-sel-box, .ink-text-editing .ink-rich-edit { display: none; }

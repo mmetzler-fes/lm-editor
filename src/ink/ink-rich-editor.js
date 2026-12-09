@@ -25,8 +25,11 @@ export const empty = (spec) => (spec?.content || []).every((b) => {
   return (b.type || 'text') === 'text' && !String(b.text ?? '').trim() && !(Array.isArray(b.blocks) && b.blocks.length);
 });
 
-/** Ergebnis: die Spec – `null` bei „Abbrechen“. */
-export function openRichEditor({ title = 'Text', spec, widthCm = 16.5, formula = false, surfaceHost, barHost }) {
+/**
+ * Ergebnis: die Spec – `null` bei „Abbrechen“, `{ content: [] }` bei „Löschen“.
+ * `removeHost`: dort zusätzlich ein ✕ (Textfläche auf dem Blatt) – löscht wie „🗑 Löschen“ in der Leiste.
+ */
+export function openRichEditor({ title = 'Text', spec, widthCm = 16.5, formula = false, surfaceHost, barHost, removeHost = null }) {
   loadEditorStyles();
   return new Promise((resolve) => {
     const bar = document.createElement('div');
@@ -36,6 +39,7 @@ export function openRichEditor({ title = 'Text', spec, widthCm = 16.5, formula =
         <strong class="ink-rich-title"></strong>
         <button type="button" class="btn btn-secondary btn-sm ink-rich-md-open" title="Inhalt als Markdown ansehen und ändern">Ⓜ Markdown</button>
         <span class="ink-rich-status" role="status"></span>
+        ${removeHost ? '<button type="button" class="btn btn-secondary btn-sm ink-rich-remove" data-remove title="Textfläche entfernen">🗑 Löschen</button>' : ''}
         <button type="button" class="btn btn-secondary btn-sm" data-cancel>Abbrechen</button>
         <button type="button" class="btn btn-primary btn-sm" data-done>✓ Fertig</button>
       </div>`;
@@ -197,8 +201,27 @@ export function openRichEditor({ title = 'Text', spec, widthCm = 16.5, formula =
       pm.destroy?.();
       bar.remove();
       box.remove();
+      cross?.remove();
       resolve(result);
     };
+    // Löschen: Ist schon etwas geschrieben, erst nachfragen.
+    const remove = () => {
+      if (!empty(current) && !window.confirm('Textfläche mit ihrem Text löschen?')) return;
+      leave({ content: [] });
+    };
+    bar.querySelector('[data-remove]')?.addEventListener('click', remove);
+    let cross = null;
+    if (removeHost) {
+      cross = document.createElement('button');
+      cross.type = 'button';
+      cross.className = 'ink-rich-close';
+      cross.title = 'Textfläche löschen';
+      cross.setAttribute('aria-label', 'Textfläche löschen');
+      cross.textContent = '✕';
+      cross.addEventListener('pointerdown', (e) => e.stopPropagation());
+      cross.addEventListener('click', (e) => { e.stopPropagation(); remove(); });
+      removeHost.appendChild(cross);
+    }
     bar.querySelector('[data-cancel]').addEventListener('click', () => {
       if (!changed || window.confirm('Änderungen am Text verwerfen?')) leave(null);
     });

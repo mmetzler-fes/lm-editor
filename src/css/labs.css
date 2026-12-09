@@ -357,3 +357,22 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .lab-sql .sql-solution-code { margin: 0 0 0.4em; font: 13px/1.5 "DejaVu Sans Mono", Menlo, Consolas, monospace; white-space: pre-wrap; }
 /* Stift-Editor „Arbeitsblatt“: Lösungen verborgen */
 .ds-hide-solutions .lab-sql .sql-solution { display: none; }
+
+/* Antwortfeld und Zeichnung (answer-ui.js, drawing-ui.js): ohne Laborrahmen, schlicht wie ein Schreibfeld */
+.ds-lab.lab-antwort, .ds-lab.lab-zeichnung { border: 0; padding: 0; background: transparent; }
+.lab-answer .ans-input { width: 100%; box-sizing: border-box; border: 1px solid #9ca3af; border-radius: 6px; padding: 0.45em 0.6em; font: inherit; line-height: 1.6; background: #fff; resize: vertical; white-space: pre-wrap; }
+.lab-answer .ans-input:focus { outline: 2px solid #93c5fd; outline-offset: 1px; }
+.lab-answer .ans-input.ans-code { font-family: "DejaVu Sans Mono", Menlo, Consolas, monospace; font-size: 0.92em; }
+.lab-answer .ans-rel { min-height: 6em; }
+.lab-answer u.ans-fk, .ans-solution-panel u.ans-fk { text-decoration-style: dashed; }
+.lab-answer u.ans-pk, .lab-answer u.ans-fk { text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+.lab-answer .ans-bar { display: flex; flex-wrap: wrap; gap: 0.35em; align-items: center; margin-bottom: 0.3em; }
+.lab-answer .ans-settings:empty, .lab-answer .ans-solution:empty { display: none; }
+.lab-answer .ans-settings { margin-bottom: 0.4em; }
+.lab-answer .ans-solution-panel, .lab-drawing .drw-solution img { border: 1px solid #f3a3a3; background: #fff7f7; border-radius: 6px; padding: 0.4em 0.6em; margin-top: 0.3em; white-space: pre-wrap; }
+.lab-answer .ans-sol-teacher > summary { cursor: pointer; color: #9f1239; font-weight: 600; }
+.lab-drawing .drw-pic { border: 1px solid #9ca3af; border-radius: 6px; background: #fff; padding: 0.3em; min-height: 4em; overflow: auto; }
+.lab-drawing .drw-pic img { display: block; height: auto; }
+.lab-drawing .drw-empty { color: #6b7280; padding: 1.5em; text-align: center; }
+.lab-drawing .drw-bar { margin-bottom: 0.3em; }
+.ds-hide-solutions .lab-answer .ans-solution, .ds-hide-solutions .lab-drawing .drw-solution { display: none; }

@@ -89,6 +89,11 @@ export function taskPointsOf(doc) {
         tasks.set(local.key, local);
       }
       // SQL-Labor mit Musterlösung: bewertet wie ein Quiz der Aufgabe (Antwort-ID „lab:<Baustein>“).
+      // Antwortfeld und Zeichnung: Teil der Aufgabe, die Punkte vergibt die Lehrkraft.
+      if (b.type === 'lab' && (b.lab === 'antwort' || b.lab === 'zeichnung') && b.id && local) {
+        byModule.set(`lab:${b.id}`, local);
+        tasks.set(local.key, local);
+      }
       if (b.type === 'lab' && b.lab === 'sql' && b.id && b.preset?.check && local) {
         byModule.set(`lab:${b.id}`, local);
         tasks.set(local.key, local);

@@ -156,3 +156,15 @@ test('.zlm für Schüler: Musterlösung weg, Fingerabdruck bleibt', async () => 
   assert.equal(lab.preset.solution, undefined);
   assert.equal(lab.preset.check.rows, 1);
 });
+
+test('Antwortfeld: PK/FK-Markierung, Druckbild, Vorgabe bestimmt Art', async () => {
+  const { answerRuns, answerHtml } = await import('../src/labs/lab-core.js');
+  assert.deepEqual(answerRuns('A (++Nr++, +~K~+)')[0].map((r) => r.mark), [null, 'pk', null, 'fk', null]);
+  assert.match(answerHtml('<b>++x++'), /&lt;b&gt;<u class="ans-pk">x<\/u>/);
+  const svg = labSvg({ type: 'lab', lab: 'antwort', preset: { format: 'relation', lines: 3 } }, { text: 'R (++a++, +~b~+)', format: 'code' });
+  assert.match(svg, /stroke-dasharray/);
+  assert.equal(labMerge('antwort', { format: 'relation', lines: 3 }, { format: 'code', text: 'x' }).format, 'relation');
+  assert.deepEqual(labValidate({ type: 'lab', lab: 'antwort', preset: { format: 'relation', lines: 5 } }), []);
+  assert.equal(labValidate({ type: 'lab', lab: 'zeichnung', preset: { template: { src: 'javascript:alert(1)' } } }).length, 1);
+  assert.ok(LABS.find((l) => l.name === 'zeichnung').bare);
+});

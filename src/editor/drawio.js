@@ -57,7 +57,7 @@ const textToB64 = (text) => {
 };
 
 /** SVG-Text einer data:-URL (base64 oder Prozent-kodiert) – sonst null. */
-function svgTextOf(dataUrl) {
+export function svgTextOf(dataUrl) {
   const m = /^data:image\/svg\+xml(;charset=[^;,]+)?(;base64)?,(.*)$/is.exec(dataUrl);
   if (!m) return null;
   try { return m[2] ? b64ToText(m[3]) : decodeURIComponent(m[3]); } catch (_) { return null; }

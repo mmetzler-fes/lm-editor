@@ -21,7 +21,13 @@ export const LABS = [
   { name: 'sps', label: 'SPS-Labor', icon: '⏭', what: 'Ablaufkette (IEC 61131-3) mit Zuordnungstabelle erstellen und simulieren' },
   { name: 'spspro', label: 'SPS-Labor Pro', icon: '🧩', what: 'Bausteine OB1, FB, FC, DB in SCL und FUP mit Anlage und HMI simulieren' },
   { name: 'sql', label: 'SQL-Labor', icon: '🗄', what: 'SQL-Abfragen an einer vorgegebenen Datenbank üben (MySQL-nah)', group: 'it' },
+  // Antworten, die die Lehrkraft bewertet (Klassenarbeit): ohne Werkzeugleiste (bare).
+  { name: 'antwort', label: 'Antwortfeld', icon: '✍', what: 'Freie Antwort der Schüler (Text, Relationenmodell mit PK/FK, Code) – bewertet die Lehrkraft', group: 'answer', bare: true },
+  { name: 'zeichnung', label: 'Zeichnung', icon: '📐', what: 'Zeichnung mit draw.io aus einer Vorlage (z. B. ERM) – bewertet die Lehrkraft', group: 'answer', bare: true },
 ];
+/** Antwort-Labore: bewertet die Lehrkraft, zählen als Teil ihrer Aufgabe (doc-quiz.js taskPointsOf). */
+export const ANSWER_LABS = ['antwort', 'zeichnung'];
+export const ANSWER_FORMATS = ['text', 'relation', 'code'];
 export const LAB_NAMES = LABS.map((l) => l.name);
 export const LAB_MAX_JSON = 200000;
 
@@ -1875,7 +1881,8 @@ export function spsSvg(state, { active = [], vars = {}, edit = false } = {}) {
 
 // ==================== Vorgabe + Schülerstand, Prüfen, Zeichnen ====================
 
-const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }), sql: sqlDefault };
+const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }), sql: sqlDefault,
+  antwort: () => ({ format: 'text', lines: 4, text: '' }), zeichnung: () => ({ template: null }) };
 /** Listen, deren Einträge die Lehrkraft einzeln mit locked: true festlegen kann. */
 const LOCKABLE = { zeiger: ['items'], bode: ['params', 'curves'], ortskurve: ['params', 'curves'], logik: ['parts', 'wires'], sps: ['io', 'steps'], spspro: ['io', 'blocks'] };
 
@@ -1889,6 +1896,9 @@ export function labMerge(name, preset, state) {
   if (!state || typeof state !== 'object') return JSON.parse(JSON.stringify(base));
   const out = { ...JSON.parse(JSON.stringify(base)), ...JSON.parse(JSON.stringify(state)) };
   // SQL-Labor: Datenbank und Rechte bestimmt immer die Vorgabe.
+  // Antwortfeld: Art und Größe bestimmt die Vorgabe; Zeichnung: die Vorlage ebenso (der Schüler hat `drawing`).
+  if (name === 'antwort') for (const k of ['format', 'lines', 'solution']) { if (base[k] === undefined) delete out[k]; else out[k] = base[k]; }
+  if (name === 'zeichnung') for (const k of ['template', 'solution']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
   if (name === 'sql') for (const k of ['db', 'script', 'dbLabel', 'schema', 'allowWrite', 'solution', 'check']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
   for (const key of LOCKABLE[name] || []) {
     const fixed = (Array.isArray(base[key]) ? base[key] : []).filter((x) => x && x.locked);
@@ -1968,6 +1978,17 @@ export function labValidate(block) {
       for (const [k, max] of Object.entries(listMax)) {
         if (p[k] !== undefined && (!Array.isArray(p[k]) || p[k].length > max)) errors.push(`preset.${k}: Liste mit höchstens ${max} Einträgen.`);
       }
+      if (block.lab === 'antwort') {
+        if (p.format !== undefined && !ANSWER_FORMATS.includes(p.format)) errors.push(`preset.format: ${ANSWER_FORMATS.join(', ')} (Text, Relationenmodell mit PK/FK-Markierung, Code).`);
+        if (p.lines !== undefined && !(Number.isInteger(p.lines) && p.lines >= 1 && p.lines <= 40)) errors.push('preset.lines: Höhe in Zeilen, 1 bis 40.');
+        if (p.text !== undefined && typeof p.text !== 'string') errors.push('preset.text: Anfangstext.');
+        if (p.solution !== undefined && typeof p.solution !== 'string') errors.push('preset.solution: Musterlösung als Text (Schüler sehen sie nur mit 💡).');
+      }
+      if (block.lab === 'zeichnung') {
+        const okPic = (v) => v === null || (v && typeof v === 'object' && typeof v.src === 'string' && /^(data:image\/svg\+xml;base64,|https:\/\/|\/api\/)/.test(v.src));
+        if (p.template !== undefined && !okPic(p.template)) errors.push('preset.template: { src: data:image/svg+xml;base64,… (draw.io-SVG), w, h } oder null.');
+        if (p.solution !== undefined && !okPic(p.solution)) errors.push('preset.solution: Musterlösung als draw.io-SVG { src, w, h }.');
+      }
       if ((block.lab === 'sps' || block.lab === 'spspro') && p.plant !== undefined && (!p.plant || typeof p.plant !== 'object' || !Array.isArray(p.plant.items) || p.plant.items.length > 200)) {
         errors.push('preset.plant: { w, h, items: [...] } mit höchstens 200 Elementen.');
       }
@@ -2024,6 +2045,8 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'sps': return st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts);
       case 'spspro': return proSvg(st, opts);
       case 'sql': return sqlSvg(st, opts);
+      case 'antwort': return answerSvg(st, opts);
+      case 'zeichnung': return drawingSvg(st, opts);
       default: return '';
     }
   } catch (e) {
@@ -2212,4 +2235,72 @@ function sqlSvg(st, { width = 16 } = {}) {
   }
   y += 0.35;
   return `${svgOpen(W, y)}${parts.join('')}</svg>`;
+}
+
+
+// ==================== Antwortfeld und Zeichnung (bewertet die Lehrkraft) ====================
+
+/**
+ * Antworttext: `++…++` unterstrichen (Primärschlüssel), `+~…~+` gestrichelt unterstrichen (Fremdschlüssel).
+ * → Zeilen aus Stücken { text, mark: null | 'pk' | 'fk' }.
+ */
+export function answerRuns(text) {
+  return String(text ?? '').split('\n').map((lineText) => {
+    const out = [];
+    const re = /\+\+([^\n]+?)\+\+|\+~([^\n]+?)~\+/g;
+    let at = 0;
+    for (const m of lineText.matchAll(re)) {
+      if (m.index > at) out.push({ text: lineText.slice(at, m.index), mark: null });
+      out.push({ text: m[1] ?? m[2], mark: m[1] !== undefined ? 'pk' : 'fk' });
+      at = m.index + m[0].length;
+    }
+    if (at < lineText.length) out.push({ text: lineText.slice(at), mark: null });
+    return out;
+  });
+}
+
+/** Antwort als sicheres HTML (Ergebnisansicht der Lehrkraft, Rückmeldung). */
+export function answerHtml(text, format = 'text') {
+  const rows = answerRuns(text).map((runs) => runs.map((r) => {
+    const t = escX(r.text);
+    return r.mark === 'pk' ? `<u class="ans-pk">${t}</u>` : r.mark === 'fk' ? `<u class="ans-fk" style="text-decoration-style:dashed">${t}</u>` : t;
+  }).join(''));
+  return format === 'code' ? `<pre class="ans-code">${rows.join('\n')}</pre>` : rows.join('<br>');
+}
+
+function answerSvg(st, { width = 16 } = {}) {
+  const W = width;
+  const lines = Number.isInteger(st.lines) ? st.lines : 4;
+  const lh = 0.8;
+  const H = lines * lh + 0.3;
+  const mono = st.format === 'code';
+  const size = mono ? 0.32 : 0.36;
+  const parts = [`<rect x="0.02" y="0.02" width="${r3(W - 0.04)}" height="${r3(H - 0.04)}" fill="#ffffff" stroke="#9ca3af" stroke-width="0.02"/>`];
+  for (let i = 1; i <= lines; i++) parts.push(line(0.25, i * lh + 0.05, W - 0.25, i * lh + 0.05, '#d1d5db', 0.015));
+  answerRuns(st.text).slice(0, lines).forEach((runs, i) => {
+    let x = 0.3;
+    const y = (i + 1) * lh - 0.12;
+    for (const r of runs) {
+      const w = sqlW(r.text, size, mono);
+      parts.push(`<text x="${r3(x)}" y="${r3(y)}" font-size="${size}" ${mono ? MONO : FONT} fill="#1d4ed8" xml:space="preserve">${escX(r.text)}</text>`);
+      if (r.mark) parts.push(line(x, y + 0.07, x + w, y + 0.07, '#1d4ed8', 0.025, r.mark === 'fk' ? ' stroke-dasharray="0.12 0.08"' : ''));
+      x += w;
+    }
+  });
+  return `${svgOpen(W, H)}${parts.join('')}</svg>`;
+}
+
+/** Zeichnung: das Bild (Schüler oder Vorlage) als <image> – im Druck setzt worksheets.service es als Bild. */
+function drawingSvg(st, { width = 16 } = {}) {
+  const pic = st.drawing || st.template;
+  const W = width;
+  if (!pic?.src) {
+    const H = 6;
+    return `${svgOpen(W, H)}<rect x="0.02" y="0.02" width="${r3(W - 0.04)}" height="${r3(H - 0.04)}" fill="#fff" stroke="#9ca3af" stroke-width="0.02" stroke-dasharray="0.2 0.12"/>${text(W / 2, H / 2, 'Zeichnung (draw.io)', { size: 0.4, fill: '#6b7280', anchor: 'middle' })}</svg>`;
+  }
+  const w = Number(pic.w) || 600;
+  const h = Number(pic.h) || 400;
+  const dw = Math.min(W, (w / 96) * 2.54);
+  const dh = (dw * h) / w;
+  return `${svgOpen(dw, dh)}<image x="0" y="0" width="${r3(dw)}" height="${r3(dh)}" href="${escX(pic.src)}" xlink:href="${escX(pic.src)}"/></svg>`;
 }

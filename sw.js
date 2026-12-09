@@ -37,6 +37,8 @@ const CORE = [
   'src/labs/plant-ui.js',
   'src/labs/sql-core.js',
   'src/labs/sql-ui.js',
+  'src/labs/answer-ui.js',
+  'src/labs/drawing-ui.js',
   // Datenbanken des SQL-Labors (fahrradvermietung_7 mit 1,2 MB erst beim ersten Öffnen).
   'src/labs/sql-db/fahrschule_1.sql',
   'src/labs/sql-db/fahrschule_3.sql',

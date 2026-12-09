@@ -121,3 +121,30 @@ describe('Punkte der Aufgaben (scoreRun)', () => {
     expect(scoreRun([{ moduleId: 'x', isCorrect: true }, { moduleId: 'y', points: 0.25 }])).toMatchObject({ score: 1.25, total: 2 });
   });
 });
+
+describe('Antwortfeld und Zeichnung: Teil der Aufgabe, Punkte von der Lehrkraft', () => {
+  const ka = doc('ka2', [
+    { type: 'task', title: 'A', points: 4, blocks: [{ type: 'lab', lab: 'antwort', id: 'b1', preset: { format: 'relation' } }] },
+    { type: 'task', title: 'B', points: 6 },
+    { type: 'lab', lab: 'sql', id: 's1', preset: { db: 'fahrschule_1', solution: 'SELECT 1', check: { rows: 1 } } },
+    { type: 'lab', lab: 'zeichnung', id: 'z1' },
+  ]);
+  it('lab:<id> gehört zur Aufgabe; offen zählt 0, Teilpunkte als Anteil', () => {
+    const { byModule } = taskPointsOf(ka);
+    expect(byModule.get('lab:b1').points).toBe(4);
+    expect(byModule.get('lab:z1').points).toBe(6);
+    const run = scoreRun([
+      { moduleId: 'lab:b1', pending: true, points: 0 },
+      { moduleId: 'lab:s1', isCorrect: true },
+      { moduleId: 'lab:z1', pending: true, points: 0 },
+    ], [ka]);
+    expect(run.total).toBe(10);
+    expect(run.score).toBe(3);
+    const graded = scoreRun([
+      { moduleId: 'lab:b1', points: 3 / 4 },
+      { moduleId: 'lab:s1', isCorrect: true },
+      { moduleId: 'lab:z1', points: 0.5 },
+    ], [ka]);
+    expect(graded.score).toBe(7.5);
+  });
+});

@@ -177,6 +177,8 @@ const LOADERS = {
   sps: () => import('./sps-ui.js'),
   spspro: () => import('./plcpro-ui.js'),
   sql: () => import('./sql-ui.js'),
+  antwort: () => import('./answer-ui.js'),
+  zeichnung: () => import('./drawing-ui.js'),
 };
 
 /** Weiteres Labor anmelden (Name, Lader des Moduls mit mount()). */
@@ -340,7 +342,8 @@ export async function mountLab(host, block, { mode = 'student', saved = null, on
   const body = h('div', { class: 'lab-body' });
   let api = null;
   const current = () => api?.getState() ?? labMerge(block.lab, block.preset, saved);
-  if (tools) {
+  // Antwortfeld und Zeichnung: ohne Werkzeugleiste (Neu, Kopieren, Bild) – sie sind eine Antwort, kein Labor.
+  if (tools && !info.bare) {
     const sheet = () => host.closest('[data-ink-figures]');
     const bar = h('div', { class: 'lab-bar' },
       h('span', { class: 'lab-title', text: `${info.icon} ${info.label}` }),

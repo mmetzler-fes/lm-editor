@@ -1334,6 +1334,38 @@ export function odtPackageToHtml(pkg, fileName = '', opts = {}) {
         const m = /translate\s*\(\s*[-\d.]+[a-z]*\s+([-\d.]+[a-z]*)\s*\)/.exec(c.attrs['draw:transform'] || '');
         return (m && toPx(m[1])) ?? undefined;
     };
+    // ---- Ausgeblendetes (Lösung im Arbeitsblatt) ----
+    // Ausgeblendete Absätze, Zeichen, Bereiche, Felder: wird eine Lösung (data-solution), nie sichtbarer Text.
+    // Innerhalb einer schon ausgeblendeten Hülle (hiddenDepth > 0) steht es als gewöhnlicher Inhalt darin.
+    let hiddenDepth = 0;
+    const solutionWrap = (html) => (html ? `<div data-solution="1">${html}</div>` : '');
+    const asHidden = (fn) => { hiddenDepth++; try { return fn(); } finally { hiddenDepth--; } };
+    /** Absatz/Überschrift ausgeblendet: Vorlage mit text:display="none" oder Feld „Versteckter Absatz“. */
+    const isHiddenPara = (c) => !!styles.prop(c.attrs['text:style-name'], 'hidden')
+        || elements(c).some((x) => x.name === 'text:hidden-paragraph' && x.attrs['text:is-hidden'] !== 'false');
+    /** Bereich ausgeblendet (Bereich → Ausblenden, auch mit Bedingung). */
+    const isHiddenSection = (c) => c.attrs['text:display'] === 'none' || c.attrs['text:display'] === 'condition' || !!c.attrs['text:condition'];
+    /** Liste/Tabelle, deren Absätze mit Text alle ausgeblendet sind. */
+    const allHidden = (n) => {
+        let any = false;
+        let all = true;
+        const visit = (x) => {
+            if (!all)
+                return;
+            if (x.name === 'text:p' || x.name === 'text:h') {
+                if (!textOf(x).trim())
+                    return;
+                any = true;
+                if (!isHiddenPara(x))
+                    all = false;
+                return;
+            }
+            for (const c of elements(x))
+                visit(c);
+        };
+        visit(n);
+        return any && all;
+    };
     const byPosition = (out) => {
         const slots = out.map((s, k) => ('block' in s && typeof s.y === 'number' ? k : -1)).filter((k) => k >= 0);
         if (slots.length > 1) {
@@ -1384,7 +1416,29 @@ export function odtPackageToHtml(pkg, fileName = '', opts = {}) {
                 case 'text:line-break':
                     out.push({ inline: '<br>' });
                     break;
+                case 'text:hidden-text': {
+                    // Feld „Versteckter Text“: sein Text wird eine Lösung an dieser Stelle.
+                    const v = c.attrs['text:string-value'] || textOf(c);
+                    if (v && hiddenDepth)
+                        out.push({ inline: esc(v) });
+                    else if (v && c.attrs['text:is-hidden'] !== 'false')
+                        out.push({ block: solutionWrap(`<p>${esc(v)}</p>`) });
+                    else if (v)
+                        out.push({ inline: esc(v) });
+                    break;
+                }
+                case 'text:hidden-paragraph':
+                    break;
                 case 'text:span': {
+                    // Ausgeblendete Zeichen im Satz: als Lösung an dieser Stelle (der Absatz teilt sich dort).
+                    if (!hiddenDepth && styles.prop(c.attrs['text:style-name'], 'hidden')) {
+                        const inner = asHidden(() => inline(c));
+                        const html = inner.map((x) => ('inline' in x ? x.inline : '')).join('').trim();
+                        if (html.replace(/<[^>]+>|&nbsp;|&emsp;|\s/g, ''))
+                            out.push({ block: solutionWrap(`<p>${wrap(html, c.attrs['text:style-name'])}</p>`) });
+                        inner.filter((x) => 'block' in x).forEach((x) => out.push({ block: solutionWrap(x.block) }));
+                        break;
+                    }
                     const inner = inline(c);
                     for (const seg of inner) {
                         out.push('inline' in seg ? { inline: wrap(seg.inline, c.attrs['text:style-name']) } : seg);
@@ -1989,23 +2043,26 @@ export function odtPackageToHtml(pkg, fileName = '', opts = {}) {
                         : styles.inherits(c.attrs['text:style-name'], /^Subtitle$/i) ? 'h3' : 'p';
                 const numbered = c.name === 'text:h' && /^h[2-4]$/.test(tag) && outlineLevel <= 3
                     && outlineNumbered[outlineLevel] && c.attrs['text:is-list-header'] !== 'true';
-                const plainHtml = paragraph(c, tag);
+                const hidePara = !hiddenDepth && isHiddenPara(c);
+                const plainHtml = hidePara ? asHidden(() => paragraph(c, tag)) : paragraph(c, tag);
                 const rawHtml = numbered
                     ? plainHtml.replace(/^<(h[2-4])(?=[ >])/, `<$1 data-ds="${['section', 'task', 'subtask'][outlineLevel - 1]}"`)
                     : plainHtml;
                 const html = c.name === 'text:p' && tag === 'p' ? recognizeParagraphPattern(c, rawHtml) : rawHtml;
                 // Ausgeblendet (Lösung im Arbeitsblatt): bleibt verborgen – als Lösung, nicht als Text.
-                if (styles.prop(c.attrs['text:style-name'], 'hidden')) {
+                if (hidePara) {
                     if (!/^<p data-empty="1">/.test(html))
-                        parts.push(`<div data-solution="1">${html}</div>`);
+                        parts.push(solutionWrap(html));
                 }
                 else
                     parts.push(html);
             }
             else if (c.name === 'text:list')
-                parts.push(list(c, undefined, 1));
+                parts.push(!hiddenDepth && allHidden(c) ? solutionWrap(asHidden(() => list(c, undefined, 1))) : list(c, undefined, 1));
             else if (c.name === 'table:table')
-                parts.push(table(c));
+                parts.push(!hiddenDepth && allHidden(c) ? solutionWrap(asHidden(() => table(c))) : table(c));
+            else if (c.name === 'text:section' && !hiddenDepth && isHiddenSection(c))
+                parts.push(solutionWrap(asHidden(() => blocks(c))));
             else if (c.name === 'text:section' || c.name === 'text:index-body')
                 parts.push(blocks(c));
             else if (c.name === 'draw:frame' || c.name === 'draw:a') {

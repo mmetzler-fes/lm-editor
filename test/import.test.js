@@ -153,3 +153,29 @@ test('.odt: lange nummerierte Teilaufgabe bleibt Teilaufgabe; Tabelle in 8 pt be
   assert.match(html, /<td><p><span style="font-size:8pt">lehrer_id<\/span><\/p><\/td>/);
   assert.match(html, /<td><p>normal<\/p><\/td>/);
 });
+
+test('.odt: ausgeblendete Zeichen, Bereiche, Listen und Felder werden Lösungen – kein sichtbarer Text', async () => {
+  const { zipSync, strToU8 } = await import('../src/vendor/fflate/fflate.js');
+  const ns = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3"';
+  const content = `<office:document-content ${ns}><office:automatic-styles>`
+    + '<style:style style:name="T1" style:family="text"><style:text-properties text:display="none"/></style:style>'
+    + '<style:style style:name="P9" style:family="paragraph"><style:text-properties text:display="none"/></style:style>'
+    + '</office:automatic-styles><office:body><office:text>'
+    + '<text:p>Antwort: <text:span text:style-name="T1">geheim1</text:span> Ende</text:p>'
+    + '<text:section text:name="L" text:display="none"><text:p>geheim2</text:p></text:section>'
+    + '<text:list><text:list-item><text:p text:style-name="P9">geheim3</text:p></text:list-item></text:list>'
+    + '<text:p>Feld <text:hidden-text text:condition="ooow:1" text:string-value="geheim4" text:is-hidden="true"/></text:p>'
+    + '<text:p><text:hidden-paragraph text:condition="ooow:1" text:is-hidden="true"/>geheim5</text:p>'
+    + '<text:p>sichtbar</text:p>'
+    + '</office:text></office:body></office:document-content>';
+  const bytes = zipSync({ mimetype: strToU8('application/vnd.oasis.opendocument.text'), 'content.xml': strToU8(content) }, { level: 0 });
+  const { html } = odtToHtml(bytes, 'x.odt');
+  const outside = html.replace(/<div data-solution="1">[\s\S]*?<\/div>/g, '');
+  for (const k of [1, 2, 3, 4, 5]) {
+    assert.match(html, new RegExp(`<div data-solution="1">(?:(?!</div>).)*geheim${k}`), `geheim${k} als Lösung: ${html}`);
+    assert.doesNotMatch(outside, new RegExp(`geheim${k}`), `geheim${k} sichtbar: ${html}`);
+  }
+  assert.match(outside, /Antwort:/);
+  assert.match(outside, /Ende/);
+  assert.match(outside, /sichtbar/);
+});

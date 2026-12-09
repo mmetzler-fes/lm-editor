@@ -44,6 +44,8 @@ export function esp32Sketch(io = []) {
 //
 // Pins unten an die eigene Schaltung anpassen.
 // Eingänge mit INPUT_PULLUP: Taster/Schalter gegen GND – gedrückt = LOW, darum invert = true.
+// Ausgänge: invert = false, wenn die LED bei HIGH leuchtet (LED + Vorwiderstand gegen GND);
+// invert = true, wenn sie bei LOW leuchtet (LED gegen 3,3 V, bei manchen Boards so verdrahtet).
 // Ausgänge nie direkt mit Motoren oder Relais belasten – Treiber bzw. Relaismodul dazwischen.
 
 struct Signal { const char* addr; int pin; bool input; bool invert; int last; };
@@ -72,7 +74,7 @@ void setup() {
   Serial.begin(115200);
   for (int i = 0; i < COUNT; i++) {
     if (signals[i].input) pinMode(signals[i].pin, INPUT_PULLUP);
-    else { pinMode(signals[i].pin, OUTPUT); digitalWrite(signals[i].pin, LOW); }
+    else { pinMode(signals[i].pin, OUTPUT); digitalWrite(signals[i].pin, signals[i].invert ? HIGH : LOW); } // aus
   }
 }
 
@@ -82,9 +84,9 @@ void handle(String cmd) {
   int eq = cmd.indexOf('=');
   if (eq < 0) return;
   String addr = cmd.substring(0, eq);
-  int v = cmd.substring(eq + 1).toInt() ? HIGH : LOW;
+  bool on = cmd.substring(eq + 1).toInt() != 0;
   for (int i = 0; i < COUNT; i++) {
-    if (!signals[i].input && addr == signals[i].addr) digitalWrite(signals[i].pin, v);
+    if (!signals[i].input && addr == signals[i].addr) digitalWrite(signals[i].pin, (on != signals[i].invert) ? HIGH : LOW);
   }
 }
 

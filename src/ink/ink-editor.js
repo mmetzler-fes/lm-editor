@@ -888,7 +888,7 @@ const LAB_LIVE = '.lab-live';
 const OWN_ZOOM = '.lab-live .lab-zoom-viewport, .lab-live .plant-stage';
 // Was der Stift auf einem Quiz greift, statt zu scrollen.
 const QUIZ_GRAB = 'input, textarea, select, button, a, label, [contenteditable="true"], canvas, .dnd-player-drag, .dnd-player-draggables, [draggable="true"]';
-const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-rich-edit, .ink-area-bar, .ink-code-copy';
+const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-rich-edit, .ink-area-bar';
   const isEditable = (t) => !!t?.closest?.('input, textarea, [contenteditable="true"]') && !t.closest('input[type="checkbox"], input[type="radio"], input[type="file"], input[type="range"], input[type="color"]');
   const holdStylus = (e) => {
     const t = e.target;
@@ -919,7 +919,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     if (t.closest?.('.ink-text')) return; // ins Textfeld tippen bleibt möglich
     // Greift der erste Finger eine Auswahl, scrollt der Browser nicht (siehe bindInput).
     if (fingerScrolls() && !freeFingers.size && e.cancelable && t.closest?.('.ink-page')
-      && !t.closest('.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-shape-text-edit, .ink-rich-edit, .ink-code-copy')) e.preventDefault();
+      && !t.closest('.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-shape-text-edit, .ink-rich-edit')) e.preventDefault();
   };
   document.addEventListener('touchstart', holdStylus, { passive: false, capture: true });
   document.addEventListener('touchmove', holdStylus, { passive: false, capture: true });
@@ -1655,7 +1655,6 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     try { await document.fonts?.ready; } catch (_) { /* ohne */ }
     paperView = { el: sheet, host, blocks: [], pending: false };
     placeInserts(sheet);
-    addCodeCopy(sheet);
     karoMap = karoOf(layer);
     applyKaro();
     const page = { i: 0, w: 0, h: 0, el, svg: el.querySelector('.ink-svg'), top: el.querySelector('.ink-top'), texts: el.querySelector('.ink-texts'), paper: true };
@@ -2025,27 +2024,6 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
    * Selbst Eingefügtes ins Blatt setzen – hinter seinen Baustein, sonst ans Ende: Schreibfelder und
    * (mit `content`) Textblöcke, Tabellen, Bilder der eigenen Ebene. Sie schieben den Rest nach unten.
    */
-  /**
-   * Code im Blatt (HTML, SQL …): „📋 Kopieren“ oben rechts – auch in der Klassenarbeit, damit Schüler den
-   * vorgegebenen Code in ihren Editor übernehmen können (Markieren geht im Stift-Editor sonst nicht).
-   */
-  function addCodeCopy(sheet) {
-    sheet.querySelectorAll('pre.ds-code:not(.ds-code-run)').forEach((pre) => {
-      if (pre.querySelector('.ink-code-copy')) return;
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'ink-code-copy';
-      b.textContent = '📋 Kopieren';
-      b.title = 'Den Code in die Zwischenablage kopieren';
-      b.addEventListener('pointerdown', (e) => e.stopPropagation());
-      b.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        void copyText(pre.querySelector('code')?.textContent ?? '');
-      });
-      pre.prepend(b);
-    });
-  }
   function placeInserts(sheet) {
     const root = sheet.querySelector('.docspec') || sheet;
     for (const ins of inserts) {
@@ -4284,7 +4262,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       }
       // Im Dokument: Karo-Anfasser und Textfelder (mit dem Text-Werkzeug) gehen
       // an das Blatt; alles andere fängt der Editor vorher ab.
-      if (p.paper && (e.target.closest?.('.ink-karo-handle, .ink-karo-tools, .ink-insert-mark, .ink-code-copy')
+      if (p.paper && (e.target.closest?.('.ink-karo-handle, .ink-karo-tools, .ink-insert-mark')
         || (state.tool === 'text' && e.target.closest?.('.ink-text')))) return;
       // Der erste Finger scrollt, außer er greift die Auswahl oder das Geodreieck.
       // Antippen wählt beim Auswählen trotzdem, lange Drücken öffnet das Menü.

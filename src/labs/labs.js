@@ -362,9 +362,11 @@ export async function mountLab(host, block, { mode = 'student', saved = null, on
         if (!taken) say('Aufs Blatt geht hier nicht – „📋 Bild“ kopieren und einfügen.');
       } }, '➕ Aufs Blatt'),
       status);
+    // Klassenarbeit: nur der Titel – Neu/Kopieren/Einfügen/Bild braucht dort niemand, „Neu“ löschte die Abfrage.
+    if (exam) bar.querySelectorAll('.lab-btn').forEach((b) => b.remove());
     host.append(bar);
     // ➕ nur im Stift-Editor (sein Blatt trägt data-ink-figures) – das Blatt entsteht erst nach dem Einhängen.
-    requestAnimationFrame(() => { bar.querySelector('.lab-to-sheet').hidden = !sheet(); });
+    requestAnimationFrame(() => { const to = bar.querySelector('.lab-to-sheet'); if (to) to.hidden = !sheet(); });
   }
   host.append(body);
   api = mod.mount(body, { state: labMerge(block.lab, block.preset, saved), mode, onChange, say, exam });

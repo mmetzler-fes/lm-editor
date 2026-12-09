@@ -891,9 +891,14 @@ const QUIZ_GRAB = 'input, textarea, select, button, a, label, [contenteditable="
 const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-rich-edit, .ink-area-bar';
   const isEditable = (t) => !!t?.closest?.('input, textarea, [contenteditable="true"]') && !t.closest('input[type="checkbox"], input[type="radio"], input[type="file"], input[type="range"], input[type="color"]');
   const holdStylus = (e) => {
-    if (textMode) return; // Text markieren: Stift und Finger markieren wie gewohnt
     const t = e.target;
     const inPage = !!t.closest?.('.ink-scroll');
+    if (textMode) {
+      // Text markieren: Der Finger markiert wie gewohnt (iPad: lange drücken). Der Stift würde am iPad nur scrollen –
+      // er markiert hier selbst (textPenDown), also kein Scrollen auf dem Blatt.
+      if (inPage && e.cancelable && [...e.touches].some((x) => x.touchType === 'stylus') && !t.closest?.('.ink-textsel-bar')) e.preventDefault();
+      return;
+    }
     if ([...e.touches].some((x) => x.touchType === 'stylus')) {
       if (!e.cancelable) return;
       if (inPage) {
@@ -3537,6 +3542,8 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     bar.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); }); // Markierung bleibt stehen
     bar.addEventListener('click', (e) => {
       const act = e.target.closest('[data-ts]')?.dataset.ts;
+      // Am iPad hebt das Antippen des Knopfs die Markierung oft schon auf: dann die zuletzt gemerkte.
+      restoreTextSelection();
       if (act === 'copy') void copyText(window.getSelection()?.toString());
       else if (act === 'mark') markSelectedText();
       else if (act === 'done') leaveTextMode();
@@ -3545,10 +3552,54 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     overlay.classList.add('ink-text-select');
     // Markieren in der Farbe des Textmarkers (wie er auf dem Blatt erscheint: halb durchsichtig).
     overlay.style.setProperty('--ink-textsel', state.marker);
-    textMode = { bar };
+    const remember = () => {
+      const sel = window.getSelection();
+      if (textMode && sel && !sel.isCollapsed && sel.rangeCount && paperView?.el.contains(sel.anchorNode)) textMode.range = sel.getRangeAt(0).cloneRange();
+    };
+    document.addEventListener('selectionchange', remember);
+    textMode = { bar, range: null, off: () => document.removeEventListener('selectionchange', remember) };
+  }
+  /** Markierung leer (am iPad nach dem Antippen eines Knopfs)? Die zuletzt gemerkte wiederherstellen. */
+  function restoreTextSelection() {
+    const sel = window.getSelection();
+    if (!textMode?.range || (sel && !sel.isCollapsed)) return;
+    try { sel.removeAllRanges(); sel.addRange(textMode.range); } catch (_) { /* Blatt neu gezeichnet */ }
+  }
+  /** Stelle im Text unter (x, y) – für das Markieren mit dem Stift. */
+  function caretAt(x, y) {
+    if (document.caretPositionFromPoint) {
+      const c = document.caretPositionFromPoint(x, y);
+      if (c?.offsetNode) return { node: c.offsetNode, offset: c.offset };
+    }
+    const r = document.caretRangeFromPoint?.(x, y);
+    return r ? { node: r.startContainer, offset: r.startOffset } : null;
+  }
+  /** Stift im Modus „Text markieren“: Ziehen markiert von der Aufsetzstelle bis zur Spitze (das iPad scrollte sonst nur). */
+  function textPenDown(e) {
+    const from = caretAt(e.clientX, e.clientY);
+    if (!from || !paperView?.el.contains(from.node)) return;
+    e.preventDefault();
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.collapse(from.node, from.offset);
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      const to = caretAt(ev.clientX, ev.clientY);
+      if (to && paperView?.el.contains(to.node)) { try { sel.setBaseAndExtent(from.node, from.offset, to.node, to.offset); } catch (_) { /* egal */ } }
+    };
+    const up = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+    };
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
   }
   function leaveTextMode() {
     if (!textMode) return;
+    textMode.off?.();
     textMode.bar.remove();
     textMode = null;
     overlay.classList.remove('ink-text-select');
@@ -4147,7 +4198,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         pan = null;
       }
       if (e.target.closest?.('.ink-area-bar')) return; // Leiste über dem Bereich bedient sich selbst
-      if (textMode && p.paper) return; // Text markieren: Der Browser markiert, nichts sonst
+      if (textMode && p.paper) { if (e.pointerType === 'pen') textPenDown(e); return; } // Text markieren: Browser bzw. Stift markiert
       // Bildlaufleiste einer Textfläche fester Größe: Sie scrollt deren Text, nichts sonst.
       {
         const sc = e.target.closest?.('.ink-rich-scroll');

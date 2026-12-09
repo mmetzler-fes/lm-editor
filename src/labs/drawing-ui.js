@@ -44,7 +44,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     pic.replaceChildren(p?.src
       ? h('img', { src: p.src, alt: teacher ? 'Vorlage der Zeichnung' : 'Zeichnung', style: `max-width:100%;width:${Math.min(p.w || 600, 1000)}px` })
       : h('div', { class: 'drw-empty', text: teacher ? 'Noch keine Vorlage – leer beginnen oder „📐 Vorlage zeichnen“.' : 'Noch nichts gezeichnet.' }));
-    bar.replaceChildren(
+    // replaceChildren macht aus null den Text „null“ – leere Knöpfe vorher herausfiltern.
+    bar.replaceChildren(...[
       h('button', { type: 'button', class: 'lab-btn lab-btn-primary', onclick: () => open() }, teacher ? '📐 Vorlage zeichnen' : '📐 In draw.io zeichnen'),
       !teacher && st.drawing ? h('button', { type: 'button', class: 'lab-btn', title: 'Eigene Zeichnung verwerfen und mit der Vorlage neu beginnen', onclick: () => {
         if (!confirm('Eigene Zeichnung verwerfen und mit der Vorlage neu beginnen?')) return;
@@ -53,7 +54,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       teacher ? h('button', { type: 'button', class: 'lab-btn', title: 'Musterlösung zeichnen (Schüler sehen sie nur mit 💡)', onclick: () => open('solution') }, st.solution ? '💡 Musterlösung ändern' : '💡 Musterlösung zeichnen') : null,
       teacher && st.template ? h('button', { type: 'button', class: 'lab-btn', onclick: () => { st.template = null; paint(); changed(); } }, 'Vorlage entfernen') : null,
       h('span', { class: 'lab-hint', text: teacher ? 'Bewertet die Lehrkraft (Ergebnisse der Klassenarbeit).' : 'Öffnet draw.io im Vollbild – „Speichern und beenden“ übernimmt die Zeichnung.' }),
-    );
+    ].filter(Boolean));
     solBox.replaceChildren();
     if (!teacher && !exam && st.solution?.src) {
       const img = h('img', { src: st.solution.src, alt: 'Musterlösung', style: 'max-width:100%', hidden: true });

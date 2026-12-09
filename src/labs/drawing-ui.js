@@ -26,7 +26,11 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const { editInDrawio, drawioAvailable, drawioModelOf, svgTextOf } = await import('../editor/drawio.js');
     if (!drawioAvailable()) { say('draw.io ist auf diesem Server nicht eingerichtet.'); return; }
     const start = which === 'solution' ? st.solution || st.template : which === 'template' ? st.template : current();
-    const model = start?.src?.startsWith('data:') ? drawioModelOf(svgTextOf(start.src) || '') : null;
+    // Vorlage als data: oder als Datei auf dem Server (die KI-Schnittstelle legt Bilder als Datei ab).
+    let svgText = null;
+    if (start?.src?.startsWith('data:')) svgText = svgTextOf(start.src);
+    else if (start?.src) { try { const r = await fetch(start.src, { credentials: 'same-origin' }); if (r.ok) svgText = await r.text(); } catch (_) { /* ohne Vorlage */ } }
+    const model = svgText ? drawioModelOf(svgText) : null;
     const res = await editInDrawio({ model, title: teacher ? (which === 'solution' ? 'Musterlösung' : 'Vorlage') : 'Meine Zeichnung', page: { landscape: false } });
     if (!res?.src) return;
     const picture = { src: res.src, w: Math.round(res.widthPx || 600), h: Math.round(res.heightPx || 400) };

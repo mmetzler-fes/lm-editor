@@ -893,6 +893,8 @@ export function mountTiptapSurface(box, host) {
   });
   el.addEventListener('contextmenu', (e) => {
     if (e.shiftKey) return; // Menü des Browsers
+    // Eingabefelder in Bausteinen (SQL-Feld, Antwortfeld, Python-Code): Menü des Browsers mit Ausschneiden/Kopieren/Einfügen.
+    if (e.target.closest?.('.ds-lab textarea, .ds-lab input, .ds-lab [contenteditable="true"], .py-block textarea')) return;
     e.preventDefault();
     // Mehrere Bausteine markiert (Strg+Klick, ⠿) und in einen davon geklickt: eigenes Menü, Markierung bleibt.
     const top = pm.blockAt(e.clientX, e.clientY);

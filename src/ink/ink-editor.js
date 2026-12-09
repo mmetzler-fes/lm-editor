@@ -4728,8 +4728,9 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     // auf einem Strich oder Textfeld das Menü der Auswahl, sonst Werkzeuge, Rückgängig, Einfügen.
     p.el.addEventListener('contextmenu', (e) => {
       if (state.editing || textMode) return; // Text markieren: Menü des Browsers (Kopieren)
-      // In einem Quiz oder Textfeld bleibt das Menü des Browsers (Kopieren, Rechtschreibung).
-      if (e.target.closest?.('.ds-quiz-live input, .ds-quiz-live textarea, .py-block textarea, .py-block input, .lab-live input, .lab-live select, .ink-text[contenteditable="true"]:focus')) return;
+      // In einem Quiz oder Textfeld bleibt das Menü des Browsers (Kopieren, Rechtschreibung) – auch im
+      // SQL-Feld, Antwortfeld und Code eines Labors (Ausschneiden/Kopieren/Einfügen, auch in der Klassenarbeit).
+      if (e.target.closest?.('.ds-quiz-live input, .ds-quiz-live textarea, .py-block textarea, .py-block input, .lab-live input, .lab-live select, .lab-live textarea, .lab-live [contenteditable="true"], .ink-text[contenteditable="true"]:focus')) return;
       e.preventDefault();
       // Die Löschtaste des Stifts hat radiert – kein Menü und kein Wechsel zu „Auswählen“.
       if (Date.now() - penEraseAt < 1000) return;

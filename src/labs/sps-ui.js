@@ -13,6 +13,7 @@ import { spsSvg, spsInit, spsCycle, spsCheck, spsInputSignal, spsFlat, spsLocate
 import { h, field, mountZoomViewport } from './labs.js';
 import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
 import { mountPlant } from './plant-ui.js';
+import { mountHardware } from './hardware.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const CYCLE_MS = 50;
@@ -24,7 +25,7 @@ const Q_HELP = {
   DS: 'verzögert gespeichert (nach T, wenn noch aktiv)', SD: 'gespeichert verzögert (nach T, auch wenn nicht mehr aktiv)', SL: 'gespeichert zeitbegrenzt (für T)',
 };
 
-export function mount(el, { state, mode, onChange, say = () => {} }) {
+export function mount(el, { state, mode, onChange, say = () => {}, exam = false }) {
   let st = clone(state);
   plantUpgrade(st.plant); // Anlage der ersten Fassung: Zylindergehäuse = Hub + 0,8
   const teacher = mode === 'teacher';
@@ -258,6 +259,9 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     const hmi = io().filter((x) => x.kind === 'mem' && x.hmi && x.name).map((x) => [String(x.name).trim(), pressed[x.id] ? 1 : 0]);
     return Object.fromEntries([...hmi, ...io().filter((x) => x.kind === 'in' && x.name).map((x) => {
       const n = String(x.name).trim();
+      // Echte Hardware (🔌): der elektrische Zustand des Eingangs, wie ihn der ESP32 meldet.
+      const fromHw = hw.value(x);
+      if (fromHw !== undefined) return [n, analog.has(n) ? fromHw : fromHw ? 1 : 0];
       if (analog.has(n)) return [n, Number(fromPlant[n]) || 0]; // Analogwert (z. B. Füllstand): Zahl
       // Auch Sensoren und Endlagen der Anlage richten sich nach der Kontaktart (Öffner: betätigt = 0).
       return [n, byPlant.has(n) ? spsInputSignal(x, !!fromPlant[n]) : spsInputSignal(x, !!pressed[x.id])];
@@ -266,6 +270,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   function tick() {
     if (!rt) return;
     spsCycle(st, rt, inputs(), CYCLE_MS);
+    hw.outputs(rt.vars);
     if (st.plant) {
       world ||= plantInit(st.plant);
       plantStep(st.plant, world, rt.vars, CYCLE_MS / 1000);
@@ -285,7 +290,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   function restart() { if (rt) { rt = spsInit(st); world = st.plant ? plantInit(st.plant) : null; } }
   function pause() { clearInterval(timer); timer = 0; renderBar(); }
   function resume() { if (!rt) return start(); clearInterval(timer); timer = setInterval(tick, CYCLE_MS); renderBar(); }
-  function stop() { clearInterval(timer); timer = 0; rt = null; world = null; renderAll(); }
+  function stop() { clearInterval(timer); timer = 0; rt = null; world = null; hw.outputs(null); renderAll(); }
 
   function renderBar() {
     const running = !!timer;
@@ -293,6 +298,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       h('button', { type: 'button', class: 'lab-btn', onclick: running ? pause : resume, title: running ? 'Anhalten' : 'Steuerung starten (Initialschritt aktiv)' }, running ? '⏸ Anhalten' : rt ? '▶ Weiter' : '▶ Start'),
       h('button', { type: 'button', class: 'lab-btn', onclick: stop, disabled: !rt, title: 'Steuerung stoppen und zurücksetzen' }, '⏹ Stopp'),
       plant.fullButton(),
+      hw.button(),
       h('span', { class: 'lab-hint', text: rt ? '' : 'Eingänge in der Zuordnungstabelle betätigen (Taster: drücken, rastend: antippen).' }));
   }
   function renderLive() {
@@ -731,6 +737,15 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     onFull: () => { renderBar(); layoutFull(); },
   });
   function renderAll() { renderChains(); renderBar(); renderPanel(); }
+  // 🔌 Echte Hardware über MQTT (hardware.js): Eingänge zeigen, sofort neu rechnen.
+  const hw = mountHardware({
+    io, say, exam,
+    openPop: (e, title, ...rows) => openPop(e, title, ...rows),
+    onInput: () => {
+      for (const x of io()) if (x.kind === 'in') panel.querySelectorAll(`[data-key="${x.id}"]`).forEach((k) => k.classList.toggle('lab-hw-on', !!hw.value(x)));
+      if (rt) tick(); else renderLive();
+    },
+  });
 
   renderAll();
   return {
@@ -747,6 +762,6 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       paintTableToggle();
       layoutFull();
     },
-    destroy: () => { clearInterval(timer); chainZoom.destroy(); tableZoom.destroy(); el.replaceChildren(); },
+    destroy: () => { clearInterval(timer); hw.destroy(); chainZoom.destroy(); tableZoom.destroy(); el.replaceChildren(); },
   };
 }

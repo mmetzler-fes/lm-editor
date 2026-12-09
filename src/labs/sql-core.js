@@ -712,6 +712,48 @@ export function compareResults(got, want, { ordered = false } = {}) {
   return { ok: true, reason: '' };
 }
 
+/**
+ * Unterschied zweier Ergebnisse für die Anzeige (Lehrkraft, freigegebene Lösung): gleiche Zeilen
+ * zuerst (als Menge), dann je übrige Zeile die ähnlichste der anderen Seite (mindestens ein gleicher
+ * Wert) – dort sind nur die abweichenden Zellen markiert. Rest: zu viel (got) bzw. fehlt (want).
+ * → { got: [{ status: 'ok'|'changed'|'extra', diff: [Spalte…], pair }], want: [{ status: 'ok'|'changed'|'missing', diff, pair }],
+ *     cols: { got, want }, orderWrong }
+ */
+export function diffResults(got, want, { ordered = false } = {}) {
+  const g = (got?.rows || []).map((r) => r.map(norm));
+  const w = (want?.rows || []).map((r) => r.map(norm));
+  const gOut = g.map(() => ({ status: 'extra', diff: [], pair: -1 }));
+  const wOut = w.map(() => ({ status: 'missing', diff: [], pair: -1 }));
+  const width = Math.max(got?.columns?.length || 0, want?.columns?.length || 0);
+  // 1. gleiche Zeilen (Menge, jede nur einmal)
+  const free = new Map();
+  w.forEach((r, j) => { const k = r.join('\u0001'); if (!free.has(k)) free.set(k, []); free.get(k).push(j); });
+  g.forEach((r, i) => {
+    const list = free.get(r.join('\u0001'));
+    if (list?.length) { const j = list.shift(); gOut[i] = { status: 'ok', diff: [], pair: j }; wOut[j] = { status: 'ok', diff: [], pair: i }; }
+  });
+  // 2. ähnlichste übrige Zeile: meiste gleiche Werte an gleicher Stelle, mindestens einer
+  const restW = () => w.map((_, j) => j).filter((j) => wOut[j].status === 'missing');
+  g.forEach((r, i) => {
+    if (gOut[i].status !== 'extra') return;
+    let best = -1;
+    let bestN = 0;
+    for (const j of restW()) {
+      let n = 0;
+      for (let c = 0; c < Math.min(r.length, w[j].length); c++) if (r[c] === w[j][c]) n++;
+      if (n > bestN) { best = j; bestN = n; }
+    }
+    if (best < 0) return;
+    const diff = [];
+    for (let c = 0; c < width; c++) if (r[c] !== w[best][c]) diff.push(c);
+    gOut[i] = { status: 'changed', diff, pair: best };
+    wOut[best] = { status: 'changed', diff, pair: i };
+  });
+  const allOk = gOut.every((x) => x.status === 'ok') && wOut.every((x) => x.status === 'ok');
+  const orderWrong = ordered && allOk && gOut.some((x, i) => x.pair !== i);
+  return { got: gOut, want: wOut, cols: { got: got?.columns?.length || 0, want: want?.columns?.length || 0 }, orderWrong };
+}
+
 /** Hat der Befehl ein ORDER BY auf oberster Ebene? */
 export function hasOrderBy(src) {
   let depth = 0;

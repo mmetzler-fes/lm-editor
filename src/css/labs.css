@@ -324,26 +324,26 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .lab-sql .sql-input { position: relative; display: block; min-height: 5.5em; resize: vertical; background: transparent; color: transparent; caret-color: #111; outline: none; }
 .lab-sql .sql-input::placeholder { color: #a0a8b4; }
 .lab-sql .sql-input::selection { background: #2563eb44; color: transparent; }
-.lab-sql .sql-kw { color: #1d4ed8; font-weight: 600; }
-.lab-sql .sql-fn { color: #7c3aed; }
-.lab-sql .sql-str { color: #15803d; }
-.lab-sql .sql-num { color: #b45309; }
-.lab-sql .sql-com { color: #8a94a3; font-style: italic; }
-.lab-sql .sql-id { color: #0f766e; }
-.lab-sql .sql-bad { color: #fff; background: #dc2626; border-radius: 2px; }
-.lab-sql .sql-history { font: inherit; font-size: 0.88em; max-width: 14em; }
-.lab-sql .sql-result { margin-top: 0.3em; }
-.lab-sql .sql-result-title { font-weight: 600; color: #445; margin-bottom: 0.2em; }
-.lab-sql .sql-table-wrap { max-height: 22em; overflow: auto; border: 1px solid #d6dfe8; border-radius: 6px; }
-.lab-sql .sql-table-out { border-collapse: collapse; font-size: 0.92em; width: max-content; min-width: 100%; }
-.lab-sql .sql-table-out th { position: sticky; top: 0; background: #e8ecf3; text-align: left; }
-.lab-sql .sql-table-out th, .lab-sql .sql-table-out td { padding: 0.15em 0.6em; border-bottom: 1px solid #edf0f4; white-space: nowrap; }
-.lab-sql .sql-table-out td.sql-num { text-align: right; color: inherit; font-weight: normal; }
-.lab-sql .sql-table-out td.sql-null { color: #99a; font-style: italic; }
-.lab-sql .sql-count { color: #667; font-size: 0.85em; margin-top: 0.2em; }
-.lab-sql .sql-error { border: 1px solid #fca5a5; background: #fef2f2; color: #991b1b; border-radius: 6px; padding: 0.4em 0.6em; }
-.lab-sql .sql-hint { color: #7f1d1d; margin-top: 0.15em; }
-.lab-sql .sql-ok { border: 1px solid #86efac; background: #f0fdf4; color: #166534; border-radius: 6px; padding: 0.4em 0.6em; }
+:is(.lab-sql, .sql-compare) .sql-kw { color: #1d4ed8; font-weight: 600; }
+:is(.lab-sql, .sql-compare) .sql-fn { color: #7c3aed; }
+:is(.lab-sql, .sql-compare) .sql-str { color: #15803d; }
+:is(.lab-sql, .sql-compare) .sql-num { color: #b45309; }
+:is(.lab-sql, .sql-compare) .sql-com { color: #8a94a3; font-style: italic; }
+:is(.lab-sql, .sql-compare) .sql-id { color: #0f766e; }
+:is(.lab-sql, .sql-compare) .sql-bad { color: #fff; background: #dc2626; border-radius: 2px; }
+:is(.lab-sql, .sql-compare) .sql-history { font: inherit; font-size: 0.88em; max-width: 14em; }
+:is(.lab-sql, .sql-compare) .sql-result { margin-top: 0.3em; }
+:is(.lab-sql, .sql-compare) .sql-result-title { font-weight: 600; color: #445; margin-bottom: 0.2em; }
+:is(.lab-sql, .sql-compare) .sql-table-wrap { max-height: 22em; overflow: auto; border: 1px solid #d6dfe8; border-radius: 6px; }
+:is(.lab-sql, .sql-compare) .sql-table-out { border-collapse: collapse; font-size: 0.92em; width: max-content; min-width: 100%; }
+:is(.lab-sql, .sql-compare) .sql-table-out th { position: sticky; top: 0; background: #e8ecf3; text-align: left; }
+:is(.lab-sql, .sql-compare) .sql-table-out th, :is(.lab-sql, .sql-compare) .sql-table-out td { padding: 0.15em 0.6em; border-bottom: 1px solid #edf0f4; white-space: nowrap; }
+:is(.lab-sql, .sql-compare) .sql-table-out td.sql-num { text-align: right; color: inherit; font-weight: normal; }
+:is(.lab-sql, .sql-compare) .sql-table-out td.sql-null { color: #99a; font-style: italic; }
+:is(.lab-sql, .sql-compare) .sql-count { color: #667; font-size: 0.85em; margin-top: 0.2em; }
+:is(.lab-sql, .sql-compare) .sql-error { border: 1px solid #fca5a5; background: #fef2f2; color: #991b1b; border-radius: 6px; padding: 0.4em 0.6em; }
+:is(.lab-sql, .sql-compare) .sql-hint { color: #7f1d1d; margin-top: 0.15em; }
+:is(.lab-sql, .sql-compare) .sql-ok { border: 1px solid #86efac; background: #f0fdf4; color: #166534; border-radius: 6px; padding: 0.4em 0.6em; }
 .lab-sql .sql-setup-box { border: 1px dashed #b8c6d4; border-radius: 6px; padding: 0.4em 0.6em; margin: 0.3em 0; background: #fff; }
 .lab-sql .sql-script { width: 100%; box-sizing: border-box; font: 12px/1.4 "DejaVu Sans Mono", Menlo, Consolas, monospace; }
 .lab-sql .sql-check-out:empty { display: none; }
@@ -354,7 +354,20 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .lab-sql .sql-solution:empty { display: none; }
 .lab-sql .sql-solution-panel, .lab-sql .sql-solution-teacher { border: 1px solid #f3a3a3; background: #fff7f7; border-radius: 6px; padding: 0.4em 0.6em; margin-top: 0.3em; }
 .lab-sql .sql-solution-teacher > summary { cursor: pointer; font-weight: 600; color: #9f1239; }
-.lab-sql .sql-solution-code { margin: 0 0 0.4em; font: 13px/1.5 "DejaVu Sans Mono", Menlo, Consolas, monospace; white-space: pre-wrap; }
+:is(.lab-sql, .sql-compare) .sql-solution-code { margin: 0 0 0.4em; font: 13px/1.5 "DejaVu Sans Mono", Menlo, Consolas, monospace; white-space: pre-wrap; }
+/* Abgabe ↔ Musterlösung (sql-ui.js sqlCompareView): rot zu viel, blau fehlt, gelb abweichende Werte */
+.sql-compare { margin-top: 0.4em; }
+.sql-compare-notes { font-weight: 600; margin-bottom: 0.3em; }
+.sql-compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(18em, 1fr)); gap: 0.6em; }
+.sql-compare-side { min-width: 0; }
+.sql-compare-title { font-weight: 600; color: #445; margin-bottom: 0.2em; }
+.sql-compare .sql-cmp-mark { width: 1.2em; text-align: center; font-weight: 700; padding-left: 0.3em !important; padding-right: 0.3em !important; }
+.sql-compare tr.sql-cmp-extra td { background: #fee2e2; }
+.sql-compare tr.sql-cmp-extra .sql-cmp-mark { color: #b91c1c; }
+.sql-compare tr.sql-cmp-missing td { background: #dbeafe; }
+.sql-compare tr.sql-cmp-missing .sql-cmp-mark { color: #1d4ed8; }
+.sql-compare tr.sql-cmp-changed .sql-cmp-mark { color: #a16207; }
+.sql-compare td.sql-cmp-cell, .sql-compare th.sql-cmp-cell { background: #fde68a !important; font-weight: 600; }
 /* Stift-Editor „Arbeitsblatt“: Lösungen verborgen */
 .ds-hide-solutions .lab-sql .sql-solution { display: none; }
 

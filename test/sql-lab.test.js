@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openDatabase, runQuery, prepareQuery, convertScript, compareResults, hasOrderBy, mysqlFormat, SqlLabError } from '../src/labs/sql-core.js';
+import { openDatabase, runQuery, prepareQuery, convertScript, compareResults, hasOrderBy, mysqlFormat, SqlLabError, diffResults } from '../src/labs/sql-core.js';
 import { labSvg, labValidate, labMerge, LABS } from '../src/labs/lab-core.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -167,4 +167,26 @@ test('Antwortfeld: PK/FK-Markierung, Druckbild, Vorgabe bestimmt Art', async () 
   assert.deepEqual(labValidate({ type: 'lab', lab: 'antwort', preset: { format: 'relation', lines: 5 } }), []);
   assert.equal(labValidate({ type: 'lab', lab: 'zeichnung', preset: { template: { src: 'javascript:alert(1)' } } }).length, 1);
   assert.ok(LABS.find((l) => l.name === 'zeichnung').bare);
+});
+
+test('Unterschied zur Musterlösung: zu viel, fehlt, abweichende Werte', () => {
+  const m = open('musikschule_4');
+  const want = run(m, `SELECT lehrer.nachname, SUM(kurs.gebuehr) AS einnahmen FROM lehrer INNER JOIN kurs ON lehrer.lehrer_id = kurs.lehrer_id
+    INNER JOIN anmeldung ON kurs.kurs_id = anmeldung.kurs_id GROUP BY lehrer.lehrer_id, lehrer.nachname HAVING SUM(kurs.gebuehr) > 150`);
+  const got = run(m, `select lehrer.nachname, sum(kurs.gebuehr)*count(anmeldung.schueler_id) as Einnahmen from lehrer, kurs, anmeldung, schueler
+    where lehrer.lehrer_id = kurs.lehrer_id and kurs.kurs_id = anmeldung.kurs_id and schueler.schueler_id = anmeldung.schueler_id group by lehrer.lehrer_id`);
+  const d = diffResults(got, want);
+  assert.equal(d.got.length, got.rows.length);
+  // Jede Zeile der Musterlösung hat ihren Lehrer in der Abgabe – nur der Betrag weicht ab.
+  assert.ok(d.want.every((x) => x.status === 'changed' && x.diff.join() === '1'), JSON.stringify(d.want));
+  assert.equal(d.got.filter((x) => x.status === 'extra').length, got.rows.length - want.rows.length);
+
+  const a = { columns: ['x', 'y'], rows: [['A', 1], ['B', 2], ['C', 3]] };
+  const b = { columns: ['x', 'y'], rows: [['A', 1], ['B', 5], ['D', 9]] };
+  const e = diffResults(a, b);
+  assert.deepEqual(e.got.map((x) => x.status), ['ok', 'changed', 'extra']);
+  assert.deepEqual(e.want.map((x) => x.status), ['ok', 'changed', 'missing']);
+  assert.deepEqual(e.got[1].diff, [1]);
+  assert.equal(diffResults(a, { columns: ['x', 'y'], rows: [['C', '3'], ['b', 2], ['A', 1]] }, { ordered: true }).orderWrong, true);
+  assert.equal(diffResults(a, { columns: ['x', 'y'], rows: [['C', '3'], ['b', 2], ['A', 1]] }).orderWrong, false);
 });

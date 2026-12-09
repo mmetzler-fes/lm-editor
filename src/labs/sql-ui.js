@@ -8,7 +8,7 @@
 
 import { SQL_DATABASES } from './lab-core.js';
 import { h } from './labs.js';
-import { openDatabase, runQuery, schemaSummary, highlight, SqlLabError, fmtValue, solutionCheck, checkAnswer, fullResult } from './sql-core.js';
+import { openDatabase, runQuery, schemaSummary, highlight, SqlLabError, fmtValue, solutionCheck, checkAnswer, fullResult, diffResults, hasOrderBy, writeTarget } from './sql-core.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
 const MAX_WRITES = 200;
@@ -44,6 +44,78 @@ async function scriptOf(st) {
     }).catch((e) => { scripts.delete(name); throw e; }));
   }
   return scripts.get(name);
+}
+
+const codeView = (src) => h('pre', { class: 'sql-solution-code' }, ...highlight(src || '').map((t) => (t.cls ? h('span', { class: `sql-${t.cls}` }, t.text) : document.createTextNode(t.text))));
+
+/**
+ * Eingereicht ↔ Musterlösung nebeneinander, beide auf einer frischen Datenbank ausgeführt; Zeilen zu viel,
+ * fehlende Zeilen und abweichende Zellen sind markiert (sql-core.js diffResults). Für die Lehrkraft
+ * (Ergebnisse der Klassenarbeit) und im Labor, wenn die Lösung sichtbar ist.
+ * `preset`: Stand des Labors (db/script, solution, check); `query`/`writes`: die Antwort.
+ */
+export async function sqlCompareView({ preset, query = '', writes = [] }) {
+  const box = h('div', { class: 'sql-compare' });
+  const solution = String(preset?.solution || '').trim();
+  if (!solution) { box.append(h('div', { class: 'lab-hint', text: 'Keine Musterlösung hinterlegt.' })); return box; }
+  const [SQL, script] = await Promise.all([loadSqlJs(), scriptOf(preset || {})]);
+  const table = preset?.check?.table || (/^\s*(insert|update|delete|replace)\b/i.test(solution) ? writeTarget(solution) : null);
+  const run = (fn) => {
+    const { db, tables } = openDatabase(SQL, script);
+    try { return fn(db, tables); } catch (e) { return { error: e.message, hint: e.hint }; } finally { db.close(); }
+  };
+  const want = run((db, tables) => {
+    if (!table) return fullResult(db, solution, tables);
+    runQuery(db, solution, { tables, allowWrite: true });
+    return fullResult(db, `SELECT * FROM \`${table}\``, tables);
+  });
+  const got = run((db, tables) => {
+    if (!table) {
+      if (!String(query).trim()) return { error: 'Kein Befehl abgegeben.' };
+      const r = fullResult(db, query, tables, { allowWrite: !!preset?.allowWrite });
+      return r.write ? { error: 'Eine Änderung statt einer Abfrage mit SELECT.' } : r;
+    }
+    if (!writes.length) return { error: 'Keine Änderung ausgeführt.' };
+    for (const w of writes) { try { runQuery(db, w, { tables, allowWrite: true }); } catch (_) { /* zählt nicht */ } }
+    return fullResult(db, `SELECT * FROM \`${table}\``, tables);
+  });
+  const ok = !got.error && !want.error;
+  const d = ok ? diffResults(got, want, { ordered: !table && hasOrderBy(solution) }) : null;
+  const side = (title, src, res, marks, missWord) => {
+    const parts = [h('div', { class: 'sql-compare-title', text: title }), codeView(src)];
+    if (res.error) parts.push(h('div', { class: 'sql-error' }, h('strong', { text: `⚠️ ${res.error}` }), res.hint ? h('div', { class: 'sql-hint', text: res.hint }) : ''));
+    else {
+      parts.push(h('div', { class: 'sql-table-wrap' }, h('table', { class: 'lab-table sql-table-out' },
+        h('thead', {}, h('tr', {}, h('th', { class: 'sql-cmp-mark' }), ...res.columns.map((c, i) => h('th', { class: d && i >= Math.min(d.cols.got, d.cols.want) ? 'sql-cmp-cell' : '', text: c })))),
+        h('tbody', {}, ...res.rows.map((row, i) => {
+          const m = marks?.[i] || { status: 'ok', diff: [] };
+          const sign = m.status === 'ok' ? '' : m.status === 'changed' ? '≠' : missWord;
+          return h('tr', { class: `sql-cmp-${m.status}`, title: m.status === 'changed' ? `entspricht Zeile ${m.pair + 1} der anderen Seite – markierte Werte weichen ab` : m.status === 'extra' ? 'zu viel' : m.status === 'missing' ? 'fehlt in der Abgabe' : '' },
+            h('td', { class: 'sql-cmp-mark', text: sign }),
+            ...row.map((v, c) => h('td', { class: [v === null ? 'sql-null' : typeof v === 'number' || /^-?\d+(\.\d+)?$/.test(String(v)) ? 'sql-num' : '', m.diff.includes(c) ? 'sql-cmp-cell' : ''].filter(Boolean).join(' '), text: v === null ? 'NULL' : fmtValue(v) })));
+        })))));
+      parts.push(h('div', { class: 'sql-count', text: `${res.rows.length} ${res.rows.length === 1 ? 'Zeile' : 'Zeilen'}` }));
+    }
+    return h('div', { class: 'sql-compare-side' }, ...parts);
+  };
+  const gotSrc = table ? (writes.join(';\n') || '') : query;
+  const notes = [];
+  if (d) {
+    const n = (k) => d.got.filter((x) => x.status === k).length;
+    const miss = d.want.filter((x) => x.status === 'missing').length;
+    if (d.cols.got !== d.cols.want) notes.push(d.cols.got < d.cols.want ? `Es fehlen Spalten (${d.cols.got} statt ${d.cols.want}).` : `Zu viele Spalten (${d.cols.got} statt ${d.cols.want}).`);
+    if (n('extra')) notes.push(`${n('extra')} ${n('extra') === 1 ? 'Zeile' : 'Zeilen'} zu viel (rot).`);
+    if (miss) notes.push(`${miss} ${miss === 1 ? 'Zeile fehlt' : 'Zeilen fehlen'} (blau).`);
+    if (n('changed')) notes.push(`${n('changed')} ${n('changed') === 1 ? 'Zeile' : 'Zeilen'} mit abweichenden Werten (gelb markiert).`);
+    if (d.orderWrong) notes.push('Richtige Zeilen, aber die Reihenfolge stimmt nicht (ORDER BY).');
+    if (!notes.length) notes.push('✓ Das Ergebnis stimmt mit der Musterlösung überein.');
+  }
+  box.append(
+    notes.length ? h('div', { class: 'sql-compare-notes', text: notes.join(' ') }) : '',
+    h('div', { class: 'sql-compare-grid' },
+      side(table ? `Abgabe – Tabelle ${table} danach` : 'Abgabe', gotSrc, got, d?.got, '+'),
+      side(table ? `Musterlösung – Tabelle ${table} danach` : 'Musterlösung', solution, want, d?.want, '−')));
+  return box;
 }
 
 export function mount(el, { state, mode, onChange, say = () => {}, exam = false }) {
@@ -161,7 +233,15 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const r = checkAnswer(SQLmod, scriptText, st.check, { query: input.value, writes: st.writes || [], allowWrite: !!st.allowWrite });
     checkOut.replaceChildren(r.ok
       ? h('div', { class: 'sql-ok', text: st.check.table ? '✓ Richtig – die Tabelle sieht aus wie in der Musterlösung.' : '✓ Richtig – das Ergebnis stimmt mit der Musterlösung überein.' })
-      : h('div', { class: 'sql-wrong' }, h('strong', { text: '✗ Noch nicht richtig. ' }), r.reason, r.hint ? h('div', { class: 'sql-hint', text: r.hint }) : ''));
+      : h('div', { class: 'sql-wrong' }, h('strong', { text: '✗ Noch nicht richtig. ' }), r.reason, r.hint ? h('div', { class: 'sql-hint', text: r.hint }) : '',
+        // Lösung sichtbar (💡 freigegeben): Unterschied zeigen.
+        st.solution ? h('div', {}, h('button', { type: 'button', class: 'lab-btn sql-compare-btn', onclick: (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          sqlCompareView({ preset: st, query: input.value, writes: st.writes || [] })
+            .then((v) => btn.parentElement.replaceWith(v))
+            .catch((err) => { btn.parentElement.textContent = `⚠️ ${err.message}`; });
+        } }, '🔍 Unterschied zur Musterlösung zeigen')) : ''));
     st.checked = r.ok;
     changed();
   }

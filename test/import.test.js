@@ -131,3 +131,25 @@ test('.odt: Inhaltsverzeichnis wird der Baustein toc (Ebenen und Überschrift au
   assert.doesNotMatch(a, /Alter Eintrag/);
   assert.deepEqual(block(odtToHtml(make(3, 'Inhalt'), 'b.odt').html), { type: 'toc', levels: 3, title: 'Inhalt' });
 });
+
+test('.odt: lange nummerierte Teilaufgabe bleibt Teilaufgabe; Tabelle in 8 pt behält die Größe', async () => {
+  const { zipSync, strToU8 } = await import('../src/vendor/fflate/fflate.js');
+  const ns = 'xmlns:office="o" xmlns:text="t" xmlns:style="s" xmlns:fo="f" xmlns:table="tb"';
+  const long = 'Gruppierung mit Bedingung: ' + 'Geben Sie für jede Lehrkraft den Nachnamen aus. '.repeat(5);
+  const bytes = zipSync({
+    mimetype: strToU8('application/vnd.oasis.opendocument.text'),
+    'styles.xml': strToU8(`<office:document-styles ${ns}><office:styles><text:outline-style>`
+      + [1, 2, 3].map((l) => `<text:outline-level-style text:level="${l}" style:num-format="1"/>`).join('')
+      + '</text:outline-style></office:styles></office:document-styles>'),
+    'content.xml': strToU8(`<office:document-content ${ns}><office:automatic-styles>`
+      + '<style:style style:name="P17" style:family="paragraph"><style:text-properties fo:font-size="8pt"/></style:style></office:automatic-styles>'
+      + '<office:body><office:text>'
+      + `<text:h text:outline-level="3">${long}</text:h>`
+      + '<table:table><table:table-row><table:table-cell><text:p text:style-name="P17">lehrer_id</text:p></table:table-cell><table:table-cell><text:p>normal</text:p></table:table-cell></table:table-row></table:table>'
+      + '</office:text></office:body></office:document-content>'),
+  }, { level: 0 });
+  const { html } = odtToHtml(bytes, 'k.odt');
+  assert.match(html, /<h4 data-ds="subtask">Gruppierung mit Bedingung/);
+  assert.match(html, /<td><p><span style="font-size:8pt">lehrer_id<\/span><\/p><\/td>/);
+  assert.match(html, /<td><p>normal<\/p><\/td>/);
+});

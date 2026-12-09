@@ -977,6 +977,11 @@ function fitTextToEdges(body) {
 /** So lang wird eine Überschrift nicht – ein Absatz mit Überschriften-Vorlage (sieht im Dokument aus wie Text). */
 const MAX_HEADING_CHARS = 200;
 /**
+ * Nummerierte Gliederung (1.1.1 …): Hier steht in Klassenarbeiten oft der ganze Aufgabentext in der
+ * Überschrift, auch über 200 Zeichen – sie bleibt trotzdem Teilaufgabe (sonst fehlt die Nummer).
+ */
+const MAX_NUMBERED_HEADING_CHARS = 800;
+/**
  * Titel aus den Metadaten (nur ohne Dateinamen) nur, wenn er nach einem Titel
  * aussieht: Vorlagen tragen oft „1“, „Unbenannt“ oder den Namen der Vorlage –
  * dann zählt die erste Überschrift.
@@ -1730,6 +1735,24 @@ export function odtPackageToHtml(pkg, fileName = '', opts = {}) {
         }).join('');
     };
     const table = (n) => liftOutsideFrames(n) + tableInner(n);
+    /**
+     * Zelle in kleinerer Schrift (z. B. Datentabellen in 8 pt): Alle Absätze der Zelle haben dieselbe
+     * Größe unter der Grundschrift → die Größe mitgeben. Sonst bricht eine breite Tabelle in der
+     * Ansicht mitten im Wort um.
+     */
+    const smallCellText = (cell, html) => {
+        if (!html || elements(cell).some((c) => c.name !== 'text:p')) return html;
+        const sizes = new Set();
+        for (const p of elements(cell)) {
+            if (!textOf(p).trim()) continue;
+            const span = elements(p).find((x) => x.name === 'text:span' && styles.prop(x.attrs['text:style-name'], 'fontSize'));
+            const m = /^([\d.]+)pt$/.exec(String(styles.prop(span?.attrs['text:style-name'], 'fontSize') || styles.prop(p.attrs['text:style-name'], 'fontSize') || ''));
+            sizes.add(m ? Number(m[1]) : 0);
+        }
+        const [pt] = [...sizes];
+        if (sizes.size !== 1 || !(pt >= 6 && pt < 10.5)) return html;
+        return html.replace(/<p((?: [a-z-]+="[^"]*")*)>(?!<br><\/p>)([\s\S]*?)<\/p>/g, (m, attrs, inner) => (/data-empty/.test(attrs) || !inner.trim() ? m : `<p${attrs}><span style="font-size:${Math.round(pt)}pt">${inner}</span></p>`));
+    };
     const tableInner = (n) => {
         const layout = layoutTable(n);
         if (layout !== null)
@@ -1749,7 +1772,7 @@ export function odtPackageToHtml(pkg, fileName = '', opts = {}) {
                         const colspan = Number(cell.attrs['table:number-columns-spanned'] || 1);
                         const rowspan = Number(cell.attrs['table:number-rows-spanned'] || 1);
                         const repeatCols = Math.min(Number(cell.attrs['table:number-columns-repeated'] || 1), 50);
-                        const inner = blocks(cell).replace(/^<p data-empty="1"><br><\/p>$/, '');
+                        const inner = smallCellText(cell, blocks(cell).replace(/^<p data-empty="1"><br><\/p>$/, ''));
                         const attrs = `${colspan > 1 ? ` colspan="${colspan}"` : ''}${rowspan > 1 ? ` rowspan="${rowspan}"` : ''}`;
                         return `<${cellTag}${attrs}>${inner}</${cellTag}>`.repeat(repeatCols);
                     })
@@ -1958,10 +1981,11 @@ export function odtPackageToHtml(pkg, fileName = '', opts = {}) {
                 // Überschrift ohne Text (z. B. nur eine verankerte Zeichnung): gewöhnlicher
                 // Absatz – sonst geht das Bild mit dem leeren Aufgabentitel verloren.
                 const headText = c.name === 'text:h' ? ownTextOf(c).trim() : '';
-                const tag = c.name === 'text:h' && headText && textOf(c).trim().length <= MAX_HEADING_CHARS ? headingTag(c)
+                const outlineLevel = Number(c.attrs['text:outline-level'] || 1);
+                const maxChars = outlineLevel <= 3 && outlineNumbered[outlineLevel] && c.attrs['text:is-list-header'] !== 'true' ? MAX_NUMBERED_HEADING_CHARS : MAX_HEADING_CHARS;
+                const tag = c.name === 'text:h' && headText && textOf(c).trim().length <= maxChars ? headingTag(c)
                     : styles.inherits(c.attrs['text:style-name'], /^Title$/i) ? 'h2'
                         : styles.inherits(c.attrs['text:style-name'], /^Subtitle$/i) ? 'h3' : 'p';
-                const outlineLevel = Number(c.attrs['text:outline-level'] || 1);
                 const numbered = c.name === 'text:h' && /^h[2-4]$/.test(tag) && outlineLevel <= 3
                     && outlineNumbered[outlineLevel] && c.attrs['text:is-list-header'] !== 'true';
                 const plainHtml = paragraph(c, tag);

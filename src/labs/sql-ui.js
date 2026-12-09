@@ -8,7 +8,7 @@
 
 import { SQL_DATABASES } from './lab-core.js';
 import { h } from './labs.js';
-import { openDatabase, runQuery, schemaSummary, highlight, SqlLabError, fmtValue } from './sql-core.js';
+import { openDatabase, runQuery, schemaSummary, highlight, SqlLabError, fmtValue, solutionCheck, checkAnswer, fullResult } from './sql-core.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
 const MAX_WRITES = 200;
@@ -46,8 +46,10 @@ async function scriptOf(st) {
   return scripts.get(name);
 }
 
-export function mount(el, { state, mode, onChange, say = () => {} }) {
+export function mount(el, { state, mode, onChange, say = () => {}, exam = false }) {
   const teacher = mode === 'teacher';
+  let SQLmod = null; // sql.js, sobald geladen
+  let scriptText = ''; // Skript der Datenbank (für Prüfen auf frischer Datenbank)
   let st = clone(state) || {};
   let db = null;
   let tables = [];
@@ -77,6 +79,11 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   const resetBtn = h('button', { type: 'button', class: 'lab-btn', title: 'Eingefügte, geänderte und gelöschte Datensätze verwerfen', onclick: () => resetDb() }, '↺ Datenbank zurücksetzen');
   const result = h('div', { class: 'sql-result', role: 'region', 'aria-label': 'Ergebnis', 'aria-live': 'polite' });
   const setup = h('div', { class: 'sql-setup' });
+  // Prüfen (Übung): nur mit Musterlösung der Lehrkraft, nie in der Klassenarbeit.
+  const checkBtn = h('button', { type: 'button', class: 'lab-btn sql-check-btn', title: 'Mit der Musterlösung vergleichen – die Lösung selbst bleibt verborgen', onclick: () => doCheck() }, '✓ Prüfen');
+  const checkOut = h('div', { class: 'sql-check-out', 'aria-live': 'polite' });
+  // Musterlösung: Lehrkraft legt sie fest; Schüler sehen sie nur, wenn Lösungen freigegeben sind (💡).
+  const solBox = h('div', { class: 'sql-solution' });
   el.append(
     head,
     setup,
@@ -84,8 +91,10 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       schemaBox,
       h('div', { class: 'sql-work' },
         editor,
-        h('div', { class: 'lab-row' }, runBtn, history, resetBtn, h('span', { class: 'lab-hint', text: 'Strg + Enter führt aus' })),
-        result)));
+        h('div', { class: 'lab-row' }, runBtn, checkBtn, history, resetBtn, h('span', { class: 'lab-hint', text: 'Strg + Enter führt aus' })),
+        checkOut,
+        result,
+        solBox)));
 
   // ---------- Eingabe ----------
   function paintHl() {
@@ -108,7 +117,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     st.query = input.value;
     changed();
   }
-  input.addEventListener('input', () => { paintHl(); st.query = input.value; clearTimeout(input._t); input._t = setTimeout(changed, 500); });
+  input.addEventListener('input', () => { paintHl(); st.query = input.value; if (checkOut.firstChild) checkOut.replaceChildren(); clearTimeout(input._t); input._t = setTimeout(changed, 500); });
   input.addEventListener('scroll', () => { pre.scrollTop = input.scrollTop; pre.scrollLeft = input.scrollLeft; });
   input.addEventListener('keydown', (e) => {
     e.stopPropagation(); // Kürzel des Editors/Stift-Editors nicht auslösen
@@ -142,6 +151,94 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
         h('span', { class: 'lab-hint', text: st.allowWrite ? 'SELECT, INSERT, UPDATE, DELETE' : 'Abfragen mit SELECT' }));
     }
     resetBtn.hidden = !st.allowWrite && !(st.writes || []).length;
+    checkBtn.hidden = teacher || exam || !st.check;
+  }
+
+  // ---------- Prüfen und Musterlösung ----------
+  function doCheck() {
+    if (!SQLmod || !st.check) return;
+    st.query = input.value;
+    const r = checkAnswer(SQLmod, scriptText, st.check, { query: input.value, writes: st.writes || [], allowWrite: !!st.allowWrite });
+    checkOut.replaceChildren(r.ok
+      ? h('div', { class: 'sql-ok', text: st.check.table ? '✓ Richtig – die Tabelle sieht aus wie in der Musterlösung.' : '✓ Richtig – das Ergebnis stimmt mit der Musterlösung überein.' })
+      : h('div', { class: 'sql-wrong' }, h('strong', { text: '✗ Noch nicht richtig. ' }), r.reason, r.hint ? h('div', { class: 'sql-hint', text: r.hint }) : ''));
+    st.checked = r.ok;
+    changed();
+  }
+
+  /** Antwort für Durchlauf und Klassenarbeit (views/quiz.js): Befehl, Ergebnis und Punkte (0 oder 1). */
+  function answer(blockId) {
+    if (!st.check || !SQLmod) return null;
+    const query = input.value;
+    const r = checkAnswer(SQLmod, scriptText, st.check, { query, writes: st.writes || [], allowWrite: !!st.allowWrite });
+    const shownRes = st.result && st.result.columns ? `${st.result.total} ${st.result.total === 1 ? 'Zeile' : 'Zeilen'}: ${st.result.columns.join(' | ')}` : st.result?.error ? `Fehler: ${st.result.error}` : '';
+    return {
+      moduleId: `lab:${blockId}`, moduleTitle: 'SQL-Labor', moduleType: 'sqlLab',
+      isCorrect: !!r.ok, points: r.ok ? 1 : 0,
+      userAnswer: st.check.table ? (st.writes || []).join(';\n') || '(keine Änderung)' : query.trim() || '(leer)',
+      correctAnswer: '', score: r.ok ? 'Ergebnis stimmt' : r.reason,
+      sql: { query, writes: st.writes || [], result: st.result || null, summary: shownRes },
+    };
+  }
+
+  function paintSolution() {
+    solBox.replaceChildren();
+    if (teacher) {
+      const area = h('textarea', { class: 'sql-script sql-solution-input', rows: 3, spellcheck: false, placeholder: 'Musterlösung, z. B. SELECT … FROM … WHERE …;' });
+      area.value = st.solution || '';
+      area.addEventListener('keydown', (e) => e.stopPropagation());
+      const out = h('div', { class: 'lab-hint' });
+      const info = () => {
+        out.className = 'lab-hint';
+        out.textContent = !st.solution ? 'Ohne Musterlösung gibt es kein ✓ Prüfen und keine Punkte in der Klassenarbeit.'
+          : st.check ? `Prüfung: ${st.check.table ? `Tabelle ${st.check.table} nach der Änderung` : `${st.check.cols} ${st.check.cols === 1 ? 'Spalte' : 'Spalten'}, ${st.check.rows} ${st.check.rows === 1 ? 'Zeile' : 'Zeilen'}${st.check.ordered ? ', Reihenfolge zählt (ORDER BY)' : ''}`}. Schüler sehen nur ✓/✗ – die Lösung selbst erst mit 💡.`
+          : '⚠️ Die Musterlösung lässt sich nicht ausführen.';
+      };
+      const take = () => {
+        const text = area.value.trim();
+        if (!text) { delete st.solution; delete st.check; info(); changed(); paintHead(); return; }
+        try {
+          if (!SQLmod) throw new SqlLabError('Datenbank wird noch geladen …');
+          st.check = solutionCheck(SQLmod, scriptText, text);
+          st.solution = text;
+          info();
+          const res = st.check.table ? fullResult(db, `SELECT * FROM \`${st.check.table}\``, tables) : null;
+          if (!st.check.table) paintResult(runQuery(db, text, { tables }));
+          else if (res) paintResult({ ...res, title: `So sieht ${st.check.table} nach der Musterlösung aus (frische Datenbank).` });
+        } catch (e) {
+          out.className = 'lab-msg';
+          out.textContent = `⚠️ ${e.message}${e.hint ? ` – ${e.hint}` : ''}`;
+          return;
+        }
+        paintHead();
+        changed();
+      };
+      info();
+      solBox.append(h('details', { class: 'sql-solution-teacher', open: !!st.solution },
+        h('summary', {}, '💡 Musterlösung (für ✓ Prüfen, Punkte und Lösungsblatt)'),
+        area,
+        h('div', { class: 'lab-row' }, h('button', { type: 'button', class: 'lab-btn', onclick: take }, '▶ Testen und übernehmen'), out)));
+      return;
+    }
+    if (!st.solution || exam) return;
+    const panel = h('div', { class: 'sql-solution-panel', hidden: true });
+    solBox.append(
+      h('button', { type: 'button', class: 'lab-btn', onclick: () => {
+        panel.hidden = !panel.hidden;
+        if (panel.hidden || panel.childElementCount) return;
+        const lines = [h('pre', { class: 'sql-solution-code' }, ...highlight(st.solution).map((t) => (t.cls ? h('span', { class: `sql-${t.cls}` }, t.text) : document.createTextNode(t.text))))];
+        if (SQLmod) {
+          try {
+            const { db: fresh, tables: tt } = openDatabase(SQLmod, scriptText);
+            try {
+              const r = st.check?.table ? (runQuery(fresh, st.solution, { tables: tt, allowWrite: true }), runQuery(fresh, `SELECT * FROM \`${st.check.table}\``, { tables: tt })) : runQuery(fresh, st.solution, { tables: tt });
+              lines.push(resultTable(r));
+            } finally { fresh.close(); }
+          } catch (_) { /* nur der Befehl */ }
+        }
+        panel.replaceChildren(...lines);
+      } }, '💡 Musterlösung'),
+      panel);
   }
 
   function showSetup() {
@@ -184,6 +281,8 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       const [SQL, script] = await Promise.all([loadSqlJs(), scriptOf(st)]);
       if (opening !== token || destroyed) return false;
       const opened = openDatabase(SQL, script);
+      SQLmod = SQL;
+      scriptText = script;
       db?.close();
       db = opened.db;
       tables = opened.tables;
@@ -195,6 +294,12 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       }
       paintSchema();
       paintHead();
+      // Musterlösung ohne Fingerabdruck (z. B. über die KI-Schnittstelle angelegt): jetzt nachtragen.
+      if (teacher && st.solution && (save || !st.check)) {
+        try { st.check = solutionCheck(SQLmod, scriptText, st.solution); } catch (_) { delete st.check; }
+        if (!save) changed();
+      }
+      paintSolution();
       if (save) changed();
       return true;
     } catch (e) {
@@ -287,9 +392,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     }
     if (r.message) { result.replaceChildren(h('div', { class: 'sql-ok', text: `✓ ${r.message}` })); return; }
     const rows = r.rows || [];
-    const table = h('table', { class: 'lab-table sql-table-out' },
-      h('thead', {}, h('tr', {}, ...r.columns.map((c) => h('th', { text: c })))),
-      h('tbody', {}, ...rows.map((row) => h('tr', {}, ...row.map((v) => h('td', { class: v === null ? 'sql-null' : typeof v === 'number' || /^-?\d+(\.\d+)?$/.test(String(v)) ? 'sql-num' : '', text: v === null ? 'NULL' : fmtValue(v) }))))));
+    const table = resultTable(r, true);
     const total = r.total ?? rows.length;
     result.replaceChildren(...[
       r.title ? h('div', { class: 'sql-result-title', text: r.title }) : null,
@@ -297,10 +400,19 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       h('div', { class: 'sql-count', text: `${total} ${total === 1 ? 'Zeile' : 'Zeilen'}${total > rows.length ? ` (die ersten ${rows.length} gezeigt)` : ''}` })].filter(Boolean));
   }
 
+  function resultTable(r, bare = false) {
+    const rows = r.rows || [];
+    const table = h('table', { class: 'lab-table sql-table-out' },
+      h('thead', {}, h('tr', {}, ...r.columns.map((c) => h('th', { text: c })))),
+      h('tbody', {}, ...rows.map((row) => h('tr', {}, ...row.map((v) => h('td', { class: v === null ? 'sql-null' : typeof v === 'number' || /^-?\d+(\.\d+)?$/.test(String(v)) ? 'sql-num' : '', text: v === null ? 'NULL' : fmtValue(v) }))))));
+    if (bare) return table;
+    return h('div', { class: 'sql-table-wrap' }, table);
+  }
+
   // ---------- Stand ----------
   function getState() {
     const out = clone(st);
-    if (teacher) { delete out.result; delete out.writes; delete out.history; }
+    if (teacher) { delete out.result; delete out.writes; delete out.history; delete out.checked; }
     return out;
   }
   function setState(next) {
@@ -311,6 +423,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     paintHistory();
     paintHead();
     paintResult(st.result || null);
+    paintSolution();
     if (before !== JSON.stringify([st.db, st.script]) || writesBefore !== JSON.stringify(st.writes || [])) void reopen();
   }
 
@@ -324,6 +437,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   return {
     getState,
     setState,
+    answer,
     destroy() { destroyed = true; db?.close(); db = null; },
     /** Für Prüfung und Klassenarbeit (Stufe 2/3): angezeigtes Ergebnis und Ausführen von außen. */
     shown: () => shown,

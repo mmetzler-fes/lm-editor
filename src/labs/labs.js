@@ -321,7 +321,7 @@ function clipButtons(lab, get, set, say) {
  * Ein Labor in `host` aufbauen. `block`: { lab, preset }; `saved`: Schülerstand oder null.
  * Liefert { getState, setState, destroy } – oder null, wenn es das Labor nicht gibt.
  */
-export async function mountLab(host, block, { mode = 'student', saved = null, onChange = () => {}, tools = true } = {}) {
+export async function mountLab(host, block, { mode = 'student', saved = null, onChange = () => {}, tools = true, exam = false } = {}) {
   const loader = LOADERS[block?.lab];
   if (!loader) {
     host.replaceChildren(h('p', { class: 'lab-msg', text: `Labor „${block?.lab}“ gibt es hier nicht.` }));
@@ -364,7 +364,7 @@ export async function mountLab(host, block, { mode = 'student', saved = null, on
     requestAnimationFrame(() => { bar.querySelector('.lab-to-sheet').hidden = !sheet(); });
   }
   host.append(body);
-  api = mod.mount(body, { state: labMerge(block.lab, block.preset, saved), mode, onChange, say });
+  api = mod.mount(body, { state: labMerge(block.lab, block.preset, saved), mode, onChange, say, exam });
   return api;
 }
 
@@ -381,7 +381,7 @@ function labMergeHere(el, block, state) {
  * Alle Labore in `root` beleben (Durchlauf, Vorschau, Notizbuch, Stift-Editor). `moduleId` trennt
  * die gemerkten Stände je Dokument; das Labor merkt sich seinen Baustein über die Block-ID.
  */
-export function mountLabs(root, { moduleId = '', mode = 'student' } = {}) {
+export function mountLabs(root, { moduleId = '', mode = 'student', exam = false } = {}) {
   root?.querySelectorAll('.ds-lab[data-block]:not(.lab-live)').forEach((el, i) => {
     let block;
     try { block = JSON.parse(decodeURIComponent(el.dataset.block)); } catch (_) { return; }
@@ -400,11 +400,13 @@ export function mountLabs(root, { moduleId = '', mode = 'student' } = {}) {
       timer = setTimeout(() => save(key, { state, presetHash, at: Date.now() }), 400);
     };
     el.classList.add('lab-live');
-    void mountLab(el, block, { mode, saved, onChange: (s) => { persist(s); el.dispatchEvent(new CustomEvent('lm-lab-change', { bubbles: true })); } })
+    void mountLab(el, block, { mode, saved, exam, onChange: (s) => { persist(s); el.dispatchEvent(new CustomEvent('lm-lab-change', { bubbles: true })); } })
       .then((api) => {
         if (!api) return;
         el._lab = {
           getState: () => api.getState(),
+          // Bewertbare Antwort (SQL-Labor mit Musterlösung) für Durchlauf und Klassenarbeit – sonst null.
+          answer: () => api.answer?.(block.id || el.closest('[data-bid]')?.dataset.bid || key) ?? null,
           // Stift-Editor: Die Anlage gilt so, wie sie im Dokument steht (dort wird sie nur bedient) – auch wenn ein
           // gespeicherter Stand sie verschoben hatte.
           setState: (s) => { api.setState(labMergeHere(el, block, s)); persist(s); },

@@ -76,7 +76,14 @@ function checkModuleKind(manifest, modules) {
 /** Lösungsblöcke entfernen, wo immer sie stehen (Aufgaben, Kästen, Tabellenzellen). */
 function withoutSolutions(v) {
   if (Array.isArray(v)) return v.filter((x) => !(x && typeof x === 'object' && x.type === 'solution')).map(withoutSolutions);
-  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutSolutions(x)]));
+  if (v && typeof v === 'object') {
+    // SQL-Labor: Musterlösung weg, der Fingerabdruck (preset.check) zum Prüfen bleibt.
+    if (v.type === 'lab' && v.preset && typeof v.preset === 'object' && 'solution' in v.preset) {
+      const { solution: _s, ...preset } = v.preset;
+      return { ...v, preset };
+    }
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutSolutions(x)]));
+  }
   return v;
 }
 

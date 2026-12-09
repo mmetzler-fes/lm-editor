@@ -741,3 +741,99 @@ export function highlight(src) {
     return { text: t.v, cls };
   });
 }
+
+// ---------- Fingerabdruck (Prüfen, ohne die Musterlösung mitzugeben) ----------
+//
+// Die Lehrkraft legt eine Musterlösung fest; ins Blatt der Schüler kommt nur der Fingerabdruck ihres
+// Ergebnisses: Spalten- und Zeilenzahl und Prüfsummen (Zeilen als Menge, in Reihenfolge, je Spalte).
+// Damit lässt sich sagen „2 Zeilen zu viel“ oder „Spalte 3 stimmt nicht“, ohne die Lösung zu verraten.
+// Bei INSERT/UPDATE/DELETE zählt der Inhalt der geänderten Tabelle (`table`) danach.
+
+function fnv(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36);
+}
+
+/** Fingerabdruck eines vollständigen Ergebnisses { columns, rows }. */
+export function fingerprint(res, extra = {}) {
+  const rows = (res.rows || []).map((r) => r.map(norm));
+  const keys = rows.map((r) => r.join('\u0001'));
+  const cols = (res.columns || []).length;
+  return {
+    v: 1,
+    cols,
+    rows: rows.length,
+    set: fnv([...keys].sort().join('\n')),
+    seq: fnv(keys.join('\n')),
+    colSets: Array.from({ length: cols }, (_, i) => fnv(rows.map((r) => r[i]).sort().join('\u0001'))),
+    ...extra,
+  };
+}
+
+/** Ergebnis ohne Zeilen-Grenze (für den Fingerabdruck). */
+export function fullResult(db, src, tables, opts = {}) {
+  return runQuery(db, src, { tables, maxRows: Infinity, ...opts });
+}
+
+/** Tabelle, die ein INSERT/UPDATE/DELETE ändert (für die Prüfung danach). */
+export function writeTarget(src) {
+  const s = solid(tokenize(src));
+  const w = up(s[0]);
+  const skip = /^(INTO|IGNORE|LOW_PRIORITY|DELAYED|HIGH_PRIORITY|OR|REPLACE|FROM|QUICK)$/i;
+  let k = -1;
+  if (w === 'INSERT' || w === 'REPLACE' || w === 'UPDATE' || w === 'DELETE') k = s.findIndex((t, i) => i > 0 && !(t.t === 'word' && skip.test(t.v)));
+  return k > 0 && s[k] ? readName(s, k)[0] : null;
+}
+
+/** Vergleich mit dem Fingerabdruck der Musterlösung: { ok, reason }. */
+export function compareFingerprint(got, want) {
+  if (!got || !want) return { ok: false, reason: 'Kein Ergebnis.' };
+  if (got.cols !== want.cols) return { ok: false, reason: got.cols < want.cols ? `Es fehlen Spalten (${got.cols} statt ${want.cols}).` : `Zu viele Spalten (${got.cols} statt ${want.cols}).` };
+  if (got.rows !== want.rows) return { ok: false, reason: got.rows < want.rows ? `${want.rows - got.rows} ${want.rows - got.rows === 1 ? 'Zeile' : 'Zeilen'} zu wenig – prüfe die Bedingung.` : `${got.rows - want.rows} ${got.rows - want.rows === 1 ? 'Zeile' : 'Zeilen'} zu viel – prüfe die Bedingung.` };
+  if (got.set !== want.set) {
+    const bad = (want.colSets || []).map((h, i) => (got.colSets?.[i] === h ? null : i + 1)).filter(Boolean);
+    const which = bad.length && bad.length < want.cols ? ` In Spalte ${bad.join(', ')} stimmen die Werte nicht.` : '';
+    return { ok: false, reason: `Gleich viele Zeilen, aber nicht die richtigen.${which} Prüfe Bedingungen und Spalten (auch ihre Reihenfolge).` };
+  }
+  if (want.ordered && got.seq !== want.seq) return { ok: false, reason: 'Richtige Zeilen, aber die Reihenfolge stimmt nicht (ORDER BY).' };
+  return { ok: true, reason: '' };
+}
+
+/**
+ * Fingerabdruck der Musterlösung auf einer frischen Datenbank (Lehrkraft). SELECT: das Ergebnis;
+ * INSERT/UPDATE/DELETE: die geänderte Tabelle danach.
+ */
+export function solutionCheck(SQL, script, solution) {
+  const { db, tables } = openDatabase(SQL, script);
+  try {
+    const q = prepareQuery(solution, { allowWrite: true });
+    if (q.kind === 'write') {
+      const table = writeTarget(solution);
+      if (!table) throw new SqlLabError('Die geänderte Tabelle ist nicht zu erkennen.');
+      runQuery(db, solution, { tables, allowWrite: true });
+      return fingerprint(fullResult(db, `SELECT * FROM \`${table}\``, tables), { table, ordered: false });
+    }
+    return fingerprint(fullResult(db, solution, tables), { ordered: hasOrderBy(solution) });
+  } finally { db.close(); }
+}
+
+/**
+ * Antwort eines Schülers prüfen – immer auf einer frischen Datenbank: SELECT-Aufgabe mit dem Befehl
+ * `query`; Änderungs-Aufgabe (check.table) mit allen ausgeführten Änderungen `writes`.
+ */
+export function checkAnswer(SQL, script, check, { query = '', writes = [], allowWrite = false } = {}) {
+  const { db, tables } = openDatabase(SQL, script);
+  try {
+    if (check.table) {
+      for (const w of writes) { try { runQuery(db, w, { tables, allowWrite: true }); } catch (_) { /* zählt nicht */ } }
+      if (!writes.length) return { ok: false, reason: 'Noch keine Änderung ausgeführt – erst ▶ Ausführen, dann prüfen.' };
+      return compareFingerprint(fingerprint(fullResult(db, `SELECT * FROM \`${check.table}\``, tables)), check);
+    }
+    if (!String(query).trim()) return { ok: false, reason: 'Noch kein Befehl.' };
+    let res;
+    try { res = fullResult(db, query, tables, { allowWrite }); } catch (e) { return { ok: false, reason: e.message, hint: e.hint }; }
+    if (res.write) return { ok: false, reason: 'Gefragt ist eine Abfrage mit SELECT.' };
+    return compareFingerprint(fingerprint(res), check);
+  } finally { db.close(); }
+}

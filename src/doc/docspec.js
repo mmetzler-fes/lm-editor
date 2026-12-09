@@ -1558,7 +1558,7 @@ function renderBlockHtml(block, ctx) {
         : ctx.options.blockIds ? '<div class="ds-pagebreak-mark" aria-hidden="true"><span>Seitenumbruch</span></div>' : '';
     case 'lab': {
       // Bild der Vorgabe; im Durchlauf macht src/labs/labs.js daraus das bedienbare Labor.
-      const data = encodeURIComponent(JSON.stringify({ lab: block.lab, preset: block.preset || {} }));
+      const data = encodeURIComponent(JSON.stringify({ ...(isText(block.id) ? { id: block.id } : {}), lab: block.lab, preset: block.preset || {} }));
       let svg = '';
       if (labEngine) { try { svg = labEngine.labSvg(block); } catch (_) { svg = ''; } }
       const label = { zeiger: 'Zeigerlabor', bode: 'Bode-Diagramm', ortskurve: 'Ortskurve', logik: 'Logikschaltung', sps: 'SPS-Labor', spspro: 'SPS-Labor Pro', sql: 'SQL-Labor' }[block.lab] || 'Labor';

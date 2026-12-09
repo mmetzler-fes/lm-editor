@@ -1889,7 +1889,7 @@ export function labMerge(name, preset, state) {
   if (!state || typeof state !== 'object') return JSON.parse(JSON.stringify(base));
   const out = { ...JSON.parse(JSON.stringify(base)), ...JSON.parse(JSON.stringify(state)) };
   // SQL-Labor: Datenbank und Rechte bestimmt immer die Vorgabe.
-  if (name === 'sql') for (const k of ['db', 'script', 'dbLabel', 'schema', 'allowWrite']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
+  if (name === 'sql') for (const k of ['db', 'script', 'dbLabel', 'schema', 'allowWrite', 'solution', 'check']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
   for (const key of LOCKABLE[name] || []) {
     const fixed = (Array.isArray(base[key]) ? base[key] : []).filter((x) => x && x.locked);
     if (name === 'logik' && key === 'wires' && base.lockAll) {
@@ -1976,6 +1976,8 @@ export function labValidate(block) {
         if (p.script !== undefined && typeof p.script !== 'string') errors.push('preset.script: MySQL-Skript (CREATE TABLE … ; INSERT INTO …) als Text.');
         if (p.allowWrite !== undefined && typeof p.allowWrite !== 'boolean') errors.push('preset.allowWrite: true oder false.');
         if (p.query !== undefined && typeof p.query !== 'string') errors.push('preset.query: SQL-Befehl als Text.');
+        if (p.solution !== undefined && typeof p.solution !== 'string') errors.push('preset.solution: Musterlösung als SQL-Text (Schüler sehen sie nur, wenn Lösungen freigegeben sind).');
+        if (p.check !== undefined && (!p.check || typeof p.check !== 'object' || !Number.isInteger(p.check.cols) || !Number.isInteger(p.check.rows))) errors.push('preset.check: Fingerabdruck der Musterlösung – trägt das Labor selbst ein (Musterlösung im Labor festlegen).');
       }
       if (block.lab === 'logik' && Array.isArray(p.parts)) {
         for (const part of p.parts) if (!LOGIK_TYPES[part?.type]) { errors.push(`preset.parts: unbekannter Typ „${part?.type}“ (${Object.keys(LOGIK_TYPES).join(', ')}).`); break; }

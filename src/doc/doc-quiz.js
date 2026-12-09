@@ -88,6 +88,11 @@ export function taskPointsOf(doc) {
         byModule.set(String(b.module), local);
         tasks.set(local.key, local);
       }
+      // SQL-Labor mit Musterlösung: bewertet wie ein Quiz der Aufgabe (Antwort-ID „lab:<Baustein>“).
+      if (b.type === 'lab' && b.lab === 'sql' && b.id && b.preset?.check && local) {
+        byModule.set(`lab:${b.id}`, local);
+        tasks.set(local.key, local);
+      }
       walk(b.blocks, local, task);
       if (b.type === 'table') for (const row of [b.header, ...(b.rows || [])]) if (Array.isArray(row)) row.forEach((c) => walk(c?.blocks, local, task));
     }

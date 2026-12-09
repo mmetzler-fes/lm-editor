@@ -113,3 +113,46 @@ test('Labor-Baustein: Prüfung, Druckbild, Datenbank und Rechte aus der Vorgabe'
   assert.match(svg, /SQL-Labor – Datenbank Musikschule/);
   assert.match(svg, /↑lehrer_id/);
 });
+
+test('Prüfen über den Fingerabdruck – die Musterlösung bleibt verborgen', async () => {
+  const { solutionCheck, checkAnswer, writeTarget } = await import('../src/labs/sql-core.js');
+  const script = readFileSync(join(root, 'src/labs/sql-db/musikschule_4.sql'), 'utf8');
+  const check = solutionCheck(SQL, script, "SELECT vorname, nachname, geburtsjahr FROM schueler WHERE ort = 'Ulm' AND geburtsjahr >= 2010");
+  assert.equal(check.rows, 3);
+  assert.ok(!JSON.stringify(check).includes('Ulm'), 'nichts aus der Lösung im Fingerabdruck');
+  const ans = (query) => checkAnswer(SQL, script, check, { query });
+  assert.ok(ans("SELECT vorname, nachname, geburtsjahr FROM schueler WHERE geburtsjahr >= 2010 AND ort LIKE 'ulm' ORDER BY nachname").ok);
+  assert.match(ans("SELECT vorname, nachname FROM schueler WHERE ort = 'Ulm' AND geburtsjahr >= 2010").reason, /fehlen Spalten/);
+  assert.match(ans("SELECT vorname, nachname, geburtsjahr FROM schueler WHERE ort = 'Ulm'").reason, /1 Zeile zu viel/);
+  assert.match(ans("SELECT vorname, nachname, schueler_id FROM schueler WHERE ort = 'Ulm' AND geburtsjahr >= 2010").reason, /Spalte 3/);
+  assert.match(ans('SELECT * FROM gibtsnicht').reason, /gibt es nicht/);
+  // Reihenfolge zählt nur mit ORDER BY in der Musterlösung
+  const sorted = solutionCheck(SQL, script, 'SELECT nachname FROM schueler ORDER BY nachname');
+  assert.match(checkAnswer(SQL, script, sorted, { query: 'SELECT nachname FROM schueler ORDER BY nachname DESC' }).reason, /Reihenfolge/);
+  // Änderungs-Aufgabe: geprüft wird die Tabelle danach
+  assert.equal(writeTarget("INSERT INTO lehrer VALUES (5, 'Eva', 'Roth', 'Flöte')"), 'lehrer');
+  const ins = solutionCheck(SQL, script, "INSERT INTO lehrer VALUES (5, 'Eva', 'Roth', 'Flöte')");
+  assert.equal(ins.table, 'lehrer');
+  assert.ok(checkAnswer(SQL, script, ins, { writes: ["INSERT INTO lehrer (lehrer_id, vorname, nachname, instrument) VALUES (5, 'Eva', 'Roth', 'Flöte')"] }).ok);
+  assert.match(checkAnswer(SQL, script, ins, { writes: [] }).reason, /Noch keine Änderung/);
+});
+
+test('Punkte: SQL-Labor mit Musterlösung zählt wie ein Quiz der Aufgabe', async () => {
+  const { scoreRun } = await import('../src/doc/doc-quiz.js');
+  const doc = { id: 'd1', type: 'document', content: { spec: { content: [
+    { type: 'task', points: 4, blocks: [{ type: 'lab', lab: 'sql', id: 'L1', preset: { db: 'kino_1', check: { v: 1, cols: 1, rows: 1 } } }] },
+    { type: 'task', points: 2, blocks: [{ type: 'lab', lab: 'sql', id: 'L2', preset: { db: 'kino_1' } }] },
+  ] } } };
+  const run = scoreRun([{ moduleId: 'lab:L1', points: 1, isCorrect: true }], [doc]);
+  assert.deepEqual([run.score, run.total], [4, 4], 'ohne Musterlösung (L2) keine Punkte, kein Maximum');
+  assert.deepEqual([scoreRun([{ moduleId: 'lab:L1', points: 0 }], [doc]).score], [0]);
+});
+
+test('.zlm für Schüler: Musterlösung weg, Fingerabdruck bleibt', async () => {
+  const { studentVersionOf } = await import('../src/zlm/zlm.js');
+  const doc = { id: 'x', title: 'T', spec: { content: [{ type: 'lab', lab: 'sql', id: 'L1', preset: { db: 'kino_1', solution: 'SELECT 1', check: { v: 1, cols: 1, rows: 1 } } }] }, modules: {}, images: {} };
+  const out = studentVersionOf(doc);
+  const lab = out.spec.content[0];
+  assert.equal(lab.preset.solution, undefined);
+  assert.equal(lab.preset.check.rows, 1);
+});

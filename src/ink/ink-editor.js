@@ -891,6 +891,7 @@ const QUIZ_GRAB = 'input, textarea, select, button, a, label, [contenteditable="
 const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-rich-edit, .ink-area-bar';
   const isEditable = (t) => !!t?.closest?.('input, textarea, [contenteditable="true"]') && !t.closest('input[type="checkbox"], input[type="radio"], input[type="file"], input[type="range"], input[type="color"]');
   const holdStylus = (e) => {
+    if (textMode) return; // Text markieren: Stift und Finger markieren wie gewohnt
     const t = e.target;
     const inPage = !!t.closest?.('.ink-scroll');
     if ([...e.touches].some((x) => x.touchType === 'stylus')) {
@@ -1172,6 +1173,8 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     '[data-tool="laser"]', '.ink-ruler-toggle', '[data-tool="shape"]', '[data-tool="field"]', '[data-tool="area"]', '.ink-share',
     '[data-tool="text"]', '.ink-redo', '.ink-pages-toggle'];
   const toolbarEl = $('.ink-toolbar');
+  // Ein Werkzeug der Leiste beendet „Text markieren“.
+  toolbarEl.addEventListener('pointerdown', () => leaveTextMode(), true);
   const moreBtn = $('.ink-bar-more');
   let overflowed = [];
   let fitting = false;
@@ -3457,6 +3460,149 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     });
   }
 
+  // ---------- Text aus dem Blatt: markieren und kopieren ----------
+  // Im Stift-Editor markiert Ziehen sonst nichts (Stift, Auswahl, Scrollen). „Text markieren“ schaltet das
+  // Blatt kurz auf normales Markieren um (Maus, Finger, Stift); Kopieren mit Strg/⌘+C oder dem Knopf.
+  // Nicht in der Klassenarbeit (noExport).
+  let textMode = null; // { bar }
+  const canCopyText = () => !noExport && !!paperView;
+  async function copyText(text) {
+    const clean = String(text || '').replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (!clean) { status('Kein Text zum Kopieren'); return; }
+    try {
+      await navigator.clipboard.writeText(clean);
+      status('📋 Text in der Zwischenablage');
+    } catch (_) {
+      // Ohne Zugriff auf die Zwischenablage: über eine markierte Textfläche.
+      const ta = Object.assign(document.createElement('textarea'), { value: clean });
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+      overlay.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); status('📋 Text in der Zwischenablage'); } catch (err) { notice(`Kopieren geht hier nicht: ${err.message || err}`); }
+      ta.remove();
+    }
+  }
+  /** MathML als lesbare Zeile: U/I, U_E, x^2, √(x). */
+  function mathText(n) {
+    const kids = [...n.children];
+    const sub = (i) => (kids[i] ? mathText(kids[i]) : '');
+    const group = (t) => (/^[\w.,]+$/.test(t) ? t : `(${t})`);
+    switch (n.localName) {
+      case 'mi': case 'mn': case 'mtext': case 'ms': return n.textContent;
+      case 'mo': return /^[=+\-−·×<>≤≥≈]$/.test(n.textContent.trim()) ? ` ${n.textContent.trim()} ` : n.textContent;
+      case 'mfrac': return `${group(sub(0).trim())}/${group(sub(1).trim())}`;
+      case 'msub': return `${sub(0)}_${group(sub(1).trim())}`;
+      case 'msup': return `${sub(0)}^${group(sub(1).trim())}`;
+      case 'msubsup': return `${sub(0)}_${group(sub(1).trim())}^${group(sub(2).trim())}`;
+      case 'msqrt': return `√${group(kids.map(mathText).join('').trim())}`;
+      case 'mroot': return `${group(sub(1).trim())}√${group(sub(0).trim())}`;
+      case 'annotation': case 'annotation-xml': return '';
+      default: return kids.length ? kids.map(mathText).join('') : n.textContent;
+    }
+  }
+  /** Text von Bausteinen des Blatts (in ihrer Reihenfolge), ohne Bedienelemente. */
+  function blocksText(bids) {
+    return bids.map((bid) => {
+      const el = blockEl(bid);
+      if (!el) return '';
+      const copy = el.cloneNode(true);
+      // Formeln als eine Zeile: LaTeX, wenn die Formel es mitbringt, sonst ihr Text.
+      copy.querySelectorAll('math').forEach((m) => {
+        const tex = m.querySelector('annotation[encoding="application/x-tex"]')?.textContent.trim();
+        const plain = tex || mathText(m).replace(/\s+/g, ' ').trim();
+        m.replaceWith(document.createTextNode(m.getAttribute('display') === 'block' ? `\n${plain}\n` : plain));
+      });
+      copy.querySelectorAll('button, .ink-insert-mark, .ink-block-grip, .ds-wbar, [aria-hidden="true"], .katex-html').forEach((n) => n.remove());
+      // innerText braucht ein Element im Dokument, sonst gehen die Zeilenumbrüche verloren.
+      copy.style.cssText = 'position:fixed;left:-99999px;top:0;width:800px';
+      overlay.appendChild(copy);
+      const text = copy.innerText;
+      copy.remove();
+      return text;
+    }).filter(Boolean).join('\n\n');
+  }
+  const blockAtY = (y) => [...topBlocks()].reverse().find((b) => b.top <= y && y <= b.bottom + 2) || null;
+  function enterTextMode() {
+    if (textMode || !canCopyText()) return;
+    clearSelection();
+    clearArea();
+    state.tool = 'select';
+    paintToolbar();
+    const bar = document.createElement('div');
+    bar.className = 'ink-textsel-bar';
+    bar.innerHTML = `<span>Text markieren: ziehen mit Maus, Finger oder Stift</span>
+      <button type="button" data-ts="copy">📋 Kopieren</button>
+      <button type="button" data-ts="mark" title="Den markierten Text mit dem Textmarker hervorheben (Farbe wie beim Textmarker)"><i class="ink-textsel-swatch"></i> Markieren</button>
+      <button type="button" data-ts="done" class="ink-textsel-done">✓ Fertig</button>`;
+    bar.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); }); // Markierung bleibt stehen
+    bar.addEventListener('click', (e) => {
+      const act = e.target.closest('[data-ts]')?.dataset.ts;
+      if (act === 'copy') void copyText(window.getSelection()?.toString());
+      else if (act === 'mark') markSelectedText();
+      else if (act === 'done') leaveTextMode();
+    });
+    overlay.appendChild(bar);
+    overlay.classList.add('ink-text-select');
+    // Markieren in der Farbe des Textmarkers (wie er auf dem Blatt erscheint: halb durchsichtig).
+    overlay.style.setProperty('--ink-textsel', state.marker);
+    textMode = { bar };
+  }
+  function leaveTextMode() {
+    if (!textMode) return;
+    textMode.bar.remove();
+    textMode = null;
+    overlay.classList.remove('ink-text-select');
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && overlay.contains(sel.anchorNode)) sel.removeAllRanges();
+  }
+  /**
+   * Den markierten Text mit dem Textmarker hervorheben: je Zeile ein gerader Marker-Strich
+   * in der eingestellten Farbe – wie von Hand gezogen, also auch mit dem Radierer wieder weg.
+   */
+  function markSelectedText() {
+    const sel = window.getSelection();
+    const p = pages[0];
+    if (!sel || sel.isCollapsed || !p?.paper || !paperView?.el.contains(sel.anchorNode)) { status('Erst Text markieren'); return; }
+    const r = p.svg.getBoundingClientRect();
+    const kx = p.w / r.width;
+    const ky = p.h / r.height;
+    // Rechtecke je Zeile zusammenfassen (ein Wort kann mehrere liefern).
+    const lines = [];
+    for (let i = 0; i < sel.rangeCount; i++) {
+      for (const q of sel.getRangeAt(i).getClientRects()) {
+        if (q.width < 1 || q.height < 1) continue;
+        const line = lines.find((l) => Math.abs((l.top + l.bottom) / 2 - (q.top + q.bottom) / 2) < Math.min(l.bottom - l.top, q.height) / 2);
+        if (line) { line.left = Math.min(line.left, q.left); line.right = Math.max(line.right, q.right); line.top = Math.min(line.top, q.top); line.bottom = Math.max(line.bottom, q.bottom); }
+        else lines.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom });
+      }
+    }
+    if (!lines.length) { status('Erst Text markieren'); return; }
+    snapshot();
+    for (const l of lines) {
+      const h = (l.bottom - l.top) * ky;
+      const y = ((l.top + l.bottom) / 2 - r.top) * ky;
+      // Die runden Enden des Strichs ragen um die halbe Breite hinaus – darum innen ansetzen.
+      const width = h * 0.85;
+      const x0 = (l.left - r.left) * kx + width / 2;
+      const x1 = Math.max(x0, (l.right - r.left) * kx - width / 2);
+      doc.pages[0].items.push({ id: uid(), type: 'stroke', tool: 'marker', color: state.marker, width, points: [[x0, y, 0.5], [x1, y, 0.5]] });
+    }
+    changed();
+    drawItems(0);
+    sel.removeAllRanges();
+    status('🖍 Markiert');
+  }
+
+  /** Menüeinträge „Text markieren“ / „Text kopieren“ an der Stelle y des Blatts. */
+  function textEntries(y) {
+    if (!canCopyText()) return [];
+    const block = y === null ? null : blockAtY(y);
+    return [
+      ...(block ? [{ label: '📋 Text kopieren (dieser Abschnitt)', onClick: () => { void copyText(blocksText([block.bid])); } }] : []),
+      { label: '𝐓 Text markieren …', onClick: () => enterTextMode() },
+    ];
+  }
+
   function selectionMenu(x, y) {
     const items = selectedItems();
     const key = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Strg+';
@@ -3465,6 +3611,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     const blocks = selectedBlocks();
     if (texts.length === 1 && !blocks.length) entries.push({ label: '✏️ Text bearbeiten', onClick: () => editText(texts[0].id) });
     if (blocks.length === 1 && !items.length && editableBlock(blocks[0])) entries.push({ label: '✏️ Text bearbeiten', onClick: () => { void editBlockText(blocks[0]); } });
+    if (blocks.length && canCopyText()) entries.push({ label: '📋 Text kopieren', onClick: () => { void copyText(blocksText(blocks)); } });
     if (blocks.length && !items.length) {
       if (paper?.insertBlock && paper.blockOps && doc.bg === 'paper') entries.push({ label: `⧉ Verdoppeln (${key}D)`, onClick: () => duplicateSelection([], blocks) });
       entries.push({ label: `Kopieren (${key}C)`, onClick: () => copySelection() });
@@ -4000,6 +4147,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         pan = null;
       }
       if (e.target.closest?.('.ink-area-bar')) return; // Leiste über dem Bereich bedient sich selbst
+      if (textMode && p.paper) return; // Text markieren: Der Browser markiert, nichts sonst
       // Bildlaufleiste einer Textfläche fester Größe: Sie scrollt deren Text, nichts sonst.
       {
         const sc = e.target.closest?.('.ink-rich-scroll');
@@ -4579,7 +4727,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     // Rechtsklick (auch Ctrl+Klick am Mac) – in jedem Werkzeug ein Menü, nie ein Strich:
     // auf einem Strich oder Textfeld das Menü der Auswahl, sonst Werkzeuge, Rückgängig, Einfügen.
     p.el.addEventListener('contextmenu', (e) => {
-      if (state.editing) return;
+      if (state.editing || textMode) return; // Text markieren: Menü des Browsers (Kopieren)
       // In einem Quiz oder Textfeld bleibt das Menü des Browsers (Kopieren, Rechtschreibung).
       if (e.target.closest?.('.ds-quiz-live input, .ds-quiz-live textarea, .py-block textarea, .py-block input, .lab-live input, .lab-live select, .ink-text[contenteditable="true"]:focus')) return;
       e.preventDefault();
@@ -4615,6 +4763,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         ...(field ? [...fieldEntries(field), '-'] : []),
         ...(own ? [{ label: '✏️ Eingefügtes bearbeiten', onClick: () => { void editOwnBlock(own); } },
           { label: '✕ Eingefügtes entfernen', danger: true, onClick: () => removeOwnBlock(own) }, '-'] : []),
+        ...(p.paper && canCopyText() ? [...textEntries(y), '-'] : []),
         tool('pen', '✏️ Stift'), tool('marker', '🖍 Textmarker'), tool('eraser', '🧽 Radierer'),
         tool('text', 'T Textfeld'), tool('select', '➚ Pfeil'), tool('area', '⬚ Bereich'),
         fingerEntry(),
@@ -4905,6 +5054,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { e.preventDefault(); deleteSelection(); }
     else if (e.key === 'Escape' && state.poly) cancelPolygon();
     else if (e.key === 'Enter' && state.poly) { e.preventDefault(); finishPolygon(); }
+    else if (e.key === 'Escape' && textMode) leaveTextMode();
     else if (e.key === 'Escape') clearSelection();
     else if (mod && k === 'z') { e.preventDefault(); history(e.shiftKey ? state.redo : state.undo, e.shiftKey ? state.undo : state.redo); }
     else if (mod && k === 'c' && sel) { e.preventDefault(); copySelection(); }

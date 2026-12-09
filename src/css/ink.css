@@ -160,6 +160,14 @@ body.ink-open { overflow: hidden; }
 .ink-tool-text .ink-rich-fixed, .ink-rich-fixed.ink-selected { outline: 1px dashed #94a3b8; }
 .ink-rich-inline-free.ink-rich-fixed .ds-pm-surface { height: var(--ink-fixed-h); min-height: 0; overflow-x: hidden; overflow-y: auto; }
 .ink-rich-close { position: absolute; top: -16px; right: -16px; z-index: 6; width: 32px; height: 32px; padding: 0; border: 1px solid #dc2626; border-radius: 50%; background: #fff; color: #dc2626; font-size: 16px; line-height: 1; cursor: pointer; touch-action: manipulation; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); }
+/* Text markieren und kopieren: das Blatt markiert wie eine Webseite, in der Farbe des Textmarkers. */
+.ink-text-select .ink-paper-host, .ink-text-select .ink-paper-host * { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; cursor: text; }
+.ink-text-select .ink-page { touch-action: pan-x pan-y !important; }
+.ink-text-select .ink-paper-host ::selection { background: color-mix(in srgb, var(--ink-textsel, #fde047) 55%, transparent); }
+.ink-textsel-bar { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); z-index: 25; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 6px 10px; border-radius: 10px; background: #1e293b; color: #fff; font-size: 14px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); -webkit-user-select: none; user-select: none; }
+.ink-textsel-bar button { display: inline-flex; align-items: center; gap: 6px; border: none; border-radius: 6px; padding: 6px 10px; background: #334155; color: #fff; font: inherit; cursor: pointer; touch-action: manipulation; }
+.ink-textsel-bar .ink-textsel-done { background: #3b82f6; font-weight: 600; }
+.ink-textsel-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; background: var(--ink-textsel, #fde047); }
 .ink-sel-grabs { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .ink-sel-grabs > div { position: absolute; pointer-events: auto; touch-action: none; }
 .ink-text-editing .ink-sel-grabs, .ink-text-editing .ink-handles, .ink-text-editing .ink-sel-box, .ink-text-editing .ink-rich-edit { display: none; }

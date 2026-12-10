@@ -401,3 +401,4 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .hw-pin-table { border-collapse: collapse; font-size: 0.9em; margin: 4px 0; }
 .hw-pin-table th { text-align: left; font-weight: 600; padding: 2px 4px; color: var(--text-secondary, #64748b); }
 .hw-pin-table td { padding: 1px 4px; }
+.hw-panel .hw-log { max-height: 12em; overflow: auto; margin: 4px 0 0; padding: 6px 8px; font: 12px/1.35 ui-monospace, monospace; background: #f6f7f9; border: 1px solid #dde1e6; border-radius: 6px; white-space: pre-wrap; }

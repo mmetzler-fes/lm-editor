@@ -71,8 +71,21 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   }
 
   // ---------- USB ----------
+  // Mitschrift: was hinausgeht (→) und hereinkommt (←); Eingänge nur bei Änderung (sonst alle 2 s der ganze Stand)
+  const traffic = [];
+  const logged = new Map();
+  let logEl = null;
+  function logLine(dir, text) {
+    const m = dir === '←' && LINE_RE.exec(text);
+    if (m) { if (logged.get(m[1]) === m[2]) return; logged.set(m[1], m[2]); }
+    const t = new Date();
+    traffic.push(`${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')} ${dir} ${text}`);
+    if (traffic.length > 40) traffic.shift();
+    if (logEl?.isConnected) { logEl.textContent = traffic.join('\n'); logEl.scrollTop = logEl.scrollHeight; }
+  }
   let pending = null; // { resolve, timer } – Antwort auf einen @-Befehl
   function onLine(line) {
+    logLine('←', line);
     if (line.startsWith('@lm ')) {
       const [, , ver, model = ''] = line.split(/\s+/); // @lm LM-ESP32 2 ESP32-PICO-D4 (Version 1: ohne Modell)
       const v = Number(ver);
@@ -112,7 +125,8 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
       usbPort = port;
       firmware = null;
       board = null;
-      usb = await openLine(port, {
+      logged.clear();
+      const line = await openLine(port, {
         onLine,
         onClose: () => {
           usb = null;
@@ -123,6 +137,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
           paint();
         },
       });
+      usb = { ...line, write: (text) => { logLine('→', text); return line.write(text); } };
       state = 'online';
       sent.clear();
       paint();
@@ -350,6 +365,9 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
           h('button', { type: 'button', class: 'lab-btn', disabled: !!busy || !!conn, title: 'Firmware LM-ESP32 auf den ESP32 schreiben (klassischer ESP32, z. B. DevKit). Die Pin-Belegung bleibt erhalten.', onclick: () => void flash() }, '⚡ Firmware aufspielen'),
           h('span', { class: 'lab-hint', text: `Version ${FIRMWARE_VERSION}` })),
         pinsEditor()) : null,
+      usbOk ? section('log', 'Mitschrift USB',
+        h('p', { class: 'lab-hint', text: '→ an den ESP32, ← vom ESP32 (Eingänge nur bei Änderung).' }),
+        logEl = h('pre', { class: 'hw-log', text: traffic.join('\n') || '(noch nichts)' })) : null,
       section('sketch', 'Alternativ: Sketch für die Arduino-IDE',
         h('p', { class: 'lab-hint', text: 'Nicht nötig, wenn die Firmware oben aufgespielt ist. Für alle, die lieber selbst aufspielen: dieselbe Firmware als Arduino-Sketch (Board „ESP32 Dev Module“), Pins nach dieser Zuordnungstabelle vorbelegt.' }),
         h('div', { class: 'lab-row' },

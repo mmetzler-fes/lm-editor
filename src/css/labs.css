@@ -214,7 +214,7 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .pro-scl { display: flex; align-items: stretch; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; overflow-x: auto; }
 .pro-gutter { display: flex; flex-direction: column; padding: 4px 4px; background: #f1f5f9; color: #94a3b8; text-align: right; font: 13px/1.45 ui-monospace, "Liberation Mono", monospace; user-select: none; min-width: 2.2em; }
 .pro-gutter .pro-bad-line { color: #fff; background: #dc2626; border-radius: 3px; padding: 0 2px; }
-.pro-code { flex: 1; min-width: 0; border: 0; outline: none; resize: none; padding: 4px 6px; font: 13px/1.45 ui-monospace, "Liberation Mono", monospace; background: transparent; color: #0f172a; tab-size: 4; white-space: pre; overflow: hidden; }
+.pro-code { flex: 1 0 auto; min-width: 0; border: 0; outline: none; resize: none; padding: 4px 6px; font: 13px/1.45 ui-monospace, "Liberation Mono", monospace; background: transparent; color: #0f172a; tab-size: 4; white-space: pre; overflow: hidden; }
 .pro-code:disabled { color: #475569; }
 .pro-fup { overflow-x: auto; }
 .pro-fup svg { display: block; max-width: none; }
@@ -256,7 +256,7 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .pro-gutter span.pro-bp::before { content: '●'; color: #dc2626; position: absolute; left: -0.1em; font-size: 0.8em; }
 .pro-gutter span.pro-bp { padding-left: 0.8em; }
 .pro-gutter span.pro-hit-line { background: #f59e0b; color: #fff; }
-.pro-mon { display: none; flex: 0 0 42%; min-width: 0; padding: 4px 6px; border-left: 1px solid #e2e8f0; background: #f8fafc; font: 12px/1.45 ui-monospace, "Liberation Mono", monospace; color: #2563eb; overflow: hidden; }
+.pro-mon { display: none; flex: 0 0 42%; min-width: 12em; padding: 4px 6px; border-left: 1px solid #e2e8f0; background: #f8fafc; font: 12px/1.45 ui-monospace, "Liberation Mono", monospace; color: #2563eb; overflow: hidden; }
 .pro-monitor .pro-mon { display: block; }
 .pro-mon-line { height: calc(13px * 1.45); line-height: calc(13px * 1.45); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pro-net.pro-net-paused { border-color: #f59e0b; box-shadow: 0 0 0 2px #fde68a; }

@@ -674,8 +674,12 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const mon = h('div', { class: 'pro-mon' });
     const bpKey = (k) => `${lc(b.name)}|${n.id}|${k}`;
     const fit = () => {
-      const lines = Math.max(3, ta.value.split('\n').length + 1);
+      const rows = ta.value.split('\n');
+      const lines = Math.max(3, rows.length + 1);
       ta.rows = lines;
+      // so breit wie die längste Zeile – sonst schneidet das Feld lange Zeilen ab; der Baustein scrollt dann seitlich
+      const widest = Math.max(20, ...rows.map((r) => r.replace(/\t/g, '    ').length));
+      ta.style.minWidth = `calc(${widest + 2}ch + 12px)`;
       if (gutter.childElementCount !== lines) {
         gutter.replaceChildren(...Array.from({ length: lines }, (_, k) => h('span', { text: String(k + 1), 'data-line': k + 1, class: bps.has(bpKey(k + 1)) ? 'pro-bp' : '' })));
         mon.replaceChildren(...Array.from({ length: lines }, () => h('div', { class: 'pro-mon-line' })));

@@ -1,10 +1,17 @@
-// SPS-Labor ↔ echte Hardware über den MQTT-Broker von LearningModules (docs/mqtt.md im Server).
-// Eingänge kommen als `<bereich>/sps/I0.0 = 1`, Ausgänge gehen als `<bereich>/sps/Q0.0 = 1` hinaus.
-// Der Gastgeber stellt globalThis.lmMqtt bereit (Anmeldung, Gerätezugänge); ohne ihn gibt es keinen Knopf.
+// SPS-Labor ↔ echte Hardware. Zwei Wege mit denselben Zeilen bzw. Signalnamen (I0.0, Q0.0 …):
+//  • USB direkt (Web Serial, Chrome/Edge am PC): ESP32 mit Firmware LM-ESP32 (hardware-files.js) –
+//    aufspielen und Pins einstellen ebenfalls hier, ohne Arduino-IDE und Node-RED;
+//  • MQTT über den Broker von LearningModules (docs/mqtt.md im Server): Eingänge kommen als
+//    `<bereich>/sps/I0.0 = 1`, Ausgänge gehen als `<bereich>/sps/Q0.0 = 1` hinaus (z. B. Node-RED, Raspberry Pi).
+// Der Gastgeber stellt für MQTT globalThis.lmMqtt bereit (Anmeldung, Gerätezugänge).
 
 import { h } from './labs.js';
 import { connectMqtt } from './mqtt-client.js';
-import { hwKey, hwIsInput, hwIsOutput, hwTopic, hwValue, esp32Sketch, nodeRedFlow } from './hardware-files.js';
+import {
+  hwKey, hwIsInput, hwIsOutput, hwTopic, hwValue, esp32Sketch, nodeRedFlow,
+  defaultBoard, boardFromTable, boardErrors, formatBoard, parseBoard, boardPinOk, FIRMWARE_VERSION, BOARD_MAX,
+} from './hardware-files.js';
+import { serialSupported, pickPort, openLine, flashFirmware } from './esp-usb.js';
 
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch (_) { /* Rückfall */ }
@@ -18,33 +25,126 @@ async function copyText(text) {
   return ok;
 }
 
+const LINE_RE = /^([A-Za-z][\w.]*)=(.+)$/;
+
 /**
  * `io()`: Zeilen der Zuordnungstabelle; `onInput()`: ein Eingang hat sich geändert (neu rechnen/zeichnen).
  * Liefert { button(), value(x), outputs(vars|null), destroy() }.
  */
 export function mountHardware({ io, say = () => {}, openPop, onInput = () => {}, exam = false }) {
   const host = globalThis.lmMqtt;
-  const usable = !exam && !!host && (typeof host.available !== 'function' || host.available());
-  let conn = null;
+  const mqttOk = !!host && (typeof host.available !== 'function' || host.available());
+  const usbOk = serialSupported();
+  const usable = !exam && (mqttOk || usbOk);
+  let conn = null; // MQTT
+  let usb = null; // { port, write, close } – Web Serial
+  let usbPort = null; // zuletzt benutzter Anschluss (für Aufspielen und Wiederverbinden)
+  let firmware = null; // { version } – Kennung der LM-Firmware, null = unbekannt (eigener Sketch)
+  let board = null; // Belegung im Board (über USB gelesen)
   let base = '';
   let state = 'offline';
   let stateText = '';
+  let busy = ''; // Aufspielen läuft: Text
   const inputs = new Map();
   const sent = new Map();
   let btn = null;
-  let statusEl = null;
-  let connBtn = null;
+  let popBody = null; // Inhalt des offenen Fensters (wird bei Änderungen neu gezeichnet)
   let lastFlow = null; // zuletzt erzeugter Gerätezugang (Token nur in dieser Sitzung sichtbar)
+  let draft = null; // Pin-Belegung in Bearbeitung
+  const online = () => !!usb || !!conn?.online;
 
-  const label = () => ({ online: '🔌 Hardware ●', connecting: '🔌 Hardware …', error: '🔌 Hardware ⚠' }[state] || '🔌 Hardware');
+  const label = () => ({ online: `🔌 ${usb ? 'USB' : 'Hardware'} ●`, connecting: '🔌 Hardware …', error: '🔌 Hardware ⚠' }[state] || '🔌 Hardware');
   function paint() {
     if (btn) { btn.textContent = label(); btn.classList.toggle('lab-on', state === 'online'); }
-    if (connBtn) connBtn.textContent = conn ? 'Trennen' : 'Verbinden';
-    if (statusEl) statusEl.textContent = { online: `Verbunden – Bereich ${base}/sps`, connecting: 'Verbinde …', error: `Fehler: ${stateText}`, offline: stateText || 'Nicht verbunden' }[state] || '';
+    if (popBody?.isConnected) renderPanel();
   }
 
-  function connect() {
-    if (conn) return;
+  // ---------- Eingänge (gleich für USB und MQTT) ----------
+  function gotInput(key, payload) {
+    const x = io().find((r) => hwIsInput(r) && hwKey(r) === key);
+    if (!x) return;
+    const v = hwValue(payload);
+    if (v === null || inputs.get(key) === v) return;
+    inputs.set(key, v);
+    onInput(x, v);
+  }
+
+  // ---------- USB ----------
+  let pending = null; // { resolve, timer } – Antwort auf einen @-Befehl
+  function onLine(line) {
+    if (line.startsWith('@lm ')) {
+      const v = Number(line.split(/\s+/)[2]);
+      const fresh = !firmware;
+      firmware = { version: Number.isFinite(v) ? v : 0 };
+      if (fresh) { void readBoard(); paint(); }
+      return;
+    }
+    if (line.startsWith('@cfg ') || line === '@cfg' || line === '@ok' || line.startsWith('@err')) {
+      if (pending) { clearTimeout(pending.timer); const p = pending; pending = null; p.resolve(line); }
+      return;
+    }
+    const m = LINE_RE.exec(line);
+    if (m) gotInput(m[1], m[2]);
+  }
+  /** @-Befehl senden und auf die Antwort warten (null: keine Antwort). */
+  function command(text, ms = 2500) {
+    if (!usb) return Promise.resolve(null);
+    if (pending) { clearTimeout(pending.timer); pending.resolve(null); }
+    return new Promise((resolve) => {
+      pending = { resolve, timer: setTimeout(() => { pending = null; resolve(null); }, ms) };
+      void usb.write(text);
+    });
+  }
+  async function readBoard() {
+    const ans = await command('@cfg');
+    if (ans?.startsWith('@cfg')) { board = parseBoard(ans.slice(4)); draft = null; paint(); }
+  }
+
+  async function connectUsb(ask = true) {
+    if (usb || conn || busy) return;
+    state = 'connecting';
+    stateText = '';
+    paint();
+    try {
+      const port = ask ? await pickPort() : usbPort || await pickPort({ ask: false });
+      usbPort = port;
+      firmware = null;
+      board = null;
+      usb = await openLine(port, {
+        onLine,
+        onClose: () => {
+          usb = null;
+          state = 'offline';
+          stateText = 'USB getrennt (Kabel gezogen?)';
+          inputs.clear();
+          onInput();
+          paint();
+        },
+      });
+      state = 'online';
+      sent.clear();
+      paint();
+      // Kennung abfragen – der ESP32 startet beim Öffnen oft neu und meldet sich dann selbst.
+      for (let i = 0; i < 6 && usb && !firmware; i++) {
+        await usb.write('@hello');
+        await new Promise((r) => setTimeout(r, 600));
+      }
+      if (usb) { outputs(lastVars); await usb.write('?'); }
+      paint();
+    } catch (err) {
+      usb = null;
+      if (err?.name === 'NotFoundError') { state = 'offline'; stateText = ''; } // nichts gewählt
+      else {
+        state = 'error';
+        stateText = /already open|Failed to open/i.test(String(err?.message)) ? 'Der Anschluss ist belegt – Seriellen Monitor der Arduino-IDE bzw. Node-RED schließen.' : String(err?.message || err);
+      }
+      paint();
+    }
+  }
+
+  // ---------- MQTT ----------
+  function connectMqttLink() {
+    if (conn || usb) return;
     conn = connectMqtt({
       credentials: async () => {
         const s = await host.session();
@@ -62,20 +162,24 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
       onMessage: (topic, payload) => {
         const key = topic.slice(`${base}/sps/`.length);
         if (!topic.startsWith(`${base}/sps/`) || !key) return;
-        const x = io().find((r) => hwIsInput(r) && hwKey(r) === key);
-        if (!x) return;
-        const v = hwValue(payload);
-        if (v === null || inputs.get(key) === v) return;
-        inputs.set(key, v);
-        onInput(x, v);
+        gotInput(key, payload);
       },
     });
   }
-  function disconnect() {
-    if (!conn) return;
-    for (const x of io()) if (hwIsOutput(x) && hwKey(x)) conn.publish(hwTopic(base, hwKey(x)), '0'); // sicher aus
-    conn.close();
-    conn = null;
+
+  async function disconnect() {
+    if (usb) {
+      const link = usb;
+      for (const x of io()) if (hwIsOutput(x) && hwKey(x)) await link.write(`${hwKey(x)}=0`); // sicher aus
+      if (firmware) await link.write('@off');
+      usb = null;
+      await link.close();
+    }
+    if (conn) {
+      for (const x of io()) if (hwIsOutput(x) && hwKey(x)) conn.publish(hwTopic(base, hwKey(x)), '0'); // sicher aus
+      conn.close();
+      conn = null;
+    }
     inputs.clear();
     sent.clear();
     state = 'offline';
@@ -88,7 +192,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   /** Ausgänge senden, wenn sie sich ändern (vars = null: Steuerung steht, alles aus). */
   function outputs(vars) {
     lastVars = vars;
-    if (!conn?.online) return;
+    if (!online()) return;
     for (const x of io()) {
       if (!hwIsOutput(x) || !hwKey(x)) continue;
       const raw = vars ? vars[String(x.name ?? '').trim()] : 0;
@@ -96,12 +200,103 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
       const key = hwKey(x);
       if (sent.get(key) === v) continue;
       sent.set(key, v);
-      conn.publish(hwTopic(base, key), String(v));
+      if (usb) void usb.write(`${key}=${v}`);
+      else conn.publish(hwTopic(base, key), String(v));
     }
   }
 
   /** Wert eines Eingangs von der Hardware – oder undefined (dann gilt Taster bzw. Anlage). */
-  const value = (x) => (conn?.online ? inputs.get(hwKey(x)) : undefined);
+  const value = (x) => (online() ? inputs.get(hwKey(x)) : undefined);
+
+  // ---------- Firmware aufspielen ----------
+  async function flash() {
+    if (busy) return;
+    let port = usbPort;
+    if (usb) { await disconnect(); }
+    try {
+      if (!port) port = await pickPort();
+    } catch (err) { if (err?.name !== 'NotFoundError') say(String(err?.message || err)); return; }
+    usbPort = port;
+    let pct = 0;
+    let step = '';
+    const show = () => { busy = `${step}${pct ? ` ${Math.round(pct * 100)} %` : ''}`; paint(); };
+    try {
+      const res = await flashFirmware(port, { onStep: (t) => { step = t; show(); }, onProgress: (p) => { pct = p; show(); } });
+      busy = '';
+      say(`✅ Firmware LM-ESP32 ${res.version} aufgespielt – jetzt „USB verbinden“`);
+      stateText = 'Firmware aufgespielt.';
+      paint();
+      await new Promise((r) => setTimeout(r, 1200)); // Neustart des ESP32
+      await connectUsb(false);
+    } catch (err) {
+      busy = '';
+      state = 'error';
+      stateText = String(err?.message || err);
+      paint();
+    }
+  }
+
+  // ---------- Fenster ----------
+  function pinsEditor() {
+    const wrap = h('div', { class: 'hw-pins' });
+    if (!usb) {
+      wrap.append(h('span', { class: 'lab-hint', text: 'Pins einstellen: erst „USB verbinden“.' }));
+      return wrap;
+    }
+    if (!firmware) {
+      wrap.append(h('span', { class: 'lab-hint', text: 'Auf dem ESP32 läuft nicht die Firmware LM-ESP32 (eigener Sketch?) – Ein- und Ausgänge gehen trotzdem; Pins einstellen nur mit der Firmware.' }));
+      return wrap;
+    }
+    if (!board) {
+      wrap.append(h('span', { class: 'lab-hint', text: 'Belegung wird gelesen …' }));
+      return wrap;
+    }
+    draft ||= board.map((r) => ({ ...r }));
+    const errs = boardErrors(draft);
+    const changed = formatBoard(draft) !== formatBoard(board);
+    const used = new Set(draft.map((r) => r.addr));
+    const missing = io().map(hwKey).filter((k, i) => /^[IQEA]\d+\.[0-7]$/.test(k) && (hwIsInput(io()[i]) || hwIsOutput(io()[i])) && !used.has(k));
+    const rerender = () => paint();
+    const rows = draft.map((r, i) => h('tr', {},
+      h('td', {}, h('input', { class: 'lab-input', value: r.addr, size: 5, oninput: (e) => { r.addr = e.target.value.trim().toUpperCase(); r.input = /^[IE]/.test(r.addr); }, onchange: rerender })),
+      h('td', {}, h('input', { class: 'lab-input', type: 'number', min: 2, max: 39, value: r.pin, style: 'width:4em', onchange: (e) => { r.pin = Number(e.target.value); rerender(); } })),
+      h('td', { text: r.input ? 'Eingang' : 'Ausgang' }),
+      h('td', {}, h('label', { title: r.input ? 'Gedrückt = LOW (Taster gegen GND, Pull-up)' : 'Leuchtet bei LOW (LED gegen 3,3 V)' },
+        h('input', { type: 'checkbox', checked: !!r.invert, onchange: (e) => { r.invert = e.target.checked; rerender(); } }), ' LOW = 1')),
+      h('td', {}, h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Zeile löschen', onclick: () => { draft.splice(i, 1); rerender(); } }, '✕'))));
+    const free = (input) => [4, 13, 14, 27, 26, 25, 33, 32, 34, 35, 36, 39, 16, 17, 18, 19, 21, 22, 23, 5, 15, 2].find((p) => boardPinOk(p, input) && !draft.some((r) => r.pin === p));
+    wrap.append(
+      h('div', { class: 'lab-label', text: `Pins des ESP32 (Firmware ${firmware.version}${firmware.version < FIRMWARE_VERSION ? ' – neuere aufspielen' : ''})` }),
+      h('table', { class: 'hw-pin-table' }, h('tr', {}, h('th', { text: 'Adresse' }), h('th', { text: 'GPIO' }), h('th', { text: 'Art' }), h('th', { text: 'invertiert' }), h('th', {})), ...rows),
+      missing.length ? h('div', { class: 'lab-hint hw-warn', text: `Nicht auf dem Board: ${missing.join(', ')}` }) : null,
+      errs.length ? h('div', { class: 'lab-hint hw-warn', text: errs.join(' ') }) : null,
+      h('div', { class: 'lab-row' },
+        h('button', { type: 'button', class: 'lab-btn', disabled: draft.length >= BOARD_MAX, title: 'Zeile dazu (nächster freier Pin)', onclick: () => { draft.push({ addr: 'Q0.0', pin: free(false) ?? 2, input: false, invert: false }); rerender(); } }, '+ Zeile'),
+        missing.length ? h('button', { type: 'button', class: 'lab-btn', title: 'Fehlende Adressen der Zuordnungstabelle mit freien Pins ergänzen', onclick: () => {
+          for (const k of missing) {
+            const input = /^[IE]/.test(k);
+            const pin = free(input);
+            if (pin === undefined || draft.length >= BOARD_MAX) break;
+            draft.push({ addr: k, pin, input, invert: input || draft.some((r) => !r.input && r.invert) });
+          }
+          rerender();
+        } }, '+ aus Zuordnungstabelle') : null,
+        h('button', { type: 'button', class: 'lab-btn', title: 'Vorgabe: I0.0–I0.7 an GPIO 4, 13, 14, 27, 26, 25, 33, 32; Q0.0–Q0.7 an 16, 17, 18, 19, 21, 22, 23, 5', onclick: () => { draft = defaultBoard({ lowActive: draft.some((r) => !r.input && r.invert) }); rerender(); } }, 'Vorgabe'),
+        h('button', { type: 'button', class: 'lab-btn', title: 'Alle Ausgänge leuchten bei LOW (LED gegen 3,3 V, z. B. Carrier Board von AS-Elektronik) – bzw. wieder bei HIGH', onclick: () => {
+          const low = !draft.filter((r) => !r.input).every((r) => r.invert);
+          for (const r of draft) if (!r.input) r.invert = low;
+          rerender();
+        } }, 'Ausgänge LOW/HIGH')),
+      h('div', { class: 'lab-row' },
+        h('button', { type: 'button', class: 'lab-btn lab-btn-primary', disabled: !changed || errs.length > 0, onclick: async () => {
+          const ans = await command(`@cfg ${formatBoard(draft)}`);
+          if (ans === '@ok') { board = draft.map((r) => ({ ...r })); draft = null; say('✅ Belegung im ESP32 gespeichert'); sent.clear(); outputs(lastVars); void usb?.write('?'); }
+          else say(ans?.startsWith('@err') ? `ESP32: ${ans.slice(5)}` : 'Keine Antwort vom ESP32');
+          rerender();
+        } }, '💾 Im ESP32 speichern'),
+        changed ? h('button', { type: 'button', class: 'lab-btn', onclick: () => { draft = null; rerender(); } }, 'Verwerfen') : null));
+    return wrap;
+  }
 
   async function devicesPanel(box) {
     box.replaceChildren(h('span', { class: 'lab-hint', text: 'Gerätezugänge werden geladen …' }));
@@ -119,15 +314,54 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
         } }, '✕'))) : [h('span', { class: 'lab-hint', text: 'Noch keiner.' })]));
   }
 
-  function panel(e) {
-    statusEl = h('span', { class: 'lab-hint' });
+  // Zustand der aufgeklappten Abschnitte (das Fenster wird bei Änderungen neu gezeichnet)
+  const opened = { esp: !mqttOk, sketch: false, nodered: false };
+  const section = (key, title, ...body) => {
+    const d = h('details', { open: opened[key] }, h('summary', { text: title }), ...body.filter(Boolean));
+    d.addEventListener('toggle', () => { opened[key] = d.open; });
+    return d;
+  };
+  let noderedBox = null;
+
+  function renderPanel() {
+    const status = busy || { online: usb ? `Verbunden über USB${firmware ? ` – Firmware LM-ESP32 ${firmware.version}` : ' – eigener Sketch'}` : `Verbunden über MQTT – Bereich ${base}/sps`, connecting: 'Verbinde …', error: `⚠️ ${stateText}`, offline: stateText || 'Nicht verbunden' }[state] || '';
+    const linked = online() || state === 'connecting';
+    const low = h('input', { type: 'checkbox' });
+    try { low.checked = localStorage.getItem('lm-hw-low') === '1'; } catch (_) { /* ohne */ }
+    low.addEventListener('change', () => { try { localStorage.setItem('lm-hw-low', low.checked ? '1' : '0'); } catch (_) { /* ohne */ } });
+
+    const children = [
+      h('span', { class: `lab-hint${state === 'error' ? ' hw-warn' : ''}`, text: status }),
+      h('div', { class: 'lab-row' },
+        linked
+          ? h('button', { type: 'button', class: 'lab-btn lab-btn-primary', disabled: !!busy, onclick: () => void disconnect() }, 'Trennen')
+          : [
+            usbOk ? h('button', { type: 'button', class: 'lab-btn lab-btn-primary', disabled: !!busy, title: 'ESP32 per USB an diesem PC (Chrome/Edge)', onclick: () => void connectUsb(true) }, '🔌 USB verbinden') : null,
+            mqttOk ? h('button', { type: 'button', class: usbOk ? 'lab-btn' : 'lab-btn lab-btn-primary', disabled: !!busy, title: 'Über den MQTT-Broker von LearningModules (Node-RED, Raspberry Pi …)', onclick: () => { connectMqttLink(); paint(); } }, '📡 MQTT verbinden') : null,
+          ]),
+      h('span', { class: 'lab-hint', text: 'Eingänge von der Hardware ersetzen die Taster; Ausgänge gehen hinaus.' }),
+      usbOk ? section('esp', 'ESP32 einrichten (USB)',
+        h('p', { class: 'lab-hint', text: '1. ESP32 per USB anschließen, „Firmware aufspielen“ (einmal, etwa 30 s). 2. „USB verbinden“. 3. Pins prüfen und speichern – sie bleiben im ESP32, auch für andere Arbeitsblätter.' }),
+        h('div', { class: 'lab-row' },
+          h('button', { type: 'button', class: 'lab-btn', disabled: !!busy || !!conn, title: 'Firmware LM-ESP32 auf den ESP32 schreiben (klassischer ESP32, z. B. DevKit). Die Pin-Belegung bleibt erhalten.', onclick: () => void flash() }, '⚡ Firmware aufspielen'),
+          h('span', { class: 'lab-hint', text: `Version ${FIRMWARE_VERSION}` })),
+        pinsEditor()) : null,
+      section('sketch', 'Sketch selbst aufspielen (Arduino-IDE)',
+        h('p', { class: 'lab-hint', text: 'Dieselbe Firmware als Arduino-Sketch (Board „ESP32 Dev Module“), Pins nach dieser Zuordnungstabelle vorbelegt.' }),
+        h('div', { class: 'lab-row' },
+          h('button', { type: 'button', class: 'lab-btn', onclick: async () => say((await copyText(esp32Sketch(io(), { lowActive: low.checked }))) ? '📋 ESP32-Sketch kopiert' : 'Kopieren ging nicht') }, '📋 ESP32-Sketch kopieren'),
+          h('label', { class: 'lab-hint', title: 'Ausgänge low-aktiv: LED gegen 3,3 V (z. B. ESP32 Carrier Board von AS-Elektronik)' }, low, ' LEDs leuchten bei LOW'))),
+      mqttOk ? section('nodered', 'Node-RED (MQTT)', noderedPanel()) : null,
+    ];
+    popBody.replaceChildren(...children.flat().filter(Boolean));
+  }
+
+  function noderedPanel() {
+    if (noderedBox) return noderedBox;
     const devBox = h('div', { class: 'hw-devices' });
     const portGuess = /win/i.test(navigator.platform || '') ? 'COM3' : /mac/i.test(navigator.platform || '') ? '/dev/cu.usbserial-0001' : '/dev/ttyUSB0';
     const port = h('input', { type: 'text', class: 'lab-input', value: portGuess, size: 14, title: 'USB-Anschluss des ESP32 am PC (Windows: Geräte-Manager → COM-Ports)' });
     const flowRow = h('div', { class: 'lab-row' });
-    const low = h('input', { type: 'checkbox' });
-    try { low.checked = localStorage.getItem('lm-hw-low') === '1'; } catch (_) { /* ohne */ }
-    low.addEventListener('change', () => { try { localStorage.setItem('lm-hw-low', low.checked ? '1' : '0'); } catch (_) { /* ohne */ } });
     const paintFlow = () => flowRow.replaceChildren(lastFlow
       ? h('button', { type: 'button', class: 'lab-btn', title: 'In Node-RED: Menü → Importieren → einfügen. Braucht die Palette „node-red-node-serialport“.', onclick: async () => {
         say((await copyText(JSON.stringify(nodeRedFlow(lastFlow, { port: port.value.trim() || portGuess }), null, 2))) ? '📋 Node-RED-Flow kopiert – in Node-RED importieren' : 'Kopieren ging nicht');
@@ -141,34 +375,32 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
         } catch (err) { say(err.message); }
       } }, '🔑 Zugang für Node-RED erzeugen'));
     paintFlow();
-    openPop(e, 'Hardware (MQTT)',
-      statusEl,
-      h('div', { class: 'lab-row' },
-        connBtn = h('button', { type: 'button', class: 'lab-btn lab-btn-primary', onclick: () => { if (conn) disconnect(); else connect(); paint(); } }, conn ? 'Trennen' : 'Verbinden'),
-        h('span', { class: 'lab-hint', text: 'Eingänge von der Hardware ersetzen die Taster; Ausgänge gehen hinaus.' })),
-      h('details', {},
-        h('summary', { text: 'Node-RED und ESP32 einrichten' }),
-        h('p', { class: 'lab-hint', text: '1. ESP32-Sketch kopieren, Pins anpassen, mit der Arduino-IDE aufspielen. 2. Zugang erzeugen und Flow kopieren, in Node-RED importieren, Port prüfen, „Deploy“. 3. Hier „Verbinden“ und ▶ Start.' }),
-        h('div', { class: 'lab-row' },
-          h('button', { type: 'button', class: 'lab-btn', title: 'Arduino-Sketch nach dieser Zuordnungstabelle', onclick: async () => say((await copyText(esp32Sketch(io(), { lowActive: low.checked }))) ? '📋 ESP32-Sketch kopiert' : 'Kopieren ging nicht') }, '📋 ESP32-Sketch kopieren'),
-          h('label', { class: 'lab-hint', title: 'Ausgänge low-aktiv: LED gegen 3,3 V (z. B. ESP32 Carrier Board von AS-Elektronik)' }, low, ' LEDs leuchten bei LOW')),
-        h('div', { class: 'lab-row' }, h('span', { class: 'lab-hint', text: 'USB-Port:' }), port),
-        flowRow,
-        devBox));
-    paint();
     void devicesPanel(devBox);
+    noderedBox = h('div', {},
+      h('p', { class: 'lab-hint', text: 'Für Geräte, die nicht am eigenen PC hängen: ESP32 mit der Firmware bzw. dem Sketch, Node-RED leitet zwischen USB und dem Broker weiter. 1. Zugang erzeugen, Flow kopieren, in Node-RED importieren, Port prüfen, „Deploy“. 2. Hier „MQTT verbinden“ und ▶ Start.' }),
+      h('div', { class: 'lab-row' }, h('span', { class: 'lab-hint', text: 'USB-Port:' }), port),
+      flowRow,
+      devBox);
+    return noderedBox;
+  }
+
+  function panel(e) {
+    popBody = h('div', { class: 'hw-panel' });
+    noderedBox = null;
+    renderPanel();
+    openPop(e, 'Hardware', popBody);
   }
 
   return {
     available: usable,
     button() {
       if (!usable) return null;
-      btn = h('button', { type: 'button', class: 'lab-btn', title: 'Mit echter Hardware verbinden (ESP32 über Node-RED, MQTT-Broker von LearningModules)', onclick: (e) => panel(e) }, label());
+      btn = h('button', { type: 'button', class: 'lab-btn', title: 'Mit echter Hardware verbinden: ESP32 per USB oder über den MQTT-Broker von LearningModules', onclick: (e) => panel(e) }, label());
       paint();
       return btn;
     },
     value,
     outputs,
-    destroy() { disconnect(); },
+    destroy() { void disconnect(); },
   };
 }

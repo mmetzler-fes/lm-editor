@@ -25,38 +25,181 @@ export function hwValue(payload) {
 // Freie GPIOs des ESP32 (DevKit), ohne Boot- und Flash-Pins.
 const IN_PINS = [4, 13, 14, 27, 26, 25, 33, 32];
 const OUT_PINS = [16, 17, 18, 19, 21, 22, 23, 5];
-const cstr = (s) => JSON.stringify(String(s));
 const comment = (s) => String(s ?? '').replace(/[\r\n*/]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-/** Arduino-Sketch für den ESP32 nach der Zuordnungstabelle (digitale Ein- und Ausgänge). */
-export function esp32Sketch(io = [], { lowActive = false } = {}) {
-  const ins = io.filter((x) => hwIsInput(x) && hwKey(x) && !/^[IE][WD]/.test(hwKey(x)));
-  const outs = io.filter((x) => hwIsOutput(x) && hwKey(x) && !/^[QA][WD]/.test(hwKey(x)));
-  const row = (x, i, input) => {
-    const pin = (input ? IN_PINS : OUT_PINS)[i];
-    const label = [x.name, x.desc].filter(Boolean).map(comment).join(' – ');
-    return `  { ${cstr(hwKey(x))}, ${pin ?? -1}, ${input}, ${input || lowActive ? 'true ' : 'false'}, -1 },  // ${label}${pin === undefined ? ' (Pin eintragen!)' : ''}`;
-  };
-  const rows = [...ins.map((x, i) => row(x, i, true)), ...outs.map((x, i) => row(x, i, false))];
-  return `// LearningModules – SPS-Labor ↔ ESP32 über USB
-// Der ESP32 meldet Eingänge als Zeile „I0.0=1“ und schaltet Ausgänge bei „Q0.0=1“.
-// Node-RED auf dem PC leitet zwischen USB und dem MQTT-Broker von LearningModules weiter.
+// ---- Firmware LM-ESP32: Belegung im Board (über USB einstellbar), Zeilen „I0.0=1“ / „Q0.0=1“ ----
+
+export const FIRMWARE_VERSION = 1;
+export const BOARD_MAX = 32;
+const ADDR_RE = /^[IQEA]\d{1,3}\.[0-7]$/;
+
+/**
+ * Pins, die der ESP32 (klassisch, DevKit) dafür hergibt: ohne Flash (6–11), USB-Seriell (1, 3) und die
+ * Boot-Pins 0 und 12. 34–39 nur als Eingang und ohne inneren Pull-up (Widerstand außen nötig).
+ */
+export function boardPinOk(pin, input) {
+  if (!Number.isInteger(pin) || pin < 2 || pin > 39) return false;
+  if ([3, 6, 7, 8, 9, 10, 11, 12, 20, 24, 28, 29, 30, 31].includes(pin)) return false;
+  return input || pin < 34;
+}
+
+/** Belegung: [{ addr, pin, input, invert }] – Vorgabe I0.0–I0.7 und Q0.0–Q0.7 (Eingänge gegen GND). */
+export function defaultBoard({ lowActive = false } = {}) {
+  return [
+    ...IN_PINS.map((pin, i) => ({ addr: `I0.${i}`, pin, input: true, invert: true })),
+    ...OUT_PINS.map((pin, i) => ({ addr: `Q0.${i}`, pin, input: false, invert: !!lowActive })),
+  ];
+}
+
+/** Belegung nach der Zuordnungstabelle (Reihenfolge der Zeilen, wie der frühere Sketch). */
+export function boardFromTable(io = [], { lowActive = false } = {}) {
+  const key = (x) => hwKey(x); // E/A bleiben E/A – so meldet der ESP32 dieselben Namen wie die Tabelle
+  const ins = io.filter((x) => hwIsInput(x) && ADDR_RE.test(key(x)));
+  const outs = io.filter((x) => hwIsOutput(x) && ADDR_RE.test(key(x)));
+  return [
+    ...ins.slice(0, IN_PINS.length).map((x, i) => ({ addr: key(x), pin: IN_PINS[i], input: true, invert: true, label: [x.name, x.desc].filter(Boolean).map(comment).join(' – ') })),
+    ...outs.slice(0, OUT_PINS.length).map((x, i) => ({ addr: key(x), pin: OUT_PINS[i], input: false, invert: !!lowActive, label: [x.name, x.desc].filter(Boolean).map(comment).join(' – ') })),
+  ];
+}
+
+/** Fehler einer Belegung (leer = in Ordnung) – dieselben Regeln prüft die Firmware. */
+export function boardErrors(list) {
+  const errs = [];
+  if (!Array.isArray(list)) return ['Keine Belegung.'];
+  if (list.length > BOARD_MAX) errs.push(`Höchstens ${BOARD_MAX} Signale.`);
+  const addrs = new Set();
+  const pins = new Set();
+  for (const r of list) {
+    const a = String(r?.addr ?? '');
+    if (!ADDR_RE.test(a)) { errs.push(`Adresse „${a}“: so wie I0.0 oder Q1.7.`); continue; }
+    if (/^[IE]/.test(a) !== !!r.input) errs.push(`${a}: ${r.input ? 'Eingänge beginnen mit I' : 'Ausgänge beginnen mit Q'}.`);
+    if (addrs.has(a)) errs.push(`${a} steht doppelt da.`);
+    addrs.add(a);
+    if (!boardPinOk(r.pin, !!r.input)) errs.push(`${a}: Pin ${r.pin} geht ${r.pin >= 34 && r.pin <= 39 ? 'nur für Eingänge' : 'nicht (Boot-, Flash- oder USB-Pin bzw. gibt es nicht)'}.`);
+    else if (pins.has(r.pin)) errs.push(`Pin ${r.pin} ist doppelt belegt.`);
+    pins.add(r.pin);
+  }
+  return errs;
+}
+
+/** Belegung als Zeile für die Firmware: „I0.0:4:i:1;Q0.0:16:o:0“. */
+export const formatBoard = (list) => list.map((r) => `${r.addr}:${r.pin}:${r.input ? 'i' : 'o'}:${r.invert ? 1 : 0}`).join(';');
+
+export function parseBoard(text) {
+  return String(text ?? '').split(';').map((t) => t.trim()).filter(Boolean).map((t) => {
+    const [addr, pin, dir, inv] = t.split(':');
+    return { addr, pin: Number(pin), input: dir === 'i', invert: inv === '1' };
+  });
+}
+
+/**
+ * Firmware als Arduino-Sketch. Ohne `board`: Vorgabe (so ist sie auch übersetzt zum Aufspielen im Browser);
+ * mit `board` (z. B. boardFromTable) steht diese Belegung als Vorgabe drin. Über USB lässt sie sich jederzeit
+ * ändern („@cfg …“, im SPS-Labor unter 🔌 Hardware → Pins) und bleibt im Board gespeichert.
+ */
+export function esp32Firmware(board = null) {
+  const list = board || defaultBoard();
+  const rows = list.map((r) => `  "${r.addr}:${r.pin}:${r.input ? 'i' : 'o'}:${r.invert ? 1 : 0};"${r.label ? `  // ${r.label}` : ''}`);
+  return `// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version ${FIRMWARE_VERSION})
 //
-// Pins unten an die eigene Schaltung anpassen.
-// Eingänge mit INPUT_PULLUP: Taster/Schalter gegen GND – gedrückt = LOW, darum invert = true.
-// Ausgänge: invert = false, wenn die LED bei HIGH leuchtet (LED + Vorwiderstand gegen GND);
-// invert = true, wenn sie bei LOW leuchtet (LED gegen 3,3 V, bei manchen Boards so verdrahtet).
+// Aufspielen: im SPS-Labor unter 🔌 Hardware → „ESP32 einrichten“ (Chrome/Edge) – oder diesen Sketch
+// mit der Arduino-IDE (Board „ESP32 Dev Module“).
+// Verbindung: USB direkt aus dem Browser (Web Serial) oder über Node-RED und MQTT.
+//
+// Zeilen über USB (115200 Baud):
+//   ESP32 → PC:  I0.0=1            Eingang geändert (alle 2 s der ganze Stand)
+//   PC → ESP32:  Q0.0=1            Ausgang schalten
+//                ?                 alle Eingänge melden
+//                @hello            Kennung: @lm LM-ESP32 <Version>
+//                @cfg              Belegung zeigen
+//                @cfg I0.0:4:i:1;… Belegung setzen und im Board speichern (Adresse:Pin:i/o:invertiert)
+//                @default          zurück zur Vorgabe unten
+//                @off              alle Ausgänge aus
+//
+// Eingänge mit INPUT_PULLUP: Taster/Schalter gegen GND – gedrückt = LOW, darum invertiert (1).
+// Pins 34–39: nur Eingänge, ohne Pull-up (Widerstand außen).
+// Ausgänge: invertiert 0, wenn die LED bei HIGH leuchtet (LED gegen GND); 1, wenn sie bei LOW leuchtet.
 // Ausgänge nie direkt mit Motoren oder Relais belasten – Treiber bzw. Relaismodul dazwischen.
 
-struct Signal { const char* addr; int pin; bool input; bool invert; int last; };
+#include <Preferences.h>
 
-Signal signals[] = {
-${rows.length ? rows.join('\n') : '  // { "I0.0", 4, true, true, -1 },   // Beispiel Eingang\n  // { "Q0.0", 16, false, false, -1 }, // Beispiel Ausgang'}
-};
-const int COUNT = sizeof(signals) / sizeof(signals[0]);
+#define LM_VERSION ${FIRMWARE_VERSION}
+#define MAX_SIG ${BOARD_MAX}
 
+// Vorgabe: Adresse:Pin:i/o:invertiert
+const char* DEFAULTS =
+${rows.join('\n')}
+  "";
+
+struct Signal { char addr[8]; int pin; bool input; bool invert; int last; };
+Signal sig[MAX_SIG];
+int count = 0;
+Preferences prefs;
 String line;
 unsigned long lastAll = 0;
+
+bool pinOk(int pin, bool input) {
+  if (pin < 2 || pin > 39) return false;
+  if (pin == 3 || (pin >= 6 && pin <= 12) || pin == 20 || pin == 24 || (pin >= 28 && pin <= 31)) return false;
+  return input || pin < 34;
+}
+
+bool parseConfig(const String &cfg, Signal *out, int &n, String &err) {
+  n = 0;
+  int start = 0;
+  while (start < (int)cfg.length()) {
+    int end = cfg.indexOf(';', start);
+    if (end < 0) end = cfg.length();
+    String item = cfg.substring(start, end);
+    item.trim();
+    start = end + 1;
+    if (!item.length()) continue;
+    if (n >= MAX_SIG) { err = "zu viele Signale"; return false; }
+    int a = item.indexOf(':'), b = item.indexOf(':', a + 1), c = item.indexOf(':', b + 1);
+    if (a < 2 || b < 0 || c < 0 || a > 6) { err = "Format: " + item; return false; }
+    String addr = item.substring(0, a), pinText = item.substring(a + 1, b), dir = item.substring(b + 1, c);
+    for (unsigned int k = 0; k < pinText.length(); k++) if (!isDigit(pinText[k])) { err = "Pin: " + item; return false; }
+    int pin = pinText.toInt();
+    if (dir != "i" && dir != "o") { err = "i oder o: " + item; return false; }
+    bool input = dir == "i";
+    if (!pinOk(pin, input)) { err = "Pin " + pinText + " geht nicht fuer " + addr; return false; }
+    for (int k = 0; k < n; k++) {
+      if (out[k].pin == pin) { err = "Pin doppelt: " + pinText; return false; }
+      if (addr == out[k].addr) { err = "Adresse doppelt: " + addr; return false; }
+    }
+    strcpy(out[n].addr, addr.c_str());
+    out[n].pin = pin;
+    out[n].input = input;
+    out[n].invert = item.substring(c + 1).toInt() != 0;
+    out[n].last = -1;
+    n++;
+  }
+  return true;
+}
+
+String currentConfig() {
+  String s;
+  for (int i = 0; i < count; i++) {
+    if (i) s += ';';
+    s += String(sig[i].addr) + ':' + sig[i].pin + ':' + (sig[i].input ? 'i' : 'o') + ':' + (sig[i].invert ? 1 : 0);
+  }
+  return s;
+}
+
+void outputsOff() {
+  for (int i = 0; i < count; i++) if (!sig[i].input) digitalWrite(sig[i].pin, sig[i].invert ? HIGH : LOW);
+}
+
+void apply(Signal *next, int n) {
+  outputsOff();
+  for (int i = 0; i < count; i++) pinMode(sig[i].pin, INPUT); // alte Belegung freigeben
+  for (int i = 0; i < n; i++) sig[i] = next[i];
+  count = n;
+  for (int i = 0; i < count; i++) {
+    if (sig[i].input) pinMode(sig[i].pin, sig[i].pin >= 34 ? INPUT : INPUT_PULLUP);
+    else { digitalWrite(sig[i].pin, sig[i].invert ? HIGH : LOW); pinMode(sig[i].pin, OUTPUT); } // aus
+  }
+}
 
 int readInput(Signal &s) {
   int v = digitalRead(s.pin) == HIGH ? 1 : 0;
@@ -64,52 +207,89 @@ int readInput(Signal &s) {
 }
 
 void sendAll() {
-  for (int i = 0; i < COUNT; i++) {
-    if (!signals[i].input) continue;
-    Serial.printf("%s=%d\\n", signals[i].addr, readInput(signals[i]));
+  for (int i = 0; i < count; i++) {
+    if (!sig[i].input) continue;
+    Serial.printf("%s=%d\\n", sig[i].addr, readInput(sig[i]));
   }
 }
 
 void setup() {
   Serial.begin(115200);
-  for (int i = 0; i < COUNT; i++) {
-    if (signals[i].input) pinMode(signals[i].pin, INPUT_PULLUP);
-    else { pinMode(signals[i].pin, OUTPUT); digitalWrite(signals[i].pin, signals[i].invert ? HIGH : LOW); } // aus
+  Signal next[MAX_SIG];
+  int n = 0;
+  String err;
+  prefs.begin("lm", false);
+  String saved = prefs.getString("cfg", "");
+  if (!saved.length() || !parseConfig(saved, next, n, err)) parseConfig(DEFAULTS, next, n, err);
+  apply(next, n);
+  Serial.printf("@lm LM-ESP32 %d\\n", LM_VERSION);
+}
+
+void command(String cmd) {
+  Signal next[MAX_SIG];
+  int n = 0;
+  String err;
+  if (cmd == "@hello") { Serial.printf("@lm LM-ESP32 %d\\n", LM_VERSION); return; }
+  if (cmd == "@cfg") { Serial.println("@cfg " + currentConfig()); return; }
+  if (cmd == "@off") { outputsOff(); Serial.println("@ok"); return; }
+  if (cmd == "@default") {
+    parseConfig(DEFAULTS, next, n, err);
+    apply(next, n);
+    prefs.remove("cfg");
+    Serial.println("@ok");
+    return;
   }
+  if (cmd.startsWith("@cfg ")) {
+    String cfg = cmd.substring(5);
+    if (!parseConfig(cfg, next, n, err)) { Serial.println("@err " + err); return; }
+    apply(next, n);
+    prefs.putString("cfg", cfg);
+    Serial.println("@ok");
+    return;
+  }
+  Serial.println("@err unbekannt: " + cmd);
 }
 
 void handle(String cmd) {
   cmd.trim();
+  if (!cmd.length()) return;
   if (cmd == "?") { sendAll(); return; }
+  if (cmd[0] == '@') { command(cmd); return; }
   int eq = cmd.indexOf('=');
   if (eq < 0) return;
   String addr = cmd.substring(0, eq);
   bool on = cmd.substring(eq + 1).toInt() != 0;
-  for (int i = 0; i < COUNT; i++) {
-    if (!signals[i].input && addr == signals[i].addr) digitalWrite(signals[i].pin, (on != signals[i].invert) ? HIGH : LOW);
+  for (int i = 0; i < count; i++) {
+    if (!sig[i].input && addr == sig[i].addr) digitalWrite(sig[i].pin, (on != sig[i].invert) ? HIGH : LOW);
   }
 }
 
 void loop() {
   // Eingänge: bei Änderung melden (einfach entprellt), alle 2 s den ganzen Stand
-  for (int i = 0; i < COUNT; i++) {
-    if (!signals[i].input) continue;
-    int v = readInput(signals[i]);
-    if (v != signals[i].last) {
-      signals[i].last = v;
-      Serial.printf("%s=%d\\n", signals[i].addr, v);
+  for (int i = 0; i < count; i++) {
+    if (!sig[i].input) continue;
+    int v = readInput(sig[i]);
+    if (v != sig[i].last) {
+      sig[i].last = v;
+      Serial.printf("%s=%d\\n", sig[i].addr, v);
     }
   }
   if (millis() - lastAll > 2000) { lastAll = millis(); sendAll(); }
-  // Ausgänge: Zeilen vom PC
+  // Zeilen vom PC
   while (Serial.available()) {
     char c = Serial.read();
     if (c == '\\n') { handle(line); line = ""; }
-    else if (c != '\\r' && line.length() < 64) line += c;
+    else if (c != '\\r' && line.length() < 600) line += c;
   }
   delay(10);
 }
 `;
+}
+
+/** Sketch nach der Zuordnungstabelle (frühere Schnittstelle): die Firmware mit dieser Belegung als Vorgabe. */
+export function esp32Sketch(io = [], { lowActive = false } = {}) {
+  const board = boardFromTable(io, { lowActive });
+  return esp32Firmware(board.length ? board : defaultBoard({ lowActive }));
 }
 
 const nid = () => Array.from({ length: 16 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');

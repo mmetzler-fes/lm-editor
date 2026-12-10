@@ -58,11 +58,31 @@ test('Hardware: ESP32-Sketch nach der Zuordnungstabelle', () => {
     { kind: 'in', name: 'B1', addr: '%IW64' },
     { kind: 'out', name: 'Y1', addr: '%Q0.0', desc: 'Motor */ ein' },
   ]);
-  assert.match(sk, /\{ "I0\.0", 4, true, true , -1 \},  \/\/ S1 – Start/);
-  assert.match(sk, /\{ "Q0\.0", 16, false, false, -1 \},  \/\/ Y1 – Motor ein/);
+  assert.match(sk, /"I0\.0:4:i:1;"  \/\/ S1 – Start/);
+  assert.match(sk, /"Q0\.0:16:o:0;"  \/\/ Y1 – Motor ein/);
   assert.ok(!sk.includes('IW64'));
   assert.ok(sk.includes('Serial.printf("%s=%d\\n"'));
-  assert.match(esp32Sketch([{ kind: 'out', name: 'Y1', addr: '%Q0.0' }], { lowActive: true }), /\{ "Q0\.0", 16, false, true , -1 \}/);
+  assert.match(esp32Sketch([{ kind: 'out', name: 'Y1', addr: '%Q0.0' }], { lowActive: true }), /"Q0\.0:16:o:1;"/);
+});
+
+test('Hardware: Belegung des Boards – Vorgabe, Zeile hin und zurück, Fehler', async () => {
+  const { defaultBoard, formatBoard, parseBoard, boardErrors, boardPinOk, esp32Firmware, FIRMWARE_VERSION } = await import('../src/labs/hardware-files.js');
+  const d = defaultBoard();
+  assert.equal(d.length, 16);
+  assert.deepEqual(boardErrors(d), []);
+  assert.deepEqual(parseBoard(formatBoard(d)), d);
+  assert.ok(defaultBoard({ lowActive: true }).filter((r) => !r.input).every((r) => r.invert));
+  assert.ok(!boardPinOk(6, true) && !boardPinOk(0, false) && !boardPinOk(1, false) && !boardPinOk(12, true));
+  assert.ok(boardPinOk(34, true) && !boardPinOk(34, false) && boardPinOk(2, false));
+  assert.equal(boardErrors([{ addr: 'I0.0', pin: 4, input: true }, { addr: 'Q0.0', pin: 4, input: false }]).length, 1);
+  assert.equal(boardErrors([{ addr: 'Q0.0', pin: 16, input: true }]).length, 1);
+  assert.equal(boardErrors([{ addr: 'X1', pin: 16, input: false }]).length, 1);
+  // Die übersetzte Firmware (vendor) stammt aus genau diesem Sketch
+  const { readFileSync } = await import('node:fs');
+  const ino = readFileSync(new URL('../firmware/lm-esp32/lm-esp32.ino', import.meta.url), 'utf8');
+  assert.equal(ino, esp32Firmware(), 'firmware/lm-esp32/lm-esp32.ino veraltet: node tools/build-firmware.mjs');
+  const manifest = JSON.parse(readFileSync(new URL('../src/vendor/lm-esp32/manifest.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.version, String(FIRMWARE_VERSION));
 });
 
 test('Hardware: Node-RED-Flow mit Broker, Themen und Port', () => {

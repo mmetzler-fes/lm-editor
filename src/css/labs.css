@@ -393,3 +393,11 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 /* SPS-Labor: Eingang von echter Hardware betätigt (hardware.js) */
 .lab-sps .sps-key.lab-hw-on { background: #bbf7d0; border-color: #16a34a; }
 .lab-sps .hw-devices .lab-row { justify-content: space-between; }
+/* 🔌 Hardware: USB/MQTT, Firmware und Pins des ESP32 (hardware.js) */
+.sps-pop:has(.hw-panel) { width: 420px; max-height: 75vh; overflow: auto; }
+.hw-panel { display: flex; flex-direction: column; gap: 6px; }
+.hw-panel details > summary { cursor: pointer; font-weight: 600; margin: 2px 0; }
+.hw-panel .hw-warn { color: #b45309; }
+.hw-pin-table { border-collapse: collapse; font-size: 0.9em; margin: 4px 0; }
+.hw-pin-table th { text-align: left; font-weight: 600; padding: 2px 4px; color: var(--text-secondary, #64748b); }
+.hw-pin-table td { padding: 1px 4px; }

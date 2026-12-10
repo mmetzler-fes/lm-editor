@@ -12,7 +12,7 @@
 
 import { plantSvgParts, plantUpgrade, plantExample } from './plant-core.js';
 import { plcDefault, plcOverviewSvg, hmiSvg, plcHmiDb, plcVars } from './plc-core.js';
-import { codeDefault, codeValidate, codeLangLabel, codeScore, checkRules } from './code-core.js';
+import { codeDefault, codeValidate, codeLangLabel, codeScore, checkRules, parsonsPieces, parsonsShuffled, parsonsCode } from './code-core.js';
 
 export const LABS = [
   { name: 'zeiger', label: 'Zeigerlabor', icon: '↗', what: 'Zeiger als komplexe Zahlen zeichnen, verschieben und berechnen' },
@@ -1904,7 +1904,7 @@ export function labMerge(name, preset, state) {
   if (name === 'sql') for (const k of ['db', 'script', 'dbLabel', 'schema', 'allowWrite', 'solution', 'check']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
   // Code-Labor: Sprache, Tests, Regeln und Musterlösung bestimmt die Vorgabe; `start` = Startcode (↺).
   if (name === 'code') {
-    for (const k of ['lang', 'tests', 'rules', 'solution', 'examTests']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
+    for (const k of ['lang', 'tests', 'rules', 'solution', 'examTests', 'mode', 'parsons', 'distractors', 'joins', 'indent']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
     out.start = typeof base.code === 'string' ? base.code : '';
   }
   for (const key of LOCKABLE[name] || []) {
@@ -2257,8 +2257,26 @@ function codeSvg(st, { width = 16 } = {}) {
   const cw = size * 0.6; // Breite eines Zeichens (Festbreitenschrift)
   const parts = [];
   let y = 0.5;
-  parts.push(text(0.1, y, `${codeLangLabel(st.lang)}-Programm`, { size: 0.34, bold: true }));
-  const code = String(st.code ?? '').replace(/\s+$/, '');
+  const parsons = st.mode === 'parsons';
+  const arranged = parsons && Array.isArray(st.arranged) && st.arranged.length;
+  parts.push(text(0.1, y, parsons ? `${codeLangLabel(st.lang)}: Zeilen ordnen` : `${codeLangLabel(st.lang)}-Programm`, { size: 0.34, bold: true }));
+  if (parsons && !arranged) {
+    // Arbeitsblatt: die Teile gemischt in Kästen, davor ein Feld für die Nummer
+    const { pieces } = parsonsPieces(st);
+    const by = new Map(pieces.map((x) => [x.id, x]));
+    y += 0.35;
+    for (const id of parsonsShuffled(pieces, st.lang)) {
+      const pc = by.get(id);
+      const h = pc.lines.length * lh + 0.2;
+      parts.push(`<rect x="0.1" y="${r3(y)}" width="0.7" height="${r3(Math.min(h, 0.7))}" fill="#fff" stroke="#9aa5b8" stroke-width="0.02"/>`);
+      parts.push(`<rect x="1.0" y="${r3(y)}" width="${r3(W - 1.1)}" height="${r3(h)}" fill="#f6f8fb" stroke="#9aa5b8" stroke-width="0.02" rx="0.08"/>`);
+      pc.lines.forEach((l, i) => parts.push(`<text x="${r3(1.2 + Math.max(0, l.rel) * 4 * cw)}" y="${r3(y + 0.42 + i * lh)}" font-size="${size}" ${MONO} fill="#1b2a4a" xml:space="preserve">${escX(l.text)}</text>`));
+      y += h + 0.15;
+    }
+    y += 0.2;
+    return `${svgOpen(W, y)}${parts.join('')}</svg>`;
+  }
+  const code = String(arranged ? parsonsCode(st, st.arranged) : st.code ?? '').replace(/\s+$/, '');
   const rows = [];
   const fit = Math.max(20, Math.floor((W - 1.3) / cw));
   code.split('\n').slice(0, 60).forEach((l, i) => {

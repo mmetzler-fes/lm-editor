@@ -14,7 +14,8 @@
 //   dazu je Test: id, label (Anzeige), points (Vorgabe 1), hidden (nur ✓/✗ sichtbar)
 // Regeln (rules[i]): { kind: 'must'|'mustNot', word: 'for' | 'max(' | 'def summe', points, label }
 //   – sucht im Code ohne Texte und Kommentare.
-// Stand des Schülers: { code, result: { hash, items: [{ id, ok, msg }] }, out }
+//   mode: 'parsons' – Zeilen ordnen (siehe unten): parsons, distractors, joins, indent
+// Stand des Schülers: { code, result: { hash, items: [{ id, ok, msg }] }, out, arranged (Parsons) }
 
 export const CODE_LANGS = [
   { name: 'python', label: 'Python', ext: 'py' },
@@ -39,6 +40,12 @@ export function codeValidate(p) {
   const errors = [];
   if (p.lang !== undefined && !CODE_LANGS.some((l) => l.name === p.lang)) errors.push(`preset.lang: ${CODE_LANGS.map((l) => l.name).join(' oder ')}.`);
   for (const k of ['code', 'solution']) if (p[k] !== undefined && typeof p[k] !== 'string') errors.push(`preset.${k}: Programmtext.`);
+  if (p.mode !== undefined && !['code', 'parsons'].includes(p.mode)) errors.push('preset.mode: code (Programm schreiben) oder parsons (Zeilen ordnen).');
+  if (p.mode === 'parsons' && !(typeof p.parsons === 'string' && p.parsons.trim())) errors.push('preset.parsons: das richtige Programm – die Schüler bekommen seine Zeilen gemischt.');
+  if (p.parsons !== undefined && typeof p.parsons !== 'string') errors.push('preset.parsons: Programmtext.');
+  if (p.distractors !== undefined && (!Array.isArray(p.distractors) || p.distractors.length > 20 || p.distractors.some((d) => typeof d !== 'string'))) errors.push('preset.distractors: Liste mit höchstens 20 Ablenkerzeilen (Text).');
+  if (p.joins !== undefined && (!Array.isArray(p.joins) || p.joins.some((n) => !Number.isInteger(n) || n < 2))) errors.push('preset.joins: Zeilennummern (ab 2), die mit der Zeile davor einen Block bilden.');
+  if (p.indent !== undefined && typeof p.indent !== 'boolean') errors.push('preset.indent: true oder false (Einrückung gehört zur Aufgabe).');
   if (p.examTests !== undefined && typeof p.examTests !== 'boolean') errors.push('preset.examTests: true oder false (Testergebnisse in der Klassenarbeit zeigen).');
   if (p.tests !== undefined) {
     if (!Array.isArray(p.tests) || p.tests.length > CODE_MAX_TESTS) errors.push(`preset.tests: Liste mit höchstens ${CODE_MAX_TESTS} Testfällen.`);
@@ -393,4 +400,98 @@ export function codeWithIds(p) {
   if (out.tests) out.tests = fix(out.tests, 't');
   if (out.rules) out.rules = fix(out.rules, 'r');
   return out;
+}
+
+// ==================== Parsons: Zeilen ordnen ====================
+//
+// preset.mode 'parsons': Die Schüler bekommen die Zeilen von preset.parsons (das richtige Programm) gemischt
+// und ordnen sie – bei Python auch mit Einrückung (preset.indent, Vorgabe: Python ja, JavaScript nein).
+// preset.distractors: Ablenkerzeilen, die nicht hineingehören. preset.joins: Zeilennummern (1-basiert, in
+// preset.parsons), die mit der Zeile davor einen Block bilden. Stand: arranged [{ id, indent }].
+
+export function parsonsIndentMode(p) {
+  return typeof p?.indent === 'boolean' ? p.indent : p?.lang !== 'javascript';
+}
+
+/** Teile des Parsons-Programms → { pieces: [{ id, indent, lines: [{ text, rel }], distractor? }] } (richtige Reihenfolge, Ablenker am Ende). */
+export function parsonsPieces(p) {
+  const rows = String(p?.parsons ?? '').replace(/\t/g, '    ').replace(/\r/g, '').split('\n')
+    .map((text, i) => ({ n: i + 1, text })).filter((r) => r.text.trim());
+  const spaces = rows.map((r) => /^ */.exec(r.text)[0].length);
+  const pos = spaces.filter((x) => x > 0);
+  const unit = pos.length ? Math.min(...pos) : 4;
+  const joins = new Set((Array.isArray(p?.joins) ? p.joins : []).map(Number));
+  const pieces = [];
+  rows.forEach((r, i) => {
+    const level = Math.round(spaces[i] / unit);
+    if (pieces.length && joins.has(r.n)) {
+      const pc = pieces[pieces.length - 1];
+      pc.lines.push({ text: r.text.trim(), rel: level - pc.indent });
+    } else pieces.push({ id: `p${pieces.length + 1}`, indent: level, lines: [{ text: r.text.trim(), rel: 0 }] });
+  });
+  (Array.isArray(p?.distractors) ? p.distractors : []).map((d) => String(d ?? '')).filter((d) => d.trim()).forEach((d, k) => {
+    pieces.push({ id: `d${k + 1}`, indent: 0, distractor: true, lines: d.replace(/\r/g, '').split('\n').filter((l) => l.trim()).map((l) => ({ text: l.trim(), rel: 0 })) });
+  });
+  return { pieces };
+}
+
+/** Gemischte Reihenfolge (immer gleich für dasselbe Programm, nie die richtige). */
+export function parsonsShuffled(pieces, key = '') {
+  const ids = pieces.map((x) => x.id);
+  let seed = 0;
+  const s = `${key}|${ids.length}|${pieces.map((x) => x.lines.map((l) => l.text).join('/')).join('|')}`;
+  for (let i = 0; i < s.length; i++) seed = (seed * 31 + s.charCodeAt(i)) | 0;
+  const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const out = [...ids];
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  if (out.length > 1 && out.every((id, i) => id === ids[i])) out.push(out.shift());
+  return out;
+}
+
+/** Programm aus der Anordnung der Schüler. */
+export function parsonsCode(p, arranged) {
+  const { pieces } = parsonsPieces(p);
+  const by = new Map(pieces.map((x) => [x.id, x]));
+  const unit = p?.lang === 'javascript' ? '  ' : '    ';
+  const mode = parsonsIndentMode(p);
+  const lines = (Array.isArray(arranged) ? arranged : []).flatMap((a) => {
+    const pc = by.get(a?.id);
+    if (!pc) return [];
+    const base = mode ? Math.max(0, Number(a.indent) || 0) : pc.indent;
+    return pc.lines.map((l) => unit.repeat(Math.max(0, base + l.rel)) + l.text);
+  });
+  return lines.length ? `${lines.join('\n')}\n` : '';
+}
+
+/**
+ * Anordnung mit dem richtigen Programm vergleichen: längste gemeinsame Teilfolge (Teil + Einrückung).
+ * → { ok, fraction, wrong: [ids nicht an ihrem Platz], msg }. Zu viele (Ablenker) und fehlende Teile kosten.
+ */
+export function parsonsCheck(p, arranged) {
+  const { pieces } = parsonsPieces(p);
+  const mode = parsonsIndentMode(p);
+  const want = pieces.filter((x) => !x.distractor).map((x) => `${x.id}@${mode ? x.indent : '*'}`);
+  const list = (Array.isArray(arranged) ? arranged : []).filter((a) => pieces.some((x) => x.id === a?.id));
+  const got = list.map((a) => `${a.id}@${mode ? Math.max(0, Number(a.indent) || 0) : '*'}`);
+  const n = got.length;
+  const m = want.length;
+  const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = got[i] === want[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const keep = new Set();
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (got[i] === want[j]) { keep.add(i); i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
+  }
+  const right = keep.size;
+  const fraction = m ? right / Math.max(m, n) : 0;
+  const wrong = list.filter((_, i) => !keep.has(i)).map((a) => a.id);
+  const extra = list.filter((a) => a.id.startsWith('d')).length;
+  const missing = want.length - list.filter((a) => a.id.startsWith('p')).length;
+  const ok = right === m && n === m;
+  const notes = [];
+  if (!ok) {
+    notes.push(`${right} von ${m} Teilen an der richtigen Stelle${mode ? ' (mit Einrückung)' : ''}.`);
+    if (missing > 0) notes.push(`${missing} ${missing === 1 ? 'Teil fehlt' : 'Teile fehlen'} noch.`);
+    if (extra > 0) notes.push(`${extra === 1 ? 'Ein Teil gehört' : `${extra} Teile gehören`} nicht ins Programm.`);
+  }
+  return { ok, fraction, wrong, msg: ok ? 'Richtig geordnet.' : notes.join(' ') };
 }

@@ -138,3 +138,37 @@ test('Code-Labor: Punkte, IDs, Vorgabe und Stand', () => {
   assert.match(empty, /JavaScript-Programm/);
   assert.ok((empty.match(/<line/g) || []).length >= 10);
 });
+
+test('Code-Labor Parsons: Teile, Mischen, Programm, Prüfen mit Teilpunkten', async () => {
+  const { parsonsPieces, parsonsShuffled, parsonsCode, parsonsCheck, parsonsIndentMode } = await import('../src/labs/code-core.js');
+  const p = { lang: 'python', mode: 'parsons', parsons: 'def summe(liste):\n    s = 0\n\n    for x in liste:\n        s += x\n    return s\n', joins: [2], distractors: ['for x in range(liste):'] };
+  const { pieces } = parsonsPieces(p);
+  assert.deepEqual(pieces.map((x) => [x.id, x.indent, x.lines.length]), [['p1', 0, 2], ['p2', 1, 1], ['p3', 2, 1], ['p4', 1, 1], ['d1', 0, 1]]);
+  const mix = parsonsShuffled(pieces, 'python');
+  assert.deepEqual([...mix].sort(), ['d1', 'p1', 'p2', 'p3', 'p4']);
+  assert.notDeepEqual(mix, ['p1', 'p2', 'p3', 'p4', 'd1']);
+  assert.deepEqual(parsonsShuffled(pieces, 'python'), mix, 'immer gleich gemischt');
+  const right = [{ id: 'p1', indent: 0 }, { id: 'p2', indent: 1 }, { id: 'p3', indent: 2 }, { id: 'p4', indent: 1 }];
+  assert.equal(parsonsCode(p, right), 'def summe(liste):\n    s = 0\n    for x in liste:\n        s += x\n    return s\n');
+  assert.deepEqual(parsonsCheck(p, right), { ok: true, fraction: 1, wrong: [], msg: 'Richtig geordnet.' });
+  // falsche Einrückung von p3 und ein Ablenker: 3 von 4 richtig, 5 Teile → 3/5
+  const bad = parsonsCheck(p, [...right.slice(0, 2), { id: 'd1', indent: 1 }, { id: 'p3', indent: 1 }, right[3]]);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.fraction, 3 / 5);
+  assert.deepEqual(bad.wrong.sort(), ['d1', 'p3']);
+  // JavaScript: Einrückung zählt nicht (Vorgabe), Programm mit Einrückung aus dem Original
+  const js = { lang: 'javascript', mode: 'parsons', parsons: 'function f(x) {\n  return 2 * x;\n}\n' };
+  assert.equal(parsonsIndentMode(js), false);
+  assert.equal(parsonsCheck(js, [{ id: 'p1', indent: 5 }, { id: 'p2', indent: 0 }, { id: 'p3', indent: 3 }]).ok, true);
+  assert.equal(parsonsCode(js, [{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }]), 'function f(x) {\n  return 2 * x;\n}\n');
+  // Vorgabe: Schüler kann parsons/distractors nicht ändern; Druck zeigt gemischte Teile
+  const st = labMerge('code', p, { arranged: right, parsons: 'x', distractors: [] });
+  assert.equal(st.parsons, p.parsons);
+  assert.deepEqual(st.distractors, p.distractors);
+  assert.deepEqual(labValidate({ type: 'lab', lab: 'code', preset: p }), []);
+  assert.ok(labValidate({ type: 'lab', lab: 'code', preset: { mode: 'parsons' } }).some((e) => e.startsWith('preset.parsons')));
+  const sheet = labSvg({ type: 'lab', lab: 'code', preset: p });
+  assert.match(sheet, /Zeilen ordnen/);
+  assert.match(sheet, /range\(liste\)/);
+  assert.match(labSvg({ type: 'lab', lab: 'code', preset: p }, { arranged: right }), /s \+= x/);
+});

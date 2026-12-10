@@ -456,3 +456,26 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .lab-code .code-setup-item textarea.code-wide { flex: 1; min-width: 20em; }
 .lab-code .code-pts { width: 4em; }
 .lab-code .code-solution-input { width: 100%; box-sizing: border-box; font: 13px/19px "DejaVu Sans Mono", Menlo, Consolas, monospace; }
+/* Parsons */
+.lab-code .code-parsons { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 0.8em; align-items: start; }
+.lab-code .code-pp-title { font-weight: 600; font-size: 0.9em; color: #374151; margin-bottom: 0.3em; display: flex; gap: 0.3em; align-items: center; min-height: 1.8em; }
+.lab-code .code-pp-tools { margin-left: auto; display: flex; gap: 0.2em; }
+.lab-code .code-pp-list { min-height: 6em; padding: 0.4em; border: 1px dashed #b8c6d4; border-radius: 6px; background: #fafbfd; }
+.lab-code .code-pp-prog { background: #fff; border-style: solid; padding-bottom: 2.5em; }
+.lab-code .code-pp-empty { color: #9ca3af; font-style: italic; font-size: 0.9em; padding: 0.6em; }
+.lab-code .code-piece { margin: 0 0 0.3em; padding: 0.25em 0.5em; border: 1px solid #c7d2e0; border-radius: 5px; background: #f6f8fb; font: 14px/21px "DejaVu Sans Mono", Menlo, Consolas, monospace; white-space: pre; overflow-x: auto; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.lab-code .code-piece:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+.lab-code .code-piece-sel { border-color: #2563eb; box-shadow: 0 0 0 2px #2563eb33; }
+.lab-code .code-piece-ok { border-color: #86efac; background: #f0fdf4; }
+.lab-code .code-piece-wrong { border-color: #fca5a5; background: #fef2f2; }
+.lab-code .code-dragging { opacity: 0.35; }
+.code-ghost { box-shadow: 0 6px 18px #0003; opacity: 0.95; cursor: grabbing; }
+.lab-code .code-piece-ph { margin: 0 0 0.3em; border: 2px dashed #2563eb; border-radius: 5px; background: #eff6ff; box-sizing: border-box; }
+.lab-code .code-join-list { margin: 0.3em 0; padding-left: 2.4em; font-size: 0.9em; }
+.lab-code .code-join-list li { margin: 0.1em 0; }
+.lab-code .code-join-list li.code-joined code { color: #1d4ed8; }
+.lab-code .code-join-list input, .lab-code .code-join-none { display: inline-block; width: 1.4em; margin-right: 0.4em; }
+.lab-code .code-join-list code { white-space: pre; font-family: "DejaVu Sans Mono", Menlo, Consolas, monospace; }
+@media (max-width: 640px) { .lab-code .code-parsons { grid-template-columns: 1fr; } }
+.code-ghost { padding: 0.25em 0.5em; border: 1px solid #2563eb; border-radius: 5px; background: #fff; font: 14px/21px "DejaVu Sans Mono", Menlo, Consolas, monospace; white-space: pre; box-sizing: border-box; }
+.lab-code [hidden] { display: none !important; }

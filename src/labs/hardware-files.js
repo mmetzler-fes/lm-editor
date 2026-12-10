@@ -53,8 +53,9 @@ export function boardPinOk(pin, input, model = '') {
 }
 
 /** Belegung: [{ addr, pin, input, invert }] – Vorgabe I0.0–I0.7 und Q0.0–Q0.7 (Eingänge gegen GND). */
-export function defaultBoard({ lowActive = false, model = '' } = {}) {
+export function defaultBoard({ lowActive, model = '' } = {}) {
   const [ins, outs] = isPico(model) ? [PICO_IN_PINS, PICO_OUT_PINS] : [IN_PINS, OUT_PINS];
+  lowActive ??= isPico(model); // Schulboard mit PICO-D4: LEDs leuchten bei LOW
   return [
     ...ins.map((pin, i) => ({ addr: `I0.${i}`, pin, input: true, invert: true })),
     ...outs.map((pin, i) => ({ addr: `Q0.${i}`, pin, input: false, invert: !!lowActive })),
@@ -111,8 +112,7 @@ export function esp32Firmware(board = null) {
   const list = board || defaultBoard();
   const row = (r) => `  "${r.addr}:${r.pin}:${r.input ? 'i' : 'o'}:${r.invert ? 1 : 0};"${r.label ? `  // ${r.label}` : ''}`;
   const rows = list.map(row);
-  const lowActive = list.some((r) => !r.input && r.invert);
-  const picoRows = defaultBoard({ lowActive, model: 'PICO' }).map(row);
+  const picoRows = defaultBoard({ model: 'PICO' }).map(row);
   return `// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version ${FIRMWARE_VERSION})
 //
 // Aufspielen: im SPS-Labor unter 🔌 Hardware → „ESP32 einrichten“ (Chrome/Edge) – oder diesen Sketch

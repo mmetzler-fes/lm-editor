@@ -1413,7 +1413,8 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         const max = potiMax(it);
         const board = fromHw(n);
         const ext = board ? hwNum(n) : world?.potiDrag === it.id ? undefined : n && typeof env[n] === 'number' && Number.isFinite(env[n]) ? env[n] : undefined;
-        const v = Math.max(0, Math.min(max, ext ?? potiValue(it, world)));
+        const raw = ext ?? potiValue(it, world);
+        const v = Number.isFinite(raw) ? Math.max(0, Math.min(max, raw)) : 0; // nie NaN: sonst landet der Knopf links außerhalb
         const f = v / max;
         const x0 = x + 0.5;
         const x1 = x + w - 0.5;

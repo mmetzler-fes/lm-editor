@@ -22,7 +22,14 @@ export async function pickPort({ ask = true } = {}) {
  * (Kabel gezogen) – nicht nach close(). Liefert { port, write(line), close() }.
  */
 export async function openLine(port, { onLine, onClose } = {}) {
-  await port.open({ baudRate: 115200 });
+  try {
+    await port.open({ baudRate: 115200 });
+  } catch (err) {
+    if (/already open|InvalidState|Failed to open/i.test(`${err?.name} ${err?.message}`)) {
+      throw new Error('Der USB-Anschluss ist schon belegt – anderen Tab mit dem SPS-Labor schließen bzw. dort „Trennen“, Seriellen Monitor der Arduino-IDE oder Node-RED beenden, notfalls das Kabel kurz ziehen.');
+    }
+    throw err;
+  }
   const enc = new TextEncoder();
   const writer = port.writable.getWriter();
   let reader = null;

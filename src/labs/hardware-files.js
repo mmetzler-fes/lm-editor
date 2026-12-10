@@ -39,7 +39,7 @@ const comment = (s) => String(s ?? '').replace(/[\r\n*/]+/g, ' ').replace(/\s+/g
 
 // ---- Firmware LM-ESP32: Belegung im Board (über USB einstellbar), Zeilen „I0.0=1“ / „Q0.0=1“ ----
 
-export const FIRMWARE_VERSION = 9;
+export const FIRMWARE_VERSION = 10;
 export const BOARD_MAX = 32;
 const ADDR_RE = /^[IQEA]\d{1,3}\.[0-7]$/;
 // Wortadressen: Analogeingang (IW4 – Poti, 0 … 27648 wie bei der S7) bzw. PWM-Ausgang (QW4 – Helligkeit 0 … 27648)
@@ -840,11 +840,13 @@ void loop() {
   if (offNow) { offNow = false; outputsOff(); }
   for (int r = 0; r < LCD_ROWS; r++) {
     if (!lcdNew[r]) continue;
+    char buf[48]; // erst kopieren, dann String bauen – im gesperrten Abschnitt keinen Speicher anlegen
     portENTER_CRITICAL(&lcdMux);
-    String t = lcdIn[r];
+    memcpy(buf, lcdIn[r], sizeof(buf));
     lcdNew[r] = false;
     portEXIT_CRITICAL(&lcdMux);
-    lcdLine(r, t);
+    buf[sizeof(buf) - 1] = 0;
+    lcdLine(r, String(buf));
   }
   if (pubAll || (mqOn && millis() - lastPub > 5000)) { pubAll = false; lastPub = millis(); publishAll(); }
   wifiLoop();

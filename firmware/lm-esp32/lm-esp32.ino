@@ -1,4 +1,4 @@
-// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 9)
+// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 10)
 //
 // Aufspielen: im SPS-Labor unter 🔌 Hardware → „ESP32 einrichten“ (Chrome/Edge) – oder diesen Sketch
 // mit der Arduino-IDE (Board „ESP32 Dev Module“, auch für ESP32-PICO-D4).
@@ -49,7 +49,7 @@
 #include "esp_crt_bundle.h"
 #include "esp_tls_errors.h"
 
-#define LM_VERSION 9
+#define LM_VERSION 10
 #define MAX_SIG 32
 
 // Vorgabe: Adresse:Pin:i/o:invertiert
@@ -742,11 +742,13 @@ void loop() {
   if (offNow) { offNow = false; outputsOff(); }
   for (int r = 0; r < LCD_ROWS; r++) {
     if (!lcdNew[r]) continue;
+    char buf[48]; // erst kopieren, dann String bauen – im gesperrten Abschnitt keinen Speicher anlegen
     portENTER_CRITICAL(&lcdMux);
-    String t = lcdIn[r];
+    memcpy(buf, lcdIn[r], sizeof(buf));
     lcdNew[r] = false;
     portEXIT_CRITICAL(&lcdMux);
-    lcdLine(r, t);
+    buf[sizeof(buf) - 1] = 0;
+    lcdLine(r, String(buf));
   }
   if (pubAll || (mqOn && millis() - lastPub > 5000)) { pubAll = false; lastPub = millis(); publishAll(); }
   wifiLoop();

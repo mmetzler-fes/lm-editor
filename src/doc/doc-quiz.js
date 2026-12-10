@@ -94,7 +94,8 @@ export function taskPointsOf(doc) {
         byModule.set(`lab:${b.id}`, local);
         tasks.set(local.key, local);
       }
-      if (b.type === 'lab' && b.lab === 'sql' && b.id && b.preset?.check && local) {
+      // Code-Labor: Tests bewerten selbst, ohne Tests die Lehrkraft – zählt immer zur Aufgabe.
+      if (b.type === 'lab' && (b.lab === 'code' || (b.lab === 'sql' && b.preset?.check)) && b.id && local) {
         byModule.set(`lab:${b.id}`, local);
         tasks.set(local.key, local);
       }

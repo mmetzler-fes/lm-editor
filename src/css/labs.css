@@ -404,3 +404,55 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .hw-panel .hw-log { max-height: 12em; overflow: auto; margin: 4px 0 0; padding: 6px 8px; font: 12px/1.35 ui-monospace, monospace; background: #f6f7f9; border: 1px solid #dde1e6; border-radius: 6px; white-space: pre-wrap; }
 .sps-pop:has(.tia-panel) { width: 400px; max-height: 75vh; overflow: auto; }
 .tia-panel ul { margin: 4px 0; padding-left: 1.2em; }
+
+/* ---------- Code-Labor ---------- */
+.lab-code .code-head { gap: 0.6em; }
+.lab-code .code-lang { font-weight: 600; }
+.lab-code .code-editor { display: flex; border: 1px solid #b8c6d4; border-radius: 6px; background: #fff; overflow: hidden; }
+.lab-code .code-editor:focus-within { border-color: #2563eb; box-shadow: 0 0 0 2px #2563eb33; }
+.lab-code .code-gutter { margin: 0; padding: 0.45em 0.45em 0.45em 0.3em; min-width: 2.2em; text-align: right; color: #9aa5b8; background: #f3f5f9; border-right: 1px solid #e2e7ee; font: 14px/21px "DejaVu Sans Mono", Menlo, Consolas, monospace; user-select: none; overflow: hidden; box-sizing: border-box; }
+.lab-code .code-area { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+.lab-code .code-hl, .lab-code .code-input { margin: 0; padding: 0.45em 0.6em; font: 14px/21px "DejaVu Sans Mono", Menlo, Consolas, monospace; white-space: pre; tab-size: 4; border: 0; box-sizing: border-box; }
+.lab-code .code-hl { position: absolute; top: 0; left: 0; min-width: 100%; pointer-events: none; color: #1b2a4a; }
+.lab-code .code-input { position: relative; display: block; width: 100%; resize: vertical; background: transparent; color: transparent; caret-color: #111; outline: none; overflow: auto; }
+.lab-code .code-input::placeholder { color: #a0a8b4; }
+.lab-code .code-input::selection { background: #2563eb44; color: transparent; }
+:is(.lab-code, .code-view) .code-kw { color: #7c3aed; font-weight: 600; }
+:is(.lab-code, .code-view) .code-bi { color: #1d4ed8; }
+:is(.lab-code, .code-view) .code-fn { color: #0e7490; }
+:is(.lab-code, .code-view) .code-str { color: #15803d; }
+:is(.lab-code, .code-view) .code-num { color: #b45309; }
+:is(.lab-code, .code-view) .code-com { color: #6b7280; font-style: italic; }
+.lab-code .code-bar { margin-top: 0.4em; }
+.lab-code .code-out { margin: 0.4em 0 0; padding: 0.45em 0.6em; max-height: 18em; overflow: auto; background: #111827; color: #e5e7eb; border-radius: 6px; font: 13px/19px "DejaVu Sans Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lab-code .code-out .code-err { color: #fca5a5; }
+.lab-code .code-out .code-quiet { color: #9ca3af; font-style: italic; }
+.lab-code .code-ask { display: flex; gap: 0.4em; align-items: center; margin-top: 0.3em; }
+.lab-code .code-ask-prompt { font-family: "DejaVu Sans Mono", Menlo, Consolas, monospace; }
+.lab-code .code-ask-input { flex: 1; min-width: 8em; font: 14px "DejaVu Sans Mono", Menlo, Consolas, monospace; padding: 0.25em 0.4em; }
+.lab-code .code-results { margin-top: 0.4em; }
+.lab-code .code-summary { font-weight: 600; padding: 0.35em 0.6em; border-radius: 6px; background: #fffbeb; border: 1px solid #fcd34d; color: #78350f; }
+.lab-code .code-summary.code-all { background: #f0fdf4; border-color: #86efac; color: #166534; }
+.lab-code .code-tests { list-style: none; margin: 0.3em 0 0; padding: 0; }
+.lab-code .code-test { padding: 0.2em 0.3em; border-bottom: 1px solid #eef1f5; }
+.lab-code .code-mark { display: inline-block; width: 1.4em; font-weight: 700; }
+.lab-code .code-pass .code-mark { color: #16a34a; }
+.lab-code .code-fail .code-mark { color: #dc2626; }
+.lab-code .code-test-label { font-family: "DejaVu Sans Mono", Menlo, Consolas, monospace; font-size: 0.92em; }
+.lab-code .code-test-pts { float: right; color: #6b7280; font-size: 0.85em; }
+.lab-code .code-test-msg { margin-left: 1.4em; color: #991b1b; font-size: 0.9em; white-space: pre-wrap; }
+.lab-code .code-test-out { margin-left: 1.4em; font-size: 0.85em; }
+.lab-code .code-test-out pre { margin: 0.2em 0; padding: 0.3em 0.5em; background: #f3f4f6; border-radius: 4px; white-space: pre-wrap; }
+.lab-code .code-solution { margin-top: 0.4em; }
+.code-view { margin: 0.3em 0; padding: 0.45em 0.6em; background: #f6f8fb; border: 1px solid #d5dbe5; border-radius: 6px; font: 13px/19px "DejaVu Sans Mono", Menlo, Consolas, monospace; white-space: pre; overflow: auto; }
+.lab-code .code-setup-box { margin-top: 0.6em; padding: 0.4em 0.6em; border: 1px dashed #b8c6d4; border-radius: 6px; background: #fafbfd; }
+.lab-code .code-setup-box summary { cursor: pointer; font-weight: 600; }
+.lab-code .code-setup-sub { margin-top: 0.6em; font-weight: 600; font-size: 0.92em; }
+.lab-code .code-setup-list { margin: 0.3em 0; padding-left: 1.6em; }
+.lab-code .code-setup-item { display: flex; flex-wrap: wrap; gap: 0.35em; align-items: center; margin: 0.25em 0; }
+.lab-code .code-kind { font-size: 0.8em; color: #6b7280; min-width: 9em; }
+.lab-code .code-mono { font-family: "DejaVu Sans Mono", Menlo, Consolas, monospace; font-size: 13px; }
+.lab-code .code-setup-item textarea { min-width: 12em; }
+.lab-code .code-setup-item textarea.code-wide { flex: 1; min-width: 20em; }
+.lab-code .code-pts { width: 4em; }
+.lab-code .code-solution-input { width: 100%; box-sizing: border-box; font: 13px/19px "DejaVu Sans Mono", Menlo, Consolas, monospace; }

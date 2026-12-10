@@ -293,6 +293,8 @@ onmessage = async (e) => {
       matplotlibReady = true;
     }
     setWidgetValues(JSON.stringify(m.widgets || {}));
+    // Python ist geladen, jetzt läuft der Code (Code-Labor: ab hier zählt die Zeit).
+    postMessage({ type: 'ready', id: m.id });
     await lmRun(m.code, ns);
     postMessage({ type: 'done', id: m.id, ok: true });
   } catch (err) {

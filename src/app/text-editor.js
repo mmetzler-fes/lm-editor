@@ -75,6 +75,8 @@ export function openTextEditor(doc, { onDone }) {
       ] },
       { label: '💻 IT-Labore', submenu: [
         { label: '🗄 SQL-Labor (Datenbank abfragen)', onClick: () => putAndEdit({ type: 'lab', lab: 'sql' }) },
+        { label: '🐍 Code-Labor Python (mit Tests)', onClick: () => putAndEdit({ type: 'lab', lab: 'code', preset: { lang: 'python', code: '' } }) },
+        { label: 'JS Code-Labor JavaScript (mit Tests)', onClick: () => putAndEdit({ type: 'lab', lab: 'code', preset: { lang: 'javascript', code: '' } }) },
       ] },
       { label: '✍ Antwortfelder (bewertet die Lehrkraft)', submenu: [
         { label: '✍ Textantwort', onClick: () => putAndEdit({ type: 'lab', lab: 'antwort', preset: { format: 'text', lines: 4 } }) },

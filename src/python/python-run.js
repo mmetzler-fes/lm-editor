@@ -256,6 +256,12 @@ export function outputView({ out, status, btnRun = null, btnStop = null, keep = 
 export function runPython(view, ns, code, widgets = null) { run(view, ns, code, widgets); }
 export { stop as stopPython, resetNamespace as resetPython };
 
+/** Für eigene Worker (Code-Labor, code-run.js): Adresse von Pyodide und Kanal für input(). */
+export async function pythonEnv() {
+  return { base: BASE, inputUrl: await inputChannel() };
+}
+export { answerInput as answerPythonInput };
+
 /** Für lm-host.js (host.pythonBlocks): alle ausführbaren Blöcke in `el` beleben. */
 export function mountPythonBlocks({ el, moduleId }) {
   const ns = `doc:${moduleId || 'ohne-id'}:${Math.random().toString(36).slice(2, 8)}`;

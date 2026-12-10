@@ -12,6 +12,7 @@
 
 import { plantSvgParts, plantUpgrade, plantExample } from './plant-core.js';
 import { plcDefault, plcOverviewSvg, hmiSvg, plcHmiDb, plcVars } from './plc-core.js';
+import { codeDefault, codeValidate, codeLangLabel, codeScore, checkRules } from './code-core.js';
 
 export const LABS = [
   { name: 'zeiger', label: 'Zeigerlabor', icon: '↗', what: 'Zeiger als komplexe Zahlen zeichnen, verschieben und berechnen' },
@@ -21,6 +22,7 @@ export const LABS = [
   { name: 'sps', label: 'SPS-Labor', icon: '⏭', what: 'Ablaufkette (IEC 61131-3) mit Zuordnungstabelle erstellen und simulieren' },
   { name: 'spspro', label: 'SPS-Labor Pro', icon: '🧩', what: 'Bausteine OB1, FB, FC, DB in SCL und FUP mit Anlage und HMI simulieren' },
   { name: 'sql', label: 'SQL-Labor', icon: '🗄', what: 'SQL-Abfragen an einer vorgegebenen Datenbank üben (MySQL-nah)', group: 'it' },
+  { name: 'code', label: 'Code-Labor', icon: '⌨', what: 'Programmieren in Python oder JavaScript mit Testfällen, die das Labor selbst prüft', group: 'it' },
   // Antworten, die die Lehrkraft bewertet (Klassenarbeit): ohne Werkzeugleiste (bare).
   { name: 'antwort', label: 'Antwortfeld', icon: '✍', what: 'Freie Antwort der Schüler (Text, Relationenmodell mit PK/FK, Code) – bewertet die Lehrkraft', group: 'answer', bare: true },
   { name: 'zeichnung', label: 'Zeichnung', icon: '📐', what: 'Zeichnung mit draw.io aus einer Vorlage (z. B. ERM) – bewertet die Lehrkraft', group: 'answer', bare: true },
@@ -1881,7 +1883,7 @@ export function spsSvg(state, { active = [], vars = {}, edit = false } = {}) {
 
 // ==================== Vorgabe + Schülerstand, Prüfen, Zeichnen ====================
 
-const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }), sql: sqlDefault,
+const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }), sql: sqlDefault, code: codeDefault,
   antwort: () => ({ format: 'text', lines: 4, text: '' }), zeichnung: () => ({ template: null }) };
 /** Listen, deren Einträge die Lehrkraft einzeln mit locked: true festlegen kann. */
 const LOCKABLE = { zeiger: ['items'], bode: ['params', 'curves'], ortskurve: ['params', 'curves'], logik: ['parts', 'wires'], sps: ['io', 'steps'], spspro: ['io', 'blocks'] };
@@ -1900,6 +1902,11 @@ export function labMerge(name, preset, state) {
   if (name === 'antwort') for (const k of ['format', 'lines', 'solution']) { if (base[k] === undefined) delete out[k]; else out[k] = base[k]; }
   if (name === 'zeichnung') for (const k of ['template', 'solution']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
   if (name === 'sql') for (const k of ['db', 'script', 'dbLabel', 'schema', 'allowWrite', 'solution', 'check']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
+  // Code-Labor: Sprache, Tests, Regeln und Musterlösung bestimmt die Vorgabe; `start` = Startcode (↺).
+  if (name === 'code') {
+    for (const k of ['lang', 'tests', 'rules', 'solution', 'examTests']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
+    out.start = typeof base.code === 'string' ? base.code : '';
+  }
   for (const key of LOCKABLE[name] || []) {
     const fixed = (Array.isArray(base[key]) ? base[key] : []).filter((x) => x && x.locked);
     if (name === 'logik' && key === 'wires' && base.lockAll) {
@@ -2000,6 +2007,7 @@ export function labValidate(block) {
         if (p.solution !== undefined && typeof p.solution !== 'string') errors.push('preset.solution: Musterlösung als SQL-Text (Schüler sehen sie nur, wenn Lösungen freigegeben sind).');
         if (p.check !== undefined && (!p.check || typeof p.check !== 'object' || !Number.isInteger(p.check.cols) || !Number.isInteger(p.check.rows))) errors.push('preset.check: Fingerabdruck der Musterlösung – trägt das Labor selbst ein (Musterlösung im Labor festlegen).');
       }
+      if (block.lab === 'code') errors.push(...codeValidate(p));
       if (block.lab === 'logik' && Array.isArray(p.parts)) {
         for (const part of p.parts) if (!LOGIK_TYPES[part?.type]) { errors.push(`preset.parts: unbekannter Typ „${part?.type}“ (${Object.keys(LOGIK_TYPES).join(', ')}).`); break; }
       }
@@ -2045,6 +2053,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'sps': return st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts);
       case 'spspro': return proSvg(st, opts);
       case 'sql': return sqlSvg(st, opts);
+      case 'code': return codeSvg(st, opts);
       case 'antwort': return answerSvg(st, opts);
       case 'zeichnung': return drawingSvg(st, opts);
       default: return '';
@@ -2234,6 +2243,63 @@ function sqlSvg(st, { width = 16 } = {}) {
     parts.push(text(0.1, y, `${res.total ?? rows.length} ${(res.total ?? rows.length) === 1 ? 'Zeile' : 'Zeilen'}${more > 0 ? ` (${more} nicht gezeigt)` : ''}`, { size: 0.26, fill: '#555' }));
   }
   y += 0.35;
+  return `${svgOpen(W, y)}${parts.join('')}</svg>`;
+}
+
+
+// ==================== Code-Labor ====================
+
+/** Programm (mit Zeilennummern, lange Zeilen umbrochen), Ausgabe und Stand der Tests; ohne Code: Schreiblinien. */
+function codeSvg(st, { width = 16 } = {}) {
+  const W = width;
+  const size = 0.3;
+  const lh = 0.44;
+  const cw = size * 0.6; // Breite eines Zeichens (Festbreitenschrift)
+  const parts = [];
+  let y = 0.5;
+  parts.push(text(0.1, y, `${codeLangLabel(st.lang)}-Programm`, { size: 0.34, bold: true }));
+  const code = String(st.code ?? '').replace(/\s+$/, '');
+  const rows = [];
+  const fit = Math.max(20, Math.floor((W - 1.3) / cw));
+  code.split('\n').slice(0, 60).forEach((l, i) => {
+    const s = l.replace(/\t/g, '    ');
+    for (let k = 0; k === 0 || k < s.length; k += fit) rows.push({ n: k === 0 ? i + 1 : '', t: s.slice(k, k + fit) });
+  });
+  y += 0.25;
+  if (!code) {
+    const n = 10;
+    const h = n * 0.75 + 0.2;
+    parts.push(`<rect x="0.1" y="${r3(y)}" width="${r3(W - 0.2)}" height="${r3(h)}" fill="#fff" stroke="#9aa5b8" stroke-width="0.02"/>`);
+    for (let i = 1; i <= n; i++) parts.push(line(0.35, y + i * 0.75, W - 0.35, y + i * 0.75, '#d1d5db', 0.015));
+    y += h;
+  } else {
+    const h = rows.length * lh + 0.25;
+    parts.push(`<rect x="0.1" y="${r3(y)}" width="${r3(W - 0.2)}" height="${r3(h)}" fill="#f6f8fb" stroke="#9aa5b8" stroke-width="0.02"/>`);
+    parts.push(line(0.85, y, 0.85, y + h, '#d1d5db', 0.015));
+    rows.forEach((r, i) => {
+      const ty = y + 0.43 + i * lh;
+      if (r.n !== '') parts.push(`<text x="0.72" y="${r3(ty)}" font-size="${size * 0.85}" ${MONO} fill="#9aa5b8" text-anchor="end">${r.n}</text>`);
+      parts.push(`<text x="1.0" y="${r3(ty)}" font-size="${size}" ${MONO} fill="#1b2a4a" xml:space="preserve">${escX(r.t)}</text>`);
+    });
+    y += h;
+  }
+  const outText = String(st.out ?? '').replace(/\s+$/, '');
+  if (outText) {
+    y += 0.5;
+    parts.push(text(0.1, y, 'Ausgabe', { size: 0.28, bold: true, fill: '#555' }));
+    const lines = outText.split('\n').slice(0, 15).map((l) => (l.length > fit ? `${l.slice(0, fit - 1)}…` : l));
+    y += 0.15;
+    const h = lines.length * lh + 0.2;
+    parts.push(`<rect x="0.1" y="${r3(y)}" width="${r3(W - 0.2)}" height="${r3(h)}" fill="#fff" stroke="#c7ced9" stroke-width="0.02"/>`);
+    lines.forEach((l, i) => parts.push(`<text x="0.3" y="${r3(y + 0.42 + i * lh)}" font-size="${size}" ${MONO} fill="#333" xml:space="preserve">${escX(l)}</text>`));
+    y += h;
+  }
+  if (st.result && Array.isArray(st.result.items) && (st.tests || []).length) {
+    const sc = codeScore(st, [...st.result.items, ...checkRules(code, st.rules || [], st.lang)]);
+    y += 0.5;
+    parts.push(text(0.1, y, `Tests: ${sc.passed} von ${sc.count} Prüfungen bestanden`, { size: 0.28, fill: sc.passed === sc.count ? '#226622' : '#8a5a00' }));
+  }
+  y += 0.3;
   return `${svgOpen(W, y)}${parts.join('')}</svg>`;
 }
 

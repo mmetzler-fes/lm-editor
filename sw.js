@@ -24,7 +24,7 @@ const CORE = [
   'src/labs/curves-ui.js',
   'src/labs/logik-ui.js',
   'src/labs/sps-ui.js',
-  'src/labs/hardware.js', 'src/labs/esp-usb.js', 'src/vendor/esptool-js/esptool.mjs', 'src/labs/tia-export.js',
+  'src/labs/hardware.js', 'src/labs/esp-usb.js', 'src/vendor/esptool-js/esptool.mjs', 'src/labs/tia-export.js', 'src/labs/code-core.js', 'src/labs/code-ui.js', 'src/labs/code-run.js', 'src/labs/js-worker.js',
   'src/labs/hardware-files.js',
   'src/labs/mqtt-client.js',
   'src/labs/plc-core.js',

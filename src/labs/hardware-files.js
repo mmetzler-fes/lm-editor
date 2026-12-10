@@ -28,7 +28,7 @@ export function hwValue(payload) {
 const IN_PINS = [4, 13, 14, 27, 26, 25, 33, 32];
 const OUT_PINS = [16, 17, 18, 19, 21, 22, 23, 5];
 // ESP32-PICO-D4: Flash an 6–8, 11, 16, 17 – dafür sind 9 und 10 frei. Vorgabe der Schulboards.
-const PICO_IN_PINS = [25, 26, 27, 18, 19, 21, 22, 23];
+const PICO_IN_PINS = [5, 23, 19, 18, 25, 26, 27, 21]; // Taster des Schulboards an 5, 23, 19, 18
 const PICO_OUT_PINS = [9, 10, 14, 4, 33, 15, 13, 32];
 /** Modellname aus der Kennung der Firmware (@lm LM-ESP32 2 ESP32-PICO-D4) → PICO-Regeln? */
 export const isPico = (model) => /PICO/i.test(String(model ?? ''));

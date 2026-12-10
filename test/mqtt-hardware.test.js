@@ -120,7 +120,7 @@ test('ESP32-PICO-D4: 9/10 frei, 16/17 Flash; eigene Vorgabe', async () => {
   assert.deepEqual(boardErrors(d, 'ESP32-PICO-D4'), []);
   assert.ok(boardErrors(defaultBoard(), 'ESP32-PICO-D4').length > 0);
   const ino = esp32Firmware();
-  assert.match(ino, /DEFAULTS_PICO =\n {2}"I0\.0:25:i:1;"/);
+  assert.match(ino, /DEFAULTS_PICO =\n {2}"I0\.0:5:i:1;"/);
   assert.match(ino, /"Q0\.0:9:o:1;"/);
   assert.ok(d.filter((r) => !r.input).every((r) => r.invert), 'PICO: LEDs low-aktiv');
 });

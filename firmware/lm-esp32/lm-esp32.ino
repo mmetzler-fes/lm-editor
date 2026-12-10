@@ -46,14 +46,14 @@ const char* DEFAULTS =
 
 // ESP32-PICO-D4 (Flash an GPIO 16/17, dafür 9/10 frei): diese Vorgabe, wenn die obere dort nicht geht
 const char* DEFAULTS_PICO =
-  "I0.0:25:i:1;"
-  "I0.1:26:i:1;"
-  "I0.2:27:i:1;"
+  "I0.0:5:i:1;"
+  "I0.1:23:i:1;"
+  "I0.2:19:i:1;"
   "I0.3:18:i:1;"
-  "I0.4:19:i:1;"
-  "I0.5:21:i:1;"
-  "I0.6:22:i:1;"
-  "I0.7:23:i:1;"
+  "I0.4:25:i:1;"
+  "I0.5:26:i:1;"
+  "I0.6:27:i:1;"
+  "I0.7:21:i:1;"
   "Q0.0:9:o:1;"
   "Q0.1:10:o:1;"
   "Q0.2:14:o:1;"

@@ -67,12 +67,18 @@
 //   Lampe look 'plc' (w × h, color/litColor, Text darin); Sensor look 'solid' (color/litColor statt Strahl);
 //   Erzeuger: object.parts [{ x, y, w, h, color, shape?, pts? }] – Werkstück aus mehreren Teilen (Physik: Kasten).
 //
+// LC-Display (wie am ESP32-Schulboard: 16 × 2 Zeichen, HD44780 an I²C):
+//   { type: 'lcd', x, y, cols: 16, rows: 2, lines: ['Besucher: {iAnzahl}', ''], color: 'green'|'blue', noHw?: true, label? }
+//   Jede Zeile ist Text mit Platzhaltern (lcdText): {Name} Wert, {Name:4} rechtsbündig in 4 Stellen,
+//   {Name:5.1} mit einer Nachkommastelle, {Name?Ein:Aus} Text je nach Signal. Das erste LCD ohne noHw
+//   zeigt dasselbe auf dem echten Display am ESP32 (🔌 Hardware, Zeilen LCD0=… / Thema <Bereich>/sps/LCD0).
+//
 // Ablauf: world = plantInit(plant); je Zyklus plantStep(plant, world, ausgänge, dt) und
 // plantInputs(plant, world) → Eingänge (Sensoren, Endlagen der Zylinder, Ausgänge der Logik).
 
 import { IMG_FLANGING_TOOL } from './plant-images.js';
 
-export const PLANT_TYPES = ['button', 'lamp', 'conveyor', 'cylinder', 'object', 'sensor', 'creator', 'destroyer', 'gate', 'tank'];
+export const PLANT_TYPES = ['button', 'lamp', 'conveyor', 'cylinder', 'object', 'sensor', 'creator', 'destroyer', 'gate', 'tank', 'lcd'];
 export const PLANT_MATERIALS = [['metal', 'Metall'], ['plastic', 'Kunststoff'], ['wood', 'Holz']];
 export const GRAVITY = 40;
 const BELT_H = 0.8;
@@ -133,8 +139,78 @@ export function plantSize(it) {
     case 'cylinder': return /^(up|down)$/.test(it.dir) ? { w: CYL.thick, h: cylinderLen(it) } : { w: cylinderLen(it), h: CYL.thick };
     case 'creator': return { w: num(it.object?.w, 1.5) + 0.6, h: 0.6 };
     case 'gate': return { w: num(it.w, 6), h: num(it.h, 3) };
+    case 'lcd': { const [c, r] = lcdDims(it); return { w: r3(2 * LCD.frame + c * LCD.cw - LCD.gap), h: r3(2 * LCD.frame + r * LCD.ch - LCD.gap) }; }
     default: return { w: num(it?.w, 1.5), h: num(it?.h, 1.5) };
   }
+}
+
+// ---------- LC-Display ----------
+const LCD = { cw: 0.48, ch: 0.76, gap: 0.06, frame: 0.65 }; // Zelle (mit Abstand), Rand aus Platine + Fassung
+/** Zeichen × Zeilen eines LCD: 16 × 2 (Schulboard), 20 × 4 oder 8 × 2. */
+export function lcdDims(it) {
+  const c = Math.round(num(it?.cols, 16));
+  const r = Math.round(num(it?.rows, 2));
+  return [Math.max(4, Math.min(40, c)), Math.max(1, Math.min(4, r))];
+}
+
+/** Wert eines Signals: genau so geschrieben, sonst ohne Rücksicht auf Groß-/Kleinschreibung (fehlt: 0). */
+function envValue(env, name) {
+  if (!env) return 0;
+  if (name in env) return env[name];
+  const low = name.toLowerCase();
+  const k = Object.keys(env).find((x) => x.toLowerCase() === low);
+  return k === undefined ? 0 : env[k];
+}
+
+/** Zahl für das Display: ganze Zahlen ohne Komma, sonst höchstens 2 Nachkommastellen; Komma statt Punkt. */
+function lcdNumber(v, dec) {
+  if (typeof v === 'boolean') v = v ? 1 : 0;
+  if (typeof v === 'string') return v;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '?';
+  const s = dec !== undefined ? n.toFixed(dec) : Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
+  return s.replace('.', ',');
+}
+
+/** Platzhalter einer Zeile: {Name}, {Name:4}, {Name:5.1}, {Name?Text bei 1:Text bei 0}. */
+const LCD_SLOT = /\{([^{}]*)\}/g;
+function lcdSlot(inner) {
+  const q = inner.indexOf('?');
+  if (q >= 0) {
+    const rest = inner.slice(q + 1);
+    const c = rest.indexOf(':');
+    return { name: inner.slice(0, q).trim(), yes: c < 0 ? rest : rest.slice(0, c), no: c < 0 ? '' : rest.slice(c + 1) };
+  }
+  const m = /^(.*?)(?::(\d{1,2})?(?:\.(\d))?)?$/.exec(inner);
+  return { name: m[1].trim(), width: m[2] ? Number(m[2]) : 0, dec: m[3] !== undefined ? Number(m[3]) : undefined };
+}
+
+/** Eine Zeile des Displays: Platzhalter einsetzen, auf `cols` Zeichen kürzen bzw. mit Leerzeichen auffüllen. */
+export function lcdText(tpl, env, cols = 16) {
+  const s = String(tpl ?? '').replace(/[\r\n\t]+/g, ' ').replace(LCD_SLOT, (all, inner) => {
+    const sl = lcdSlot(inner);
+    if (!sl.name) return all;
+    const v = envValue(env, sl.name);
+    if ('yes' in sl) return (typeof v === 'string' ? v !== '' : Number(v)) ? sl.yes : sl.no;
+    return lcdNumber(v, sl.dec).padStart(sl.width, ' ');
+  });
+  return [...s].slice(0, cols).join('').padEnd(cols, ' ');
+}
+
+/** Namen in den Platzhaltern einer Zeile. */
+export function lcdNames(tpl) {
+  const out = [];
+  for (const m of String(tpl ?? '').matchAll(LCD_SLOT)) { const n = lcdSlot(m[1]).name; if (n && !out.includes(n)) out.push(n); }
+  return out;
+}
+
+/** Zeilen für das echte Display am ESP32: das erste LCD der Anlage ohne noHw – oder null. */
+export function plantLcd(plant, world, out) {
+  const it = (plant?.items || []).find((x) => x.type === 'lcd' && !x.noHw);
+  if (!it) return null;
+  const env = world ? plantEnv(plant, world, out) : out || {};
+  const [c, r] = lcdDims(it);
+  return Array.from({ length: r }, (_, k) => lcdText(it.lines?.[k], env, c));
 }
 
 const unit = (dir) => ({ right: [1, 0], left: [-1, 0], down: [0, 1], up: [0, -1] }[dir] || [1, 0]);
@@ -934,6 +1010,7 @@ export const PLANT_SIGNALS = {
   creator: [['out', 'any']],
   gate: [['open', 'out'], ['close', 'out'], ['isOpen', 'in'], ['isClosed', 'in'], ['bar', 'in']],
   tank: [['in1', 'out'], ['in2', 'out'], ['drain', 'out'], ['heat', 'out'], ['stir', 'out'], ['empty', 'in'], ['mid', 'in'], ['full', 'in'], ['temp', 'in'], ['level', 'in']],
+  lcd: [], // Namen stecken in den Platzhaltern der Zeilen (lcdNames)
 };
 
 /** Symbole, die die Anlage verwendet: Name → { kind: 'in'|'out'|'any', uses: [{ it, key }] }. */
@@ -948,6 +1025,15 @@ export function plantSymbols(plant) {
       if (internal.has(n)) continue; // Merker der Anlage: nicht in der Tabelle
       if (!out.has(n)) out.set(n, { kind, uses: [] });
       out.get(n).uses.push({ it, key });
+    }
+    if (it.type === 'lcd') {
+      (it.lines || []).forEach((line, k) => {
+        for (const n of lcdNames(line)) {
+          if (internal.has(n) || clocks.has(n)) continue;
+          if (!out.has(n)) out.set(n, { kind: 'any', uses: [] });
+          out.get(n).uses.push({ it, key: `line${k}`, lcd: true });
+        }
+      });
     }
   }
   // Logik: Eingänge lesen Ausgänge/Eingänge der SPS, Ausgänge schreiben Eingänge der SPS
@@ -964,7 +1050,13 @@ export function plantSymbols(plant) {
 
 /** Ein Symbol in der ganzen Anlage umbenennen (z. B. SF1 → xSF1). */
 export function plantRename(plant, from, to) {
-  for (const { it, key, logic } of plantSymbols(plant).get(String(from).trim())?.uses || []) {
+  const f = String(from).trim();
+  for (const { it, key, logic, lcd } of plantSymbols(plant).get(f)?.uses || []) {
+    if (lcd) {
+      const k = Number(key.slice(4));
+      it.lines[k] = String(it.lines[k] ?? '').replace(LCD_SLOT, (all, inner) => (lcdSlot(inner).name === f ? `{${inner.replace(/^(\s*)[^?:]*?(\s*)(?=[?:]|$)/, `$1${to}$2`)}}` : all));
+      continue;
+    }
     if (!logic) { it[key] = to; continue; }
     if (key === 'out') it.out = to;
     else { const k = Number(key.slice(2)); it.in[k] = String(it.in[k]).replace(/^(!*).*$/, `$1${to}`); }
@@ -1015,7 +1107,7 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
   const txt = (x, y, s, size = 0.4, fill = '#334155', anchor = 'middle') => `<text x="${r3(x)}" y="${r3(y)}" font-size="${size}" ${FONT} fill="${fill}" text-anchor="${anchor}">${esc(s)}</text>`;
   const items = plantPlaced(p, world);
   // Zuerst Flächen und Geräte, dann Werkstücke, dann Sensoren (Strahl über allem)
-  const order = { destroyer: 0, creator: 1, gate: 1.5, tank: 1.8, object: 2, conveyor: 3, cylinder: 4, lamp: 5, button: 6, sensor: 8 };
+  const order = { destroyer: 0, creator: 1, gate: 1.5, tank: 1.8, object: 2, conveyor: 3, cylinder: 4, lamp: 5, lcd: 5, button: 6, sensor: 8 };
   const rank = (it) => (it.type === 'object' && it.mount ? 4.5 : it.type === 'object' && it.deco ? -1 : it.type === 'conveyor' && it.dir ? -0.5 : order[it.type] ?? 5);
   const parts = []; // [Ebene, Reihenfolge, SVG]
   const sorted = listMode ? items.map((it, k) => [it, k]).sort((a, b) => num(a[0].z, 0) - num(b[0].z, 0) || a[1] - b[1]).map(([it]) => it)
@@ -1233,6 +1325,9 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         // Auch ohne Lauf markiert: Antippen sagt dann, dass erst ▶ Start nötig ist (sonst passierte gar nichts).
         if (it.manual && !print) g = `<g data-pcreate="${esc(it.id)}"${world ? ' style="cursor:pointer"' : ''}>${g}</g>`;
         break;
+      case 'lcd':
+        g += lcdSvg(it, env, x, y, w, hh, txt);
+        break;
       case 'tank':
         g += tankSvg(it, tankState(it, world), { on, inp, world, x, y, w, h: hh, txt });
         break;
@@ -1284,6 +1379,30 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
     o += `<rect x="${r3((chosen.x || 0) - 0.15)}" y="${r3((chosen.y || 0) - 0.15)}" width="${r3(w + 0.3)}" height="${r3(hh + 0.3)}" fill="none" stroke="${chosen.group ? '#ea580c' : '#2563eb'}" stroke-width="0.05" stroke-dasharray="0.2 0.12" pointer-events="none"/>`;
   }
   return { w: W, h: H, defs, body: o };
+}
+
+/** LC-Display: grüne Platine, schwarze Fassung, Zeichenfeld mit 5×8-Zellen (grün/dunkel oder blau/weiß). */
+function lcdSvg(it, env, x, y, w, h, txt) {
+  const [c, r] = lcdDims(it);
+  const blue = it.color === 'blue';
+  const bg = blue ? '#1d4ed8' : '#9ccc3c';
+  const fg = blue ? '#eef2ff' : '#1a2e05';
+  let g = `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.12" fill="#166534" stroke="#14532d" stroke-width="0.04"/>`;
+  for (const [hx, hy] of [[0.22, 0.22], [w - 0.22, 0.22], [0.22, h - 0.22], [w - 0.22, h - 0.22]]) g += `<circle cx="${r3(x + hx)}" cy="${r3(y + hy)}" r="0.11" fill="#ffffff" stroke="#a3a3a3" stroke-width="0.03"/>`;
+  const f = LCD.frame;
+  g += `<rect x="${r3(x + f - 0.28)}" y="${r3(y + f - 0.28)}" width="${r3(w - 2 * f + 0.56)}" height="${r3(h - 2 * f + 0.56)}" fill="#111827"/>`;
+  g += `<rect x="${r3(x + f - 0.14)}" y="${r3(y + f - 0.14)}" width="${r3(w - 2 * f + 0.28)}" height="${r3(h - 2 * f + 0.28)}" fill="${bg}"/>`;
+  for (let k = 0; k < r; k++) {
+    const line = [...lcdText(it.lines?.[k], env, c)];
+    for (let j = 0; j < c; j++) {
+      const cx = x + f + j * LCD.cw;
+      const cy = y + f + k * LCD.ch;
+      g += `<rect x="${r3(cx)}" y="${r3(cy)}" width="${r3(LCD.cw - LCD.gap)}" height="${r3(LCD.ch - LCD.gap)}" fill="${fg}" opacity="0.07"/>`;
+      if (line[j] && line[j] !== ' ') g += `<text x="${r3(cx + (LCD.cw - LCD.gap) / 2)}" y="${r3(cy + LCD.ch * 0.72)}" font-size="0.62" font-family="DejaVu Sans Mono, Liberation Mono, Consolas, monospace" fill="${fg}" text-anchor="middle">${esc(line[j])}</text>`;
+    }
+  }
+  if (it.label) g += txt(x + w / 2, y + h + 0.45, it.label, 0.36);
+  return g;
 }
 
 /** Die Anlage als ganzes SVG (Bildschirm: cls = Klassen für die Bedienung). */

@@ -11,7 +11,7 @@
 
 import { spsSvg, spsInit, spsCycle, spsCheck, spsInputSignal, spsFlat, spsLocate, spsGraph, spsSortIo, spsNextAddr, spsInsertIo, spsRenumber, spsChains, SPS_QUALIFIERS, SPS_TIMED } from './lab-core.js';
 import { h, field, mountZoomViewport } from './labs.js';
-import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
+import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade, plantLcd } from './plant-core.js';
 import { mountPlant } from './plant-ui.js';
 import { mountHardware } from './hardware.js';
 import { tiaScl, tiaTagXlsx } from './tia-export.js';
@@ -276,11 +276,11 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   function tick() {
     if (!rt) return;
     spsCycle(st, rt, inputs(), CYCLE_MS);
-    hw.outputs(rt.vars);
     if (st.plant) {
       world ||= plantInit(st.plant);
       plantStep(st.plant, world, rt.vars, CYCLE_MS / 1000);
     }
+    hw.outputs(rt.vars, st.plant ? plantLcd(st.plant, world, rt.vars) : null);
     renderLive();
   }
   function start() {

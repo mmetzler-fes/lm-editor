@@ -6,7 +6,7 @@
 
 import { folderOptions } from './plant-library.js';
 import { mountPlantLibrary, plantStore, builtinEntries, pickPlcFiles, plcEntry, readAs, loadImg, toPng } from './plant-library-ui.js';
-import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize } from './plant-core.js';
+import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize, lcdDims, lcdNames } from './plant-core.js';
 import { spsWalk, spsIsStep, spsInsertIo, spsNextAddr } from './lab-core.js';
 import { h, field, svgPoint, zoomScrollOffset } from './labs.js';
 
@@ -21,6 +21,7 @@ const PALETTE = [
   ['destroyer', '⊗ Vernichter', 'Werkstücke verschwinden hier (Behälter, Ende der Anlage)'],
   ['gate', '⇤ Tor', 'Schiebetor mit Motor (auf/zu), Endlagen und Druckleiste'],
   ['tank', '🛢 Behälter', 'Behälter mit Zuläufen, Ablass, Heizung, Rührwerk, Füllstandsmeldern und Füllstand als Analogwert'],
+  ['lcd', '📟 LCD', 'LC-Display 16 × 2 wie am ESP32-Board: Text mit Werten aus der Steuerung, z. B. Besucher: {iAnzahl}'],
   ['image', '🖼 Bild', 'Bild (.svg, .png, .bmp, .jpg) als festes Teil, Fläche oder Werkzeug – z. B. aus PLC-Lab'],
 ];
 
@@ -65,6 +66,7 @@ const NEW = {
   creator: () => ({ out: '', every: 0, object: { w: 1.5, h: 1.5, material: 'plastic' } }),
   destroyer: () => ({ w: 2, h: 2 }),
   tank: () => ({ w: 11, h: 14, in1: '', in2: '', drain: '', heat: '', stir: '', empty: '', mid: '', full: '', temp: '', level: '', levelMax: 27648, rate: 0.05, drainRate: 0.1 }),
+  lcd: () => ({ cols: 16, rows: 2, lines: ['Hallo!', ''], color: 'green' }),
   gate: () => ({ w: 6, h: 3, travel: 5, speed: 2, open: '', close: '', isOpen: '', isClosed: '', bar: '' }),
 };
 
@@ -567,6 +569,32 @@ export function mountPlant(host, ctx) {
       case 'destroyer':
         rows.push(sizeRow());
         break;
+      case 'lcd': {
+        const [cols, nrows] = lcdDims(it);
+        const known = new Set(names(['in', 'out', 'mem']).map((n) => n.toLowerCase()));
+        const setLine = (k) => (v) => { it.lines = Array.from({ length: Math.max(nrows, (it.lines || []).length) }, (_, j) => (j === k ? v : it.lines?.[j] ?? '')); changed(); };
+        for (let k = 0; k < nrows; k++) {
+          const inp = field(it.lines?.[k] ?? '', setLine(k), { size: 24, placeholder: k ? '' : 'z. B. Besucher: {iAnzahl}' });
+          const add = h('select', { title: 'Wert aus der Zuordnungstabelle einsetzen', onchange: (ev) => {
+            const n = ev.target.value;
+            ev.target.value = '';
+            if (!n) return;
+            inp.value += `{${n}}`;
+            inp.dispatchEvent(new Event('change'));
+          } }, h('option', { value: '' }, '+ Wert'), ...names(['in', 'out', 'mem']).map((n) => h('option', { value: n }, n)));
+          rows.push(row(`Zeile ${k + 1}`, inp, add));
+        }
+        const unknown = (it.lines || []).slice(0, nrows).flatMap((l) => lcdNames(l)).filter((n, i, l) => l.indexOf(n) === i && !known.has(n.toLowerCase()) && !plantIsInternal(p, n));
+        if (unknown.length) rows.push(h('div', { class: 'lab-hint', style: { color: '#b45309' }, text: `Nicht in der Zuordnungstabelle: ${unknown.join(', ')} – zeigt 0.` }));
+        rows.push(h('div', { class: 'lab-hint', text: `{Name} Wert · {Name:4} rechtsbündig in 4 Stellen · {Name:5.1} mit einer Nachkommastelle · {Name?Störung:Betrieb} Text je nach Signal. Höchstens ${cols} Zeichen je Zeile.` }),
+          row('Größe', h('select', { onchange: (ev) => { const [c, r] = ev.target.value.split('x').map(Number); it.cols = c; it.rows = r; changed(); closePop(); } },
+            ...[[16, 2], [20, 4], [8, 2]].map(([c, r]) => h('option', { value: `${c}x${r}`, selected: cols === c && nrows === r }, `${c} × ${r}${c === 16 && r === 2 ? ' (ESP32-Board)' : ''}`)))),
+          row('Farbe', h('select', { onchange: (ev) => set(it, 'color')(ev.target.value) }, h('option', { value: 'green', selected: it.color !== 'blue' }, 'grün, dunkle Schrift'), h('option', { value: 'blue', selected: it.color === 'blue' }, 'blau, helle Schrift'))),
+          h('label', { class: 'lab-check', title: 'Mit 🔌 Hardware (Firmware LM-ESP32 ab Version 7) steht derselbe Text auf dem LC-Display am Board – vom ersten LCD der Anlage.' },
+            h('input', { type: 'checkbox', checked: !it.noHw, onchange: (ev) => set(it, 'noHw')(ev.target.checked ? '' : true) }), ' auch am ESP32-Board zeigen (🔌 Hardware)'),
+          row('Beschriftung', field(it.label ?? '', set(it, 'label'), { size: 12 })));
+        break;
+      }
       default: break;
     }
     const many = selList().length > 1;

@@ -1,4 +1,4 @@
-// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 6)
+// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 7)
 //
 // Aufspielen: im SPS-Labor unter 🔌 Hardware → „ESP32 einrichten“ (Chrome/Edge) – oder diesen Sketch
 // mit der Arduino-IDE (Board „ESP32 Dev Module“, auch für ESP32-PICO-D4).
@@ -8,8 +8,10 @@
 // Zeilen über USB (115200 Baud):
 //   ESP32 → PC:  I0.0=1            Eingang geändert (alle 2 s der ganze Stand)
 //   PC → ESP32:  Q0.0=1            Ausgang schalten
+//                LCD0=Besucher: 5  Zeile 1 (LCD0) bzw. 2 (LCD1) des LC-Displays (ab Version 7; ä ö ü ß ° µ gehen)
 //                ?                 alle Eingänge melden
-//                @hello            Kennung: @lm LM-ESP32 <Version> <Chip, z. B. ESP32-D0WD-V3 oder ESP32-PICO-D4>
+//                @hello            Kennung: @lm LM-ESP32 <Version> <Chip, z. B. ESP32-D0WD-V3 oder ESP32-PICO-D4> lcd=<0x27 oder ->
+//                @i2cscan          Geräte am I²C-Bus (SDA 21, SCL 22): Zeilen „@i2c 0x27“, dann @ok
 //                @cfg              Belegung zeigen
 //                @cfg I0.0:4:i:1;… Belegung setzen und im Board speichern (Adresse:Pin:i/o:invertiert)
 //                @default          zurück zur Vorgabe unten (beim ESP32-PICO-D4 die PICO-Vorgabe, falls nötig)
@@ -22,7 +24,11 @@
 //                @mqtt wss://…/mqtt<Tab>Bereich<Tab>Token   Zugang zum Broker speichern (Gerätezugang aus dem SPS-Labor)
 //                @net              Stand: @net wlan=… mqtt=… ip=… | WLAN-Name | Server (meldet sich auch bei Änderung)
 //                @netoff           alle WLANs und den Zugang vergessen
-// Über MQTT: Eingänge gehen als <Bereich>/sps/I0.0 = 1/0 hinaus, Ausgänge kommen als <Bereich>/sps/Q0.0.
+// Über MQTT: Eingänge gehen als <Bereich>/sps/I0.0 = 1/0 hinaus, Ausgänge kommen als <Bereich>/sps/Q0.0,
+// Zeilen des LC-Displays als <Bereich>/sps/LCD0 bzw. LCD1 (Text).
+//
+// LC-Display (wie am Schulboard): 16 × 2 Zeichen, HD44780 mit PCF8574 an I²C (SDA 21, SCL 22, Adresse 0x27
+// oder 0x3F – wird beim Start gesucht). Nur, wenn 21 und 22 nicht als Ein-/Ausgang belegt sind.
 // Bricht die Verbindung ab, gehen alle Ausgänge aus.
 //
 // Eingänge mit INPUT_PULLUP: Taster/Schalter gegen GND – gedrückt = LOW, darum invertiert (1).
@@ -31,12 +37,13 @@
 // Ausgänge nie direkt mit Motoren oder Relais belasten – Treiber bzw. Relaismodul dazwischen.
 
 #include <Preferences.h>
+#include <Wire.h>
 #include <WiFi.h>
 #include "mqtt_client.h"
 #include "esp_crt_bundle.h"
 #include "esp_tls_errors.h"
 
-#define LM_VERSION 6
+#define LM_VERSION 7
 #define MAX_SIG 32
 
 // Vorgabe: Adresse:Pin:i/o:invertiert
@@ -103,6 +110,100 @@ volatile bool offNow = false;    // Verbindung weg: Ausgänge aus
 volatile int mqErr = 0;          // 1 = Zugang abgelehnt, 2 = TLS/Zertifikat, 3 = Netz
 String netShown;
 unsigned long lastNet = 0, lastPub = 0;
+
+// ---------- LC-Display: HD44780 über PCF8574 (P0 RS, P1 RW, P2 E, P3 Licht, P4–P7 D4–D7) ----------
+#define LCD_SDA 21
+#define LCD_SCL 22
+#define LCD_COLS 16
+#define LCD_ROWS 2
+int lcdAddr = 0;                 // 0 = kein Display gefunden
+bool wireOn = false;
+String lcdShown[LCD_ROWS];
+char lcdIn[LCD_ROWS][48];        // Zeile von MQTT (anderer Task) – schreibt loop()
+volatile bool lcdNew[LCD_ROWS];
+portMUX_TYPE lcdMux = portMUX_INITIALIZER_UNLOCKED;
+
+void lcdNibble(uint8_t v) {      // v: obere 4 Bit Daten, unten RS
+  Wire.beginTransmission(lcdAddr);
+  Wire.write(v | 0x0C);          // E = 1, Licht an
+  Wire.write((v | 0x08) & ~0x04); // E = 0
+  Wire.endTransmission();
+  delayMicroseconds(40);
+}
+void lcdSend(uint8_t b, uint8_t rs) { lcdNibble((b & 0xF0) | rs); lcdNibble(((b << 4) & 0xF0) | rs); }
+void lcdCmd(uint8_t c) { lcdSend(c, 0); if (c < 4) delay(2); }
+
+// UTF-8 → Zeichensatz des HD44780 (ROM A00): Umlaute, ß, °, µ, Ω; Unbekanntes als ?
+int lcdChars(const String &s, uint8_t *out, int max) {
+  int n = 0;
+  for (unsigned int i = 0; i < s.length() && n < max; i++) {
+    uint8_t c = s[i];
+    if (c < 0x80) { out[n++] = c < 0x20 ? ' ' : c; continue; }
+    uint32_t cp = 0;
+    int more = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 0;
+    cp = c & (0x3F >> more);
+    for (int k = 0; k < more && i + 1 < s.length(); k++) cp = (cp << 6) | (s[++i] & 0x3F);
+    uint8_t m = '?';
+    switch (cp) {
+      case 0xE4: case 0xC4: m = 0xE1; break; // ä Ä
+      case 0xF6: case 0xD6: m = 0xEF; break; // ö Ö
+      case 0xFC: case 0xDC: m = 0xF5; break; // ü Ü
+      case 0xDF: m = 0xE2; break;            // ß
+      case 0xB0: m = 0xDF; break;            // °
+      case 0xB5: case 0x3BC: m = 0xE4; break; // µ
+      case 0x3A9: m = 0xF4; break;           // Ω
+      case 0x3C0: m = 0xF7; break;           // π
+      case 0x3A3: m = 0xF6; break;           // Σ
+      case 0xB7: m = 0xA5; break;            // ·
+    }
+    out[n++] = m;
+  }
+  return n;
+}
+
+void lcdLine(int row, const String &text) {
+  if (!lcdAddr || row < 0 || row >= LCD_ROWS || text == lcdShown[row]) return;
+  lcdShown[row] = text;
+  uint8_t buf[LCD_COLS];
+  int n = lcdChars(text, buf, LCD_COLS);
+  while (n < LCD_COLS) buf[n++] = ' ';
+  lcdCmd(0x80 | (row ? 0x40 : 0x00));
+  for (int i = 0; i < LCD_COLS; i++) lcdSend(buf[i], 1);
+}
+
+bool i2cThere(int addr) { Wire.beginTransmission(addr); return Wire.endTransmission() == 0; }
+
+// Display suchen und einschalten – nur, wenn SDA/SCL nicht als Ein- oder Ausgang belegt sind
+void lcdSetup() {
+  bool busy = false;
+  for (int i = 0; i < count; i++) if (sig[i].pin == LCD_SDA || sig[i].pin == LCD_SCL) busy = true;
+  if (busy) { if (wireOn) { Wire.end(); wireOn = false; } lcdAddr = 0; return; }
+  if (!wireOn) { Wire.begin(LCD_SDA, LCD_SCL); wireOn = true; }
+  const int cand[] = { 0x27, 0x3F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E };
+  int found = 0;
+  for (int a : cand) if (i2cThere(a)) { found = a; break; }
+  if (found == lcdAddr) return;
+  lcdAddr = found;
+  if (!lcdAddr) return;
+  delay(50);
+  Wire.beginTransmission(lcdAddr); Wire.write(0x08); Wire.endTransmission();
+  for (int k = 0; k < 3; k++) { lcdNibble(0x30); delay(5); } // sicher in den 8-Bit-Modus, dann 4 Bit
+  lcdNibble(0x20);
+  lcdCmd(0x28); // 4 Bit, 2 Zeilen
+  lcdCmd(0x0C); // an, ohne Cursor
+  lcdCmd(0x06); // nach rechts weiter
+  lcdCmd(0x01); // löschen
+  for (int r = 0; r < LCD_ROWS; r++) lcdShown[r] = "\x01"; // sicher neu schreiben
+  lcdLine(0, "LM-ESP32 " + String(LM_VERSION));
+  lcdLine(1, "bereit");
+}
+
+// LCD0=Text bzw. LCD1=Text (USB oder MQTT)
+bool lcdKey(const char *key, int &row) {
+  if (strncmp(key, "LCD", 3) || !isDigit(key[3]) || key[4]) return false;
+  row = key[3] - '0';
+  return true;
+}
 
 bool pinOk(int pin, bool input) {
   if (pin < 2 || pin > 39) return false;
@@ -231,12 +332,25 @@ void mqttEvent(void *arg, esp_event_base_t base, int32_t id, void *data) {
     else if (ev->error_handle->esp_tls_stack_err || ev->error_handle->esp_tls_last_esp_err) mqErr = 2;
     else mqErr = 3;
   } else if (id == MQTT_EVENT_DATA) {
-    // <Bereich>/sps/Q0.0 = 1/0 – nur Ausgänge (Eingänge schickt das Board selbst)
+    // <Bereich>/sps/Q0.0 = 1/0 – nur Ausgänge (Eingänge schickt das Board selbst); LCD0/LCD1 = Text
     int tl = ev->topic_len;
-    if (tl <= 0 || tl > 120 || ev->data_len <= 0 || ev->data_len > 8) return;
+    if (tl <= 0 || tl > 120 || ev->data_len < 0) return;
     char topic[128], val[9];
     memcpy(topic, ev->topic, tl);
     topic[tl] = 0;
+    const char *lk = strrchr(topic, '/');
+    int row;
+    if (lk && lcdKey(lk + 1, row)) {
+      if (row >= LCD_ROWS) return;
+      int n = ev->data_len < 47 ? ev->data_len : 47;
+      portENTER_CRITICAL(&lcdMux);
+      memcpy(lcdIn[row], ev->data, n);
+      lcdIn[row][n] = 0;
+      lcdNew[row] = true;
+      portEXIT_CRITICAL(&lcdMux);
+      return;
+    }
+    if (ev->data_len <= 0 || ev->data_len > 8) return;
     memcpy(val, ev->data, ev->data_len);
     val[ev->data_len] = 0;
     const char *key = strrchr(topic, '/');
@@ -367,7 +481,10 @@ String netStatus() {
   return "@net wlan=" + w + " mqtt=" + m + " ip=" + (w == "verbunden" ? WiFi.localIP().toString() : String("-")) + " | " + wifiSsid + " | " + host;
 }
 
-void hello() { Serial.printf("@lm LM-ESP32 %d %s\n", LM_VERSION, ESP.getChipModel()); }
+void hello() {
+  if (lcdAddr) Serial.printf("@lm LM-ESP32 %d %s lcd=0x%02X\n", LM_VERSION, ESP.getChipModel(), lcdAddr);
+  else Serial.printf("@lm LM-ESP32 %d %s lcd=-\n", LM_VERSION, ESP.getChipModel());
+}
 
 void setup() {
   Serial.begin(115200);
@@ -380,6 +497,7 @@ void setup() {
   String saved = prefs.getString("cfg", "");
   if (!saved.length() || !parseConfig(saved, next, n, err)) loadDefaults(next, n);
   apply(next, n);
+  lcdSetup();
   hello();
   WiFi.onEvent(wifiEvent);
   loadWifis();
@@ -398,6 +516,12 @@ void command(String cmd) {
   if (cmd == "@cfg") { Serial.println("@cfg " + currentConfig()); return; }
   if (cmd == "@off") { outputsOff(); Serial.println("@ok"); return; }
   if (cmd == "@net") { Serial.println(netStatus()); return; }
+  if (cmd == "@i2cscan") {
+    if (!wireOn) { Serial.println("@err I2C-Pins 21/22 sind als Ein-/Ausgang belegt"); return; }
+    for (int a = 0x08; a < 0x78; a++) if (i2cThere(a)) Serial.printf("@i2c 0x%02X\n", a);
+    Serial.println("@ok");
+    return;
+  }
   if (cmd == "@netoff") {
     mqttUrl = mqttBase = mqttTok = "";
     wCount = 0;
@@ -477,6 +601,7 @@ void command(String cmd) {
   if (cmd == "@default") {
     loadDefaults(next, n);
     apply(next, n);
+    lcdSetup();
     prefs.remove("cfg");
     Serial.println("@ok");
     return;
@@ -485,6 +610,7 @@ void command(String cmd) {
     String cfg = cmd.substring(5);
     if (!parseConfig(cfg, next, n, err)) { Serial.println("@err " + err); return; }
     apply(next, n);
+    lcdSetup();
     prefs.putString("cfg", cfg);
     Serial.println("@ok");
     return;
@@ -500,6 +626,8 @@ void handle(String cmd) {
   int eq = cmd.indexOf('=');
   if (eq < 0) return;
   String addr = cmd.substring(0, eq);
+  int row;
+  if (lcdKey(addr.c_str(), row)) { lcdLine(row, cmd.substring(eq + 1)); return; }
   setOutput(addr.c_str(), cmd.substring(eq + 1).toInt() != 0);
 }
 
@@ -517,6 +645,14 @@ void loop() {
   if (millis() - lastAll > 2000) { lastAll = millis(); sendAll(); }
   // MQTT: nach dem Verbinden und alle 5 s den ganzen Stand; Verbindung weg → Ausgänge aus
   if (offNow) { offNow = false; outputsOff(); }
+  for (int r = 0; r < LCD_ROWS; r++) {
+    if (!lcdNew[r]) continue;
+    portENTER_CRITICAL(&lcdMux);
+    String t = lcdIn[r];
+    lcdNew[r] = false;
+    portEXIT_CRITICAL(&lcdMux);
+    lcdLine(r, t);
+  }
   if (pubAll || (mqOn && millis() - lastPub > 5000)) { pubAll = false; lastPub = millis(); publishAll(); }
   wifiLoop();
   if (millis() - lastNet > 1000) {

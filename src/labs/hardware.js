@@ -54,6 +54,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   let popBody = null; // Inhalt des offenen Fensters (wird bei Änderungen neu gezeichnet)
   let lastFlow = null; // zuletzt erzeugter Gerätezugang (Token nur in dieser Sitzung sichtbar)
   let draft = null; // Pin-Belegung in Bearbeitung
+  let lcdUsed = false; // schon einmal etwas aufs Display geschickt
   let lastBoardMsg = 0; // zuletzt ein Eingang über MQTT (das Board meldet alle 5 s den Stand)
   const hwIsInputKey = (key) => /^[IE]/.test(key);
   let net = null; // WLAN/MQTT des ESP32 (Firmware 5): { wlan, mqtt, ip, ssid, host }
@@ -99,10 +100,11 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   function onLine(line) {
     logLine('←', line);
     if (line.startsWith('@lm ')) {
-      const [, , ver, model = ''] = line.split(/\s+/); // @lm LM-ESP32 2 ESP32-PICO-D4 (Version 1: ohne Modell)
+      const [, , ver, model = '', ...more] = line.split(/\s+/); // @lm LM-ESP32 7 ESP32-PICO-D4 lcd=0x27 (Version 1: ohne Modell)
       const v = Number(ver);
       const fresh = !firmware;
-      firmware = { version: Number.isFinite(v) ? v : 0, model };
+      const lcd = more.find((t) => t.startsWith('lcd='))?.slice(4) || '';
+      firmware = { version: Number.isFinite(v) ? v : 0, model, lcd: lcd === '-' ? '' : lcd };
       if (fresh) { void readBoard(); paint(); }
       return;
     }
@@ -250,10 +252,25 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   }
 
   let lastVars = null;
-  /** Ausgänge senden, wenn sie sich ändern (vars = null: Steuerung steht, alles aus). */
-  function outputs(vars) {
+  let lastLcd = null;
+  /**
+   * Ausgänge senden, wenn sie sich ändern (vars = null: Steuerung steht, alles aus).
+   * lcd: Zeilen für das LC-Display am Board (plantLcd) – als LCD0=Text über USB bzw. Thema <Bereich>/sps/LCD0.
+   */
+  function outputs(vars, lcd = lastLcd) {
     lastVars = vars;
+    lastLcd = vars ? lcd : null;
     if (!online() || (usb && !usbReady)) return;
+    const lines = lastLcd || (lcdUsed ? ['', ''] : []); // Steuerung steht: Display leeren
+    if (lastLcd) lcdUsed = true;
+    lines.forEach((t0, k) => {
+      const t = String(t0 ?? '').replace(/[\r\n]+/g, ' ').trimEnd();
+      const key = `LCD${k}`;
+      if (sent.get(key) === t) return;
+      sent.set(key, t);
+      if (usb) void usb.write(`${key}=${t}`);
+      else conn.publish(hwTopic(base, key), t);
+    });
     for (const x of io()) {
       if (!hwIsOutput(x) || !hwKey(x)) continue;
       const raw = vars ? vars[String(x.name ?? '').trim()] : 0;
@@ -386,7 +403,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   let noderedBox = null;
 
   function renderPanel() {
-    const status = busy || { online: usb ? `Verbunden über USB${firmware ? ` – Firmware LM-ESP32 ${firmware.version}${firmware.model ? ` (${firmware.model})` : ''}` : ' – keine Antwort der Firmware (eigener Sketch? sonst EN/RST-Taste am ESP32 drücken)'}` : `Verbunden über MQTT – Bereich ${base}/sps`, connecting: 'Verbinde …', error: `⚠️ ${stateText}`, offline: stateText || 'Nicht verbunden' }[state] || '';
+    const status = busy || { online: usb ? `Verbunden über USB${firmware ? ` – Firmware LM-ESP32 ${firmware.version}${firmware.model ? ` (${firmware.model})` : ''}${firmware.version >= 7 ? ` · LC-Display ${firmware.lcd ? `an ${firmware.lcd}` : 'nicht gefunden'}` : ' · LC-Display erst ab Firmware 7'}` : ' – keine Antwort der Firmware (eigener Sketch? sonst EN/RST-Taste am ESP32 drücken)'}` : `Verbunden über MQTT – Bereich ${base}/sps`, connecting: 'Verbinde …', error: `⚠️ ${stateText}`, offline: stateText || 'Nicht verbunden' }[state] || '';
     const linked = online() || state === 'connecting';
     const low = h('input', { type: 'checkbox' });
     try { low.checked = localStorage.getItem('lm-hw-low') === '1'; } catch (_) { /* ohne */ }

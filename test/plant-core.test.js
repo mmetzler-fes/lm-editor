@@ -350,3 +350,24 @@ test('Elektromagnet an der Kolbenplatte: hält bei 1, hebt mit an, lässt bei 0 
   assert.equal(w.bodies[0].mag, undefined);
   assert.ok(Math.abs(w.bodies[0].y - 7) < 0.05, `liegt wieder: ${w.bodies[0].y}`);
 });
+
+test('LC-Display: Platzhalter, Kürzen, Symbole, Umbenennen, Zeilen fürs Board', async () => {
+  const { lcdText, lcdNames, plantLcd, plantSymbols, plantRename, plantSvg, plantSize } = await import('../src/labs/plant-core.js');
+  const env = { iAnzahl: 12, rTemp: 23.456, xStoer: 1 };
+  assert.equal(lcdText('Besucher: {iAnzahl}', env), 'Besucher: 12    ');
+  assert.equal(lcdText('{iAnzahl:4} St.', env), '  12 St.        ');
+  assert.equal(lcdText('T={rTemp:5.1}°C', env), 'T= 23,5°C       ');
+  assert.equal(lcdText('{xStoer?Störung!:Betrieb}', env).trim(), 'Störung!');
+  assert.equal(lcdText('{xFehlt?ja:nein} {IANZAHL}', env).trim(), 'nein 12'); // fehlt: 0; Groß-/Kleinschreibung egal
+  assert.equal(lcdText('12345678901234567890', {}), '1234567890123456');
+  assert.equal(lcdText('abc', {}, 8), 'abc     ');
+  assert.deepEqual(lcdNames('A {iAnzahl:3} {xStoer?a:b} {iAnzahl}'), ['iAnzahl', 'xStoer']);
+  const p = { items: [{ id: 'l', type: 'lcd', x: 1, y: 1, lines: ['A {iAnzahl:3}', '{xStoer?S:B}'] }, { id: 'm', type: 'lcd', noHw: true, lines: ['x'] }] };
+  assert.deepEqual([...plantSymbols(p).keys()], ['iAnzahl', 'xStoer']);
+  plantRename(p, 'iAnzahl', 'iZaehler');
+  assert.equal(p.items[0].lines[0], 'A {iZaehler:3}');
+  assert.deepEqual(plantLcd(p, null, { iZaehler: 5 }).map((s) => s.trimEnd()), ['A   5', 'B']);
+  assert.equal(plantLcd({ items: [p.items[1]] }, null, {}), null); // nur am Bildschirm
+  assert.deepEqual(plantSize(p.items[0]), { w: 8.92, h: 2.76 });
+  assert.match(plantSvg(p, { vars: { iZaehler: 5 } }), />5</);
+});

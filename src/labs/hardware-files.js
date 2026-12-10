@@ -39,9 +39,19 @@ const comment = (s) => String(s ?? '').replace(/[\r\n*/]+/g, ' ').replace(/\s+/g
 
 // ---- Firmware LM-ESP32: Belegung im Board (über USB einstellbar), Zeilen „I0.0=1“ / „Q0.0=1“ ----
 
-export const FIRMWARE_VERSION = 8;
+export const FIRMWARE_VERSION = 9;
 export const BOARD_MAX = 32;
 const ADDR_RE = /^[IQEA]\d{1,3}\.[0-7]$/;
+// Wortadressen: Analogeingang (IW4 – Poti, 0 … 27648 wie bei der S7) bzw. PWM-Ausgang (QW4 – Helligkeit 0 … 27648)
+const WORD_RE = /^[IQEA]W\d{1,3}$/;
+/** Analogeingang bzw. PWM-Ausgang (Wortadresse) statt digitalem Signal? */
+export const isWordAddr = (a) => WORD_RE.test(String(a ?? ''));
+/** Art einer Zeile der Belegung: i/o digital, a analog ein, p PWM aus. */
+export const boardDir = (r) => (isWordAddr(r.addr) ? (r.input ? 'a' : 'p') : (r.input ? 'i' : 'o'));
+/** ADC1 des ESP32 (ADC2 geht nicht zusammen mit WLAN). */
+export const ADC_PINS = [32, 33, 34, 35, 36, 39];
+/** Vorgabe beider Boards: Poti an GPIO 34 als %IW4, PWM an GPIO 2 (LED, am Schulboard auch Licht des LC-Displays) als %QW4. */
+const ANALOG_DEFAULT = [{ addr: 'IW4', pin: 34, input: true, invert: false }, { addr: 'QW4', pin: 2, input: false, invert: false }];
 
 /**
  * Pins, die der ESP32 dafür hergibt: ohne Flash, USB-Seriell (1, 3) und die Boot-Pins 0 und 12.
@@ -63,6 +73,7 @@ export function defaultBoard({ lowActive, model = '' } = {}) {
   return [
     ...ins.map((pin, i) => ({ addr: `I0.${i}`, pin, input: true, invert: true })),
     ...outs.map((pin, i) => ({ addr: `Q0.${i}`, pin, input: false, invert: !!lowActive })),
+    ...ANALOG_DEFAULT.map((r) => ({ ...r })),
   ];
 }
 
@@ -74,6 +85,7 @@ export function boardFromTable(io = [], { lowActive = false } = {}) {
   return [
     ...ins.slice(0, IN_PINS.length).map((x, i) => ({ addr: key(x), pin: IN_PINS[i], input: true, invert: true, label: [x.name, x.desc].filter(Boolean).map(comment).join(' – ') })),
     ...outs.slice(0, OUT_PINS.length).map((x, i) => ({ addr: key(x), pin: OUT_PINS[i], input: false, invert: !!lowActive, label: [x.name, x.desc].filter(Boolean).map(comment).join(' – ') })),
+    ...ANALOG_DEFAULT.map((r) => ({ ...r })),
   ];
 }
 
@@ -86,8 +98,9 @@ export function boardErrors(list, model = '') {
   const pins = new Set();
   for (const r of list) {
     const a = String(r?.addr ?? '');
-    if (!ADDR_RE.test(a)) { errs.push(`Adresse „${a}“: so wie I0.0 oder Q1.7.`); continue; }
+    if (!ADDR_RE.test(a) && !WORD_RE.test(a)) { errs.push(`Adresse „${a}“: so wie I0.0, Q1.7 – oder IW4 (Analogeingang), QW4 (PWM).`); continue; }
     if (/^[IE]/.test(a) !== !!r.input) errs.push(`${a}: ${r.input ? 'Eingänge beginnen mit I' : 'Ausgänge beginnen mit Q'}.`);
+    if (WORD_RE.test(a) && r.input && !ADC_PINS.includes(r.pin)) errs.push(`${a}: Analogeingang nur an GPIO ${ADC_PINS.join(', ')} (ADC1).`);
     if (addrs.has(hwCanon(a))) errs.push(`${a} steht doppelt da.`);
     addrs.add(hwCanon(a));
     if (!boardPinOk(r.pin, !!r.input, model)) errs.push(`${a}: Pin ${r.pin} geht ${r.pin >= 34 && r.pin <= 39 ? 'nur für Eingänge' : isPico(model) && PICO_RESERVED.includes(r.pin) ? 'nicht (I²C des Boards)' : 'nicht (Boot-, Flash- oder USB-Pin bzw. gibt es nicht)'}.`);
@@ -98,12 +111,12 @@ export function boardErrors(list, model = '') {
 }
 
 /** Belegung als Zeile für die Firmware: „I0.0:4:i:1;Q0.0:16:o:0“. */
-export const formatBoard = (list) => list.map((r) => `${r.addr}:${r.pin}:${r.input ? 'i' : 'o'}:${r.invert ? 1 : 0}`).join(';');
+export const formatBoard = (list) => list.map((r) => `${r.addr}:${r.pin}:${boardDir(r)}:${r.invert ? 1 : 0}`).join(';');
 
 export function parseBoard(text) {
   return String(text ?? '').split(';').map((t) => t.trim()).filter(Boolean).map((t) => {
     const [addr, pin, dir, inv] = t.split(':');
-    return { addr, pin: Number(pin), input: dir === 'i', invert: inv === '1' };
+    return { addr, pin: Number(pin), input: dir === 'i' || dir === 'a', invert: inv === '1' };
   });
 }
 
@@ -114,7 +127,7 @@ export function parseBoard(text) {
  */
 export function esp32Firmware(board = null) {
   const list = board || defaultBoard();
-  const row = (r) => `  "${r.addr}:${r.pin}:${r.input ? 'i' : 'o'}:${r.invert ? 1 : 0};"${r.label ? `  // ${r.label}` : ''}`;
+  const row = (r) => `  "${r.addr}:${r.pin}:${boardDir(r)}:${r.invert ? 1 : 0};"${r.label ? `  // ${r.label}` : ''}`;
   const rows = list.map(row);
   const picoRows = defaultBoard({ model: 'PICO' }).map(row);
   return `// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version ${FIRMWARE_VERSION})
@@ -127,13 +140,16 @@ export function esp32Firmware(board = null) {
 // Zeilen über USB (115200 Baud):
 //   ESP32 → PC:  I0.0=1            Eingang geändert (alle 2 s der ganze Stand)
 //                IW64=23.5         Temperatur in °C vom LM75 am I²C-Bus (ab Version 8, jede Sekunde bei Änderung)
+//                IW4=13824         Analogeingang (ab Version 9): 0 … 27648 wie bei der S7, geglättet, bei Änderung
 //   PC → ESP32:  Q0.0=1            Ausgang schalten
+//                QW4=13824         PWM-Ausgang (ab Version 9): 0 … 27648 = 0 … 100 % (1 kHz, 10 Bit)
 //                LCD0=Besucher: 5  Zeile 1 (LCD0) bzw. 2 (LCD1) des LC-Displays (ab Version 7; ä ö ü ß ° µ gehen)
 //                ?                 alle Eingänge melden
 //                @hello            Kennung: @lm LM-ESP32 <Version> <Chip, z. B. ESP32-D0WD-V3 oder ESP32-PICO-D4> lcd=<0x27 oder -> temp=<0x48 oder ->
 //                @i2cscan          Geräte am I²C-Bus (SDA 21, SCL 22): Zeilen „@i2c 0x27“, dann @ok
 //                @cfg              Belegung zeigen
-//                @cfg I0.0:4:i:1;… Belegung setzen und im Board speichern (Adresse:Pin:i/o:invertiert)
+//                @cfg I0.0:4:i:1;… Belegung setzen und im Board speichern (Adresse:Pin:Art:invertiert) –
+//                                  Art i/o digital, a Analogeingang (IW…, nur GPIO 32–36, 39), p PWM-Ausgang (QW…)
 //                @default          zurück zur Vorgabe unten (beim ESP32-PICO-D4 die PICO-Vorgabe, falls nötig)
 //                @off              alle Ausgänge aus
 //                @wifi Name<Tab>Passwort          WLAN dazu (bis 5) und gleich damit verbinden – das Board nimmt
@@ -178,7 +194,7 @@ const char* DEFAULTS_PICO =
 ${picoRows.join('\n')}
   "";
 
-struct Signal { char addr[8]; int pin; bool input; bool invert; int last; };
+struct Signal { char addr[8]; int pin; bool input; bool invert; int last; char kind; float avg; unsigned long t; }; // kind: i o a p
 Signal sig[MAX_SIG];
 int count = 0;
 Preferences prefs;
@@ -339,8 +355,11 @@ bool parseConfig(const String &cfg, Signal *out, int &n, String &err) {
     String addr = item.substring(0, a), pinText = item.substring(a + 1, b), dir = item.substring(b + 1, c);
     for (unsigned int k = 0; k < pinText.length(); k++) if (!isDigit(pinText[k])) { err = "Pin: " + item; return false; }
     int pin = pinText.toInt();
-    if (dir != "i" && dir != "o") { err = "i oder o: " + item; return false; }
-    bool input = dir == "i";
+    if (dir != "i" && dir != "o" && dir != "a" && dir != "p") { err = "i, o, a oder p: " + item; return false; }
+    bool input = dir == "i" || dir == "a";
+    bool word = addr.length() > 1 && addr[1] == 'W';
+    if (word != (dir == "a" || dir == "p")) { err = "IW/QW nur mit a bzw. p: " + item; return false; }
+    if (dir == "a" && !(pin >= 32 && pin <= 36) && pin != 39) { err = "Analog nur an GPIO 32-36, 39: " + item; return false; }
     if (!pinOk(pin, input)) { err = "Pin " + pinText + " geht nicht fuer " + addr; return false; }
     for (int k = 0; k < n; k++) {
       if (out[k].pin == pin) { err = "Pin doppelt: " + pinText; return false; }
@@ -351,6 +370,9 @@ bool parseConfig(const String &cfg, Signal *out, int &n, String &err) {
     out[n].input = input;
     out[n].invert = item.substring(c + 1).toInt() != 0;
     out[n].last = -1;
+    out[n].kind = dir[0];
+    out[n].avg = -1;
+    out[n].t = 0;
     n++;
   }
   return true;
@@ -360,7 +382,7 @@ String currentConfig() {
   String s;
   for (int i = 0; i < count; i++) {
     if (i) s += ';';
-    s += String(sig[i].addr) + ':' + sig[i].pin + ':' + (sig[i].input ? 'i' : 'o') + ':' + (sig[i].invert ? 1 : 0);
+    s += String(sig[i].addr) + ':' + sig[i].pin + ':' + sig[i].kind + ':' + (sig[i].invert ? 1 : 0);
   }
   return s;
 }
@@ -372,21 +394,37 @@ bool sameAddr(const char *a, const char *b) {
   return x == y && strcmp(a + 1, b + 1) == 0;
 }
 
-void setOutput(const char *addr, bool on) {
-  for (int i = 0; i < count; i++) if (!sig[i].input && sameAddr(addr, sig[i].addr)) digitalWrite(sig[i].pin, (on != sig[i].invert) ? HIGH : LOW);
+// PWM: 0 … 27648 → Tastverhältnis 0 … 1023 (10 Bit); invertiert: LED gegen 3,3 V
+void pwmWrite(Signal &s, long v) {
+  long d = constrain(v, 0L, 27648L) * 1023L / 27648L;
+  ledcWrite(s.pin, s.invert ? 1023 - d : d);
+}
+
+void setOutput(const char *addr, long v) {
+  for (int i = 0; i < count; i++) {
+    if (sig[i].input || !sameAddr(addr, sig[i].addr)) continue;
+    if (sig[i].kind == 'p') pwmWrite(sig[i], v);
+    else digitalWrite(sig[i].pin, ((v != 0) != sig[i].invert) ? HIGH : LOW);
+  }
 }
 
 void outputsOff() {
-  for (int i = 0; i < count; i++) if (!sig[i].input) digitalWrite(sig[i].pin, sig[i].invert ? HIGH : LOW);
+  for (int i = 0; i < count; i++) {
+    if (sig[i].input) continue;
+    if (sig[i].kind == 'p') pwmWrite(sig[i], 0);
+    else digitalWrite(sig[i].pin, sig[i].invert ? HIGH : LOW);
+  }
 }
 
 void apply(Signal *next, int n) {
   outputsOff();
-  for (int i = 0; i < count; i++) pinMode(sig[i].pin, INPUT); // alte Belegung freigeben
+  for (int i = 0; i < count; i++) { if (sig[i].kind == 'p') ledcDetach(sig[i].pin); pinMode(sig[i].pin, INPUT); } // alte Belegung freigeben
   for (int i = 0; i < n; i++) sig[i] = next[i];
   count = n;
   for (int i = 0; i < count; i++) {
-    if (sig[i].input) pinMode(sig[i].pin, sig[i].pin >= 34 ? INPUT : INPUT_PULLUP);
+    if (sig[i].kind == 'a') pinMode(sig[i].pin, INPUT); // analogRead: 0 … 3,3 V
+    else if (sig[i].kind == 'p') { ledcAttach(sig[i].pin, 1000, 10); pwmWrite(sig[i], 0); }
+    else if (sig[i].input) pinMode(sig[i].pin, sig[i].pin >= 34 ? INPUT : INPUT_PULLUP);
     else {
       // aus – vor und nach pinMode: pinMode setzt den Pegel bei manchen Pins zurück (Core 3.x, z. B. GPIO 13/15/32/33)
       digitalWrite(sig[i].pin, sig[i].invert ? HIGH : LOW);
@@ -401,10 +439,17 @@ int readInput(Signal &s) {
   return s.invert ? 1 - v : v;
 }
 
+// Analogeingang: geglättet, 0 … 27648
+int analogValue(Signal &s) {
+  int v = s.avg < 0 ? 0 : (int)lround(s.avg * 27648.0 / 4095.0);
+  return v < 70 ? 0 : v > 27578 ? 27648 : v; // Enden sicher erreichen
+}
+int inputValue(Signal &s) { return s.kind == 'a' ? analogValue(s) : readInput(s); }
+
 void sendAll() {
   for (int i = 0; i < count; i++) {
     if (!sig[i].input) continue;
-    Serial.printf("%s=%d\\n", sig[i].addr, readInput(sig[i]));
+    Serial.printf("%s=%d\\n", sig[i].addr, inputValue(sig[i]));
   }
   if (tempAddr && tempLast > -100) Serial.println("IW64=" + tempText());
 }
@@ -418,7 +463,8 @@ void loadDefaults(Signal *next, int &n) {
 void publish(const char *addr, int v) {
   if (!mq || !mqOn) return;
   String t = mqttBase + "/sps/" + addr;
-  esp_mqtt_client_publish(mq, t.c_str(), v ? "1" : "0", 1, 0, 0);
+  String p = String(v);
+  esp_mqtt_client_publish(mq, t.c_str(), p.c_str(), 0, 0, 0);
 }
 
 void publishText(const char *addr, const String &v) {
@@ -428,7 +474,7 @@ void publishText(const char *addr, const String &v) {
 }
 
 void publishAll() {
-  for (int i = 0; i < count; i++) if (sig[i].input) publish(sig[i].addr, readInput(sig[i]));
+  for (int i = 0; i < count; i++) if (sig[i].input) publish(sig[i].addr, inputValue(sig[i]));
   if (tempAddr && tempLast > -100) publishText("IW64", tempText());
 }
 
@@ -474,7 +520,7 @@ void mqttEvent(void *arg, esp_event_base_t base, int32_t id, void *data) {
     val[ev->data_len] = 0;
     const char *key = strrchr(topic, '/');
     if (!key || (key[1] != 'Q' && key[1] != 'A')) return;
-    setOutput(key + 1, atoi(val) != 0);
+    setOutput(key + 1, atol(val));
   }
 }
 
@@ -748,13 +794,30 @@ void handle(String cmd) {
   String addr = cmd.substring(0, eq);
   int row;
   if (lcdKey(addr.c_str(), row)) { lcdLine(row, cmd.substring(eq + 1)); return; }
-  setOutput(addr.c_str(), cmd.substring(eq + 1).toInt() != 0);
+  setOutput(addr.c_str(), cmd.substring(eq + 1).toInt());
 }
 
 void loop() {
   // Eingänge: bei Änderung melden (einfach entprellt), alle 2 s den ganzen Stand
   for (int i = 0; i < count; i++) {
     if (!sig[i].input) continue;
+    if (sig[i].kind == 'a') {
+      // alle 20 ms messen und glätten; melden bei Änderung um mehr als 0,5 % (höchstens 10× je Sekunde) und an den Enden
+      if (millis() - sig[i].t < 20) continue;
+      int raw = analogRead(sig[i].pin);
+      sig[i].avg = sig[i].avg < 0 ? raw : sig[i].avg * 0.8 + raw * 0.2;
+      int v = analogValue(sig[i]);
+      static unsigned long lastA[MAX_SIG];
+      bool edge = (v == 0 || v == 27648) && v != sig[i].last;
+      if ((abs(v - sig[i].last) > 138 || edge || sig[i].last < 0) && millis() - lastA[i] >= 100) {
+        lastA[i] = millis();
+        sig[i].last = v;
+        Serial.printf("%s=%d\\n", sig[i].addr, v);
+        publish(sig[i].addr, v);
+      }
+      sig[i].t = millis();
+      continue;
+    }
     int v = readInput(sig[i]);
     if (v != sig[i].last) {
       sig[i].last = v;

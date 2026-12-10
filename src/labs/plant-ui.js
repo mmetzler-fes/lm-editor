@@ -6,7 +6,7 @@
 
 import { folderOptions } from './plant-library.js';
 import { mountPlantLibrary, plantStore, builtinEntries, pickPlcFiles, plcEntry, readAs, loadImg, toPng } from './plant-library-ui.js';
-import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize, lcdDims, lcdNames } from './plant-core.js';
+import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize, lcdDims, lcdNames, plantSetPoti, ANALOG_MAX } from './plant-core.js';
 import { spsWalk, spsIsStep, spsInsertIo, spsNextAddr } from './lab-core.js';
 import { h, field, svgPoint, zoomScrollOffset } from './labs.js';
 
@@ -21,6 +21,7 @@ const PALETTE = [
   ['destroyer', '⊗ Vernichter', 'Werkstücke verschwinden hier (Behälter, Ende der Anlage)'],
   ['gate', '⇤ Tor', 'Schiebetor mit Motor (auf/zu), Endlagen und Druckleiste'],
   ['tank', '🛢 Behälter', 'Behälter mit Zuläufen, Ablass, Heizung, Rührwerk, Füllstandsmeldern und Füllstand als Analogwert'],
+  ['poti', '🎚 Poti', 'Poti / Schieberegler: Analogwert 0 … 27648 (wie %IW4) – im Lauf ziehen; mit 🔌 Hardware das echte Poti am Board'],
   ['lcd', '📟 LCD', 'LC-Display 16 × 2 wie am ESP32-Board: Text mit Werten aus der Steuerung, z. B. Besucher: {iAnzahl}'],
   ['image', '🖼 Bild', 'Bild (.svg, .png, .bmp, .jpg) als festes Teil, Fläche oder Werkzeug – z. B. aus PLC-Lab'],
 ];
@@ -66,6 +67,7 @@ const NEW = {
   creator: () => ({ out: '', every: 0, object: { w: 1.5, h: 1.5, material: 'plastic' } }),
   destroyer: () => ({ w: 2, h: 2 }),
   tank: () => ({ w: 11, h: 14, in1: '', in2: '', drain: '', heat: '', stir: '', empty: '', mid: '', full: '', temp: '', level: '', levelMax: 27648, rate: 0.05, drainRate: 0.1 }),
+  poti: () => ({ w: 5, in: '', value: 0 }),
   lcd: () => ({ cols: 16, rows: 2, lines: ['Hallo!', ''], color: 'green' }),
   gate: () => ({ w: 6, h: 3, travel: 5, speed: 2, open: '', close: '', isOpen: '', isClosed: '', bar: '' }),
 };
@@ -481,6 +483,8 @@ export function mountPlant(host, ctx) {
         break;
       case 'lamp':
         rows.push(row('Ausgang', pick(it.out, ['out', 'mem'], set(it, 'out'))),
+          h('label', { class: 'lab-check', title: 'Helligkeit aus dem Wert des Ausgangs: 0 … 27648 = 0 … 100 % (z. B. PWM %QW4)' },
+            h('input', { type: 'checkbox', checked: !!it.dim, onchange: (ev) => set(it, 'dim')(ev.target.checked || '') }), ' dimmbar (Analogwert, z. B. PWM %QW4)'),
           row('Farbe', h('select', { onchange: (ev) => set(it, 'color')(ev.target.value) }, ...[['yellow', 'gelb'], ['red', 'rot'], ['green', 'grün'], ['blue', 'blau'], ['white', 'weiß']].map(([k, l]) => h('option', { value: k, selected: it.color === k }, l)))),
           row('Beschriftung', field(it.label ?? '', set(it, 'label'), { size: 10 })));
         break;
@@ -568,6 +572,13 @@ export function mountPlant(host, ctx) {
         break;
       case 'destroyer':
         rows.push(sizeRow());
+        break;
+      case 'poti':
+        rows.push(row('Eingang', pick(it.in, ['in'], set(it, 'in'))),
+          row('Start', numF(Math.round((it.value ?? 0) * 100 / ANALOG_MAX), (v) => set(it, 'value')(Math.round(Math.max(0, Math.min(100, v)) * ANALOG_MAX / 100))), ' %'),
+          row('Länge', numF(it.w ?? 5, (v) => set(it, 'w')(Math.max(2, v)))),
+          row('Beschriftung', field(it.label ?? '', set(it, 'label'), { size: 12 })),
+          h('div', { class: 'lab-hint', text: 'Liefert 0 … 27648 (= 100 %, wie eine S7-Analogbaugruppe) – Eingang z. B. %IW4. Im Lauf am Regler ziehen; mit 🔌 Hardware gilt das Poti am Board (GPIO 34).' }));
         break;
       case 'lcd': {
         const [cols, nrows] = lcdDims(it);
@@ -874,6 +885,26 @@ export function mountPlant(host, ctx) {
       }
     }
     if (!ctx.running() && !canEdit() && e.target.closest?.('[data-pcreate]')) { tell(e, 'Werkstück einlegen geht, wenn die Steuerung läuft (▶ Start).'); return; }
+    // Poti: im Lauf ziehen
+    const pot = !canEdit() && e.button !== 2 ? e.target.closest?.('[data-ppoti]') : null;
+    if (pot) {
+      if (!ctx.running() || !world) { tell(e, 'Das Poti stellst du im Lauf (▶ Start).'); return; }
+      const it = (plant().items || []).find((x) => x.id === pot.dataset.ppoti);
+      if (!it) return;
+      e.preventDefault();
+      const setFrom = (ev) => {
+        const [px] = svgPoint(svgEl, ev);
+        const { w } = plantSize(it);
+        plantSetPoti(world, it.id, ((px - (it.x || 0) - 0.5) / Math.max(0.5, w - 1)) * ANALOG_MAX);
+        render();
+      };
+      setFrom(e);
+      const up = () => { window.removeEventListener('pointermove', setFrom); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
+      window.addEventListener('pointermove', setFrom);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+      return;
+    }
     const btn = e.target.closest?.('[data-pbtn]');
     if (btn && !canEdit()) {
       if (e.button === 2) return; // Rechtsklick: kein Tastendruck

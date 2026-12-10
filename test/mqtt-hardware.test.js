@@ -68,10 +68,10 @@ test('Hardware: ESP32-Sketch nach der Zuordnungstabelle', () => {
 test('Hardware: Belegung des Boards – Vorgabe, Zeile hin und zurück, Fehler', async () => {
   const { defaultBoard, formatBoard, parseBoard, boardErrors, boardPinOk, esp32Firmware, FIRMWARE_VERSION } = await import('../src/labs/hardware-files.js');
   const d = defaultBoard();
-  assert.equal(d.length, 16);
+  assert.equal(d.length, 18); // 8 Eingänge, 8 Ausgänge, Poti IW4 (GPIO 34), PWM QW4 (GPIO 2)
   assert.deepEqual(boardErrors(d), []);
   assert.deepEqual(parseBoard(formatBoard(d)), d);
-  assert.ok(defaultBoard({ lowActive: true }).filter((r) => !r.input).every((r) => r.invert));
+  assert.ok(defaultBoard({ lowActive: true }).filter((r) => !r.input && !/W/.test(r.addr)).every((r) => r.invert));
   assert.ok(!boardPinOk(6, true) && !boardPinOk(0, false) && !boardPinOk(1, false) && !boardPinOk(12, true));
   assert.ok(boardPinOk(34, true) && !boardPinOk(34, false) && boardPinOk(2, false));
   assert.equal(boardErrors([{ addr: 'I0.0', pin: 4, input: true }, { addr: 'Q0.0', pin: 4, input: false }]).length, 1);
@@ -118,7 +118,7 @@ test('ESP32-PICO-D4: 9/10 frei, 16/17 Flash; eigene Vorgabe', async () => {
   assert.ok(!boardPinOk(9, false) && boardPinOk(16, false));
   assert.ok(boardPinOk(9, false, 'ESP32-PICO-D4') && boardPinOk(10, false, 'ESP32-PICO-D4') && !boardPinOk(16, false, 'ESP32-PICO-D4') && !boardPinOk(17, true, 'ESP32-PICO-D4'));
   const d = defaultBoard({ model: 'ESP32-PICO-D4' });
-  assert.deepEqual(d.filter((r) => !r.input).map((r) => r.pin), [9, 10, 14, 4, 33, 15, 13, 32]);
+  assert.deepEqual(d.filter((r) => !r.input && !/W/.test(r.addr)).map((r) => r.pin), [9, 10, 14, 4, 33, 15, 13, 32]);
   assert.deepEqual(boardErrors(d, 'ESP32-PICO-D4'), []);
   assert.equal(d.find((r) => r.addr === 'I0.7').pin, 39);
   assert.ok(!boardPinOk(21, true, 'ESP32-PICO-D4') && boardPinOk(21, true));
@@ -126,7 +126,7 @@ test('ESP32-PICO-D4: 9/10 frei, 16/17 Flash; eigene Vorgabe', async () => {
   const ino = esp32Firmware();
   assert.match(ino, /DEFAULTS_PICO =\n {2}"I0\.0:5:i:1;"/);
   assert.match(ino, /"Q0\.0:9:o:1;"/);
-  assert.ok(d.filter((r) => !r.input).every((r) => r.invert), 'PICO: LEDs low-aktiv');
+  assert.ok(d.filter((r) => !r.input && !/W/.test(r.addr)).every((r) => r.invert), 'PICO: LEDs low-aktiv');
 });
 
 test('Firmware 7/8: LC-Display + LM75 über LCD0=… und MQTT, Node-RED reicht LCD-Zeilen weiter', async () => {
@@ -143,4 +143,17 @@ test('Firmware 7/8: LC-Display + LM75 über LCD0=… und MQTT, Node-RED reicht L
   const f = new Function('msg', toSer.func);
   assert.equal(f({ topic: 'b/sps/LCD1', payload: 'Hallo\nWelt' }).payload, 'LCD1=Hallo Welt');
   assert.equal(f({ topic: 'b/sps/Q0.1', payload: '1' }).payload, 'Q0.1=1');
+});
+
+test('Firmware 9: Analogeingang (a) und PWM-Ausgang (p) in der Belegung', async () => {
+  const { defaultBoard, formatBoard, parseBoard, boardErrors, boardDir, esp32Firmware } = await import('../src/labs/hardware-files.js');
+  const d = defaultBoard({ model: 'ESP32-PICO-D4' });
+  assert.match(formatBoard(d), /IW4:34:a:0;QW4:2:p:0$/);
+  assert.deepEqual(parseBoard(formatBoard(d)), d);
+  assert.equal(boardDir({ addr: 'IW4', input: true }), 'a');
+  assert.equal(boardDir({ addr: 'QW4', input: false }), 'p');
+  assert.ok(boardErrors([{ addr: 'IW4', pin: 25, input: true }]).some((e) => /ADC1/.test(e))); // ADC2 nicht mit WLAN
+  assert.deepEqual(boardErrors([{ addr: 'IW4', pin: 35, input: true }, { addr: 'QW4', pin: 2, input: false }]), []);
+  const fw = esp32Firmware();
+  for (const t of ['ledcAttach(sig[i].pin, 1000, 10)', 'analogRead(sig[i].pin)', 'pwmWrite(', 'atol(val)', '"IW4:34:a:0;"', '"QW4:2:p:0;"']) assert.ok(fw.includes(t), t);
 });

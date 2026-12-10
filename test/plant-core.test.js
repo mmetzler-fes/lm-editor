@@ -371,3 +371,24 @@ test('LC-Display: Platzhalter, Kürzen, Symbole, Umbenennen, Zeilen fürs Board'
   assert.deepEqual(plantSize(p.items[0]), { w: 8.92, h: 2.76 });
   assert.match(plantSvg(p, { vars: { iZaehler: 5 } }), />5</);
 });
+
+test('Poti liefert einen Analogwert, Lampe dimmbar, LCD in Prozent', async () => {
+  const { plantInit, plantInputs, plantInputNames, plantAnalogNames, plantSetPoti, plantSvg, plantSymbols, lcdText } = await import('../src/labs/plant-core.js');
+  const p = { w: 20, h: 6, items: [{ id: 'p', type: 'poti', x: 1, y: 1, in: 'iwPoti', value: 13824 }, { id: 'l', type: 'lamp', x: 8, y: 1, out: 'qwLampe', dim: true, color: 'yellow' }] };
+  const w = plantInit(p);
+  assert.equal(plantInputs(p, w).iwPoti, 13824);
+  assert.ok(plantInputNames(p).has('iwPoti') && plantAnalogNames(p).has('iwPoti'));
+  plantSetPoti(w, 'p', 99999);
+  assert.equal(plantInputs(p, w).iwPoti, 27648);
+  assert.equal(plantSymbols(p).get('iwPoti').kind, 'in');
+  const off = plantSvg(p, { world: w, vars: { qwLampe: 0 } });
+  const half = plantSvg(p, { world: w, vars: { qwLampe: 13824 } });
+  const full = plantSvg(p, { world: w, vars: { qwLampe: 27648 } });
+  const bulb = (svg) => /r="0\.55" fill="(#[0-9a-f]{6})"/.exec(svg)[1];
+  assert.equal(bulb(off), '#cbd5e1');
+  assert.equal(bulb(full), '#facc15');
+  assert.ok(![bulb(off), bulb(full)].includes(bulb(half)));
+  assert.match(plantSvg(p, { world: w, vars: { iwPoti: 6912 } }), /iwPoti: 25 %/); // Wert der Steuerung (z. B. echtes Poti)
+  assert.equal(lcdText('{x:3%} %', { x: 13824 }).trimEnd(), ' 50 %');
+  assert.equal(lcdText('{x:5.1%}', { x: 1000 }).trimEnd(), '  3,6');
+});

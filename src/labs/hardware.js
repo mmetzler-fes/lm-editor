@@ -9,7 +9,7 @@ import { h } from './labs.js';
 import { connectMqtt } from './mqtt-client.js';
 import {
   hwKey, hwCanon, hwIsInput, hwIsOutput, hwTopic, hwValue, esp32Sketch, nodeRedFlow,
-  defaultBoard, boardFromTable, boardErrors, formatBoard, parseBoard, boardPinOk, FIRMWARE_VERSION, BOARD_MAX,
+  defaultBoard, boardFromTable, boardErrors, formatBoard, parseBoard, boardPinOk, FIRMWARE_VERSION, BOARD_MAX, boardDir, isWordAddr, ADC_PINS,
 } from './hardware-files.js';
 import { serialSupported, pickPort, openLine, flashFirmware } from './esp-usb.js';
 import { plantLcd } from './plant-core.js';
@@ -335,12 +335,12 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
     const errs = boardErrors(draft, model);
     const changed = formatBoard(draft) !== formatBoard(board);
     const used = new Set(draft.map((r) => hwCanon(r.addr)));
-    const missing = io().map(hwKey).filter((k, i) => /^[IQEA]\d+\.[0-7]$/.test(k) && (hwIsInput(io()[i]) || hwIsOutput(io()[i])) && !used.has(hwCanon(k)));
+    const missing = io().map(hwKey).filter((k, i) => (/^[IQEA]\d+\.[0-7]$/.test(k) || (isWordAddr(k) && k !== 'IW64' && k !== 'EW64')) && (hwIsInput(io()[i]) || hwIsOutput(io()[i])) && !used.has(hwCanon(k)));
     const rerender = () => paint();
     const rows = draft.map((r, i) => h('tr', {},
       h('td', {}, h('input', { class: 'lab-input', value: r.addr, size: 5, oninput: (e) => { r.addr = e.target.value.trim().toUpperCase(); r.input = /^[IE]/.test(r.addr); }, onchange: rerender })),
       h('td', {}, h('input', { class: 'lab-input', type: 'number', min: 2, max: 39, value: r.pin, style: 'width:4em', onchange: (e) => { r.pin = Number(e.target.value); rerender(); } })),
-      h('td', { text: r.input ? 'Eingang' : 'Ausgang' }),
+      h('td', { text: { i: 'Eingang', o: 'Ausgang', a: 'Analog ein', p: 'PWM aus' }[boardDir(r)] }),
       h('td', {}, h('label', { title: r.input ? 'Gedrückt = LOW (Taster gegen GND, Pull-up)' : 'Leuchtet bei LOW (LED gegen 3,3 V)' },
         h('input', { type: 'checkbox', checked: !!r.invert, onchange: (e) => { r.invert = e.target.checked; rerender(); } }), ' LOW = 1')),
       h('td', {}, h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Zeile löschen', onclick: () => { draft.splice(i, 1); rerender(); } }, '✕'))));
@@ -355,16 +355,16 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
         missing.length ? h('button', { type: 'button', class: 'lab-btn', title: 'Fehlende Adressen der Zuordnungstabelle mit freien Pins ergänzen', onclick: () => {
           for (const k of missing) {
             const input = /^[IE]/.test(k);
-            const pin = free(input);
+            const pin = isWordAddr(k) && input ? ADC_PINS.find((p) => !draft.some((r) => r.pin === p)) : free(input);
             if (pin === undefined || draft.length >= BOARD_MAX) break;
-            draft.push({ addr: k, pin, input, invert: input || draft.some((r) => !r.input && r.invert) });
+            draft.push({ addr: k, pin, input, invert: !isWordAddr(k) && (input || draft.some((r) => !r.input && r.invert)) });
           }
           rerender();
         } }, '+ aus Zuordnungstabelle') : null,
-        h('button', { type: 'button', class: 'lab-btn', title: `Vorgabe ${model || 'ESP32'}: ${(() => { const d = defaultBoard({ model }); return `I0.0–I0.7 an GPIO ${d.filter((r) => r.input).map((r) => r.pin).join(', ')}; Q0.0–Q0.7 an ${d.filter((r) => !r.input).map((r) => r.pin).join(', ')}`; })()}`, onclick: () => { draft = defaultBoard({ lowActive: draft.some((r) => !r.input && r.invert), model }); rerender(); } }, 'Vorgabe'),
+        h('button', { type: 'button', class: 'lab-btn', title: `Vorgabe ${model || 'ESP32'}: ${(() => { const d = defaultBoard({ model }); const dig = d.filter((r) => !isWordAddr(r.addr)); return `I0.0–I0.7 an GPIO ${dig.filter((r) => r.input).map((r) => r.pin).join(', ')}; Q0.0–Q0.7 an ${dig.filter((r) => !r.input).map((r) => r.pin).join(', ')}; Poti IW4 an 34, PWM QW4 an 2`; })()}`, onclick: () => { draft = defaultBoard({ lowActive: draft.some((r) => !r.input && r.invert), model }); rerender(); } }, 'Vorgabe'),
         h('button', { type: 'button', class: 'lab-btn', title: 'Alle Ausgänge leuchten bei LOW (LED gegen 3,3 V, z. B. Carrier Board von AS-Elektronik) – bzw. wieder bei HIGH', onclick: () => {
           const low = !draft.filter((r) => !r.input).every((r) => r.invert);
-          for (const r of draft) if (!r.input) r.invert = low;
+          for (const r of draft) if (!r.input && !isWordAddr(r.addr)) r.invert = low;
           rerender();
         } }, 'Ausgänge LOW/HIGH')),
       h('div', { class: 'lab-row' },

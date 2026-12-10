@@ -893,14 +893,19 @@ export function mountPlant(host, ctx) {
       const it = (plant().items || []).find((x) => x.id === pot.dataset.ppoti);
       if (!it) return;
       e.preventDefault();
+      const w0 = world;
+      w0.potiDrag = it.id; // beim Ziehen zeigt der Regler sofort die eigene Stellung (nicht erst nach dem nächsten Zyklus)
       const setFrom = (ev) => {
-        const [px] = svgPoint(svgEl, ev);
+        const cur = stage.querySelector('svg'); // render() ersetzt das Bild – immer das aktuelle nehmen
+        if (!cur) return;
+        ev.preventDefault?.();
+        const [px] = svgPoint(cur, ev);
         const { w } = plantSize(it);
-        plantSetPoti(world, it.id, (px - (it.x || 0) - 0.5) / Math.max(0.5, w - 1), potiMax(it));
+        plantSetPoti(w0, it.id, (px - (it.x || 0) - 0.5) / Math.max(0.5, w - 1), potiMax(it));
         render();
       };
       setFrom(e);
-      const up = () => { window.removeEventListener('pointermove', setFrom); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
+      const up = () => { delete w0.potiDrag; window.removeEventListener('pointermove', setFrom); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); render(); };
       window.addEventListener('pointermove', setFrom);
       window.addEventListener('pointerup', up);
       window.addEventListener('pointercancel', up);

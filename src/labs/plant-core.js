@@ -1366,7 +1366,8 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         // Wert: was die Steuerung sieht (mit 🔌 Hardware das echte Poti), sonst die eigene Stellung
         const n = String(it.in ?? '').trim();
         const max = potiMax(it);
-        const v = Math.max(0, Math.min(max, n && n in env && typeof env[n] === 'number' ? env[n] : potiValue(it, world)));
+        const own = !n || world?.potiDrag === it.id || !(n in env) || typeof env[n] !== 'number';
+        const v = Math.max(0, Math.min(max, own ? potiValue(it, world) : env[n]));
         const f = v / max;
         const x0 = x + 0.5;
         const x1 = x + w - 0.5;
@@ -1377,7 +1378,7 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         g += `<circle cx="${r3(x0 + (x1 - x0) * f)}" cy="${r3(cy)}" r="0.32" fill="#ffffff" stroke="#1d4ed8" stroke-width="0.08"/>`;
         const shown = it.unit ? `${String(Math.round(v * 10) / 10).replace('.', ',')} ${it.unit}` : `${Math.round(f * 100)} %`;
         g += txt(x, y + 0.05, `${it.label || n || 'Poti'}: ${shown}`, 0.34, '#334155', 'start');
-        g = `<g data-ppoti="${esc(it.id)}" style="cursor:ew-resize">${g}</g>`;
+        g = `<g data-ppoti="${esc(it.id)}" style="cursor:ew-resize;touch-action:none">${g}</g>`;
         break;
       }
       case 'tank':

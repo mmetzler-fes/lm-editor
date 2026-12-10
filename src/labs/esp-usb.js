@@ -3,13 +3,18 @@
 
 export const serialSupported = () => typeof navigator !== 'undefined' && !!navigator.serial && typeof navigator.serial.requestPort === 'function';
 
-/** Anschluss wählen: schon freigegebener (genau einer) – sonst fragt der Browser. */
+// USB-Seriell-Chips auf ESP32-Boards: Silicon Labs CP210x, WCH CH340/CH9102, FTDI, Espressif (USB nativ).
+// Eingebaute Schnittstellen (ttyS*/COM1) haben keine USB-Kennung und werden so ausgeblendet.
+export const USB_SERIAL_VENDORS = [0x10c4, 0x1a86, 0x0403, 0x303a];
+const isUsbSerial = (port) => USB_SERIAL_VENDORS.includes(port.getInfo?.().usbVendorId);
+
+/** Anschluss wählen: schon freigegebener ESP32-Adapter (genau einer) – sonst fragt der Browser (nur USB-Adapter). */
 export async function pickPort({ ask = true } = {}) {
   if (!ask) {
-    const known = await navigator.serial.getPorts();
+    const known = (await navigator.serial.getPorts()).filter(isUsbSerial);
     if (known.length === 1) return known[0];
   }
-  return navigator.serial.requestPort();
+  return navigator.serial.requestPort({ filters: USB_SERIAL_VENDORS.map((usbVendorId) => ({ usbVendorId })) });
 }
 
 /**

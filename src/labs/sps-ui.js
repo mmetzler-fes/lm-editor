@@ -259,9 +259,14 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const hmi = io().filter((x) => x.kind === 'mem' && x.hmi && x.name).map((x) => [String(x.name).trim(), pressed[x.id] ? 1 : 0]);
     return Object.fromEntries([...hmi, ...io().filter((x) => x.kind === 'in' && x.name).map((x) => {
       const n = String(x.name).trim();
-      // Echte Hardware (🔌): der elektrische Zustand des Eingangs, wie ihn der ESP32 meldet.
+      // Echte Hardware (🔌): der elektrische Zustand des Eingangs, wie ihn der ESP32 meldet – betätigt hat er Vorrang;
+      // in Ruhe (Schließer 0, Öffner 1) wirken Taster am Bildschirm und Anlage weiter.
       const fromHw = hw.value(x);
-      if (fromHw !== undefined) return [n, analog.has(n) ? fromHw : fromHw ? 1 : 0];
+      if (fromHw !== undefined) {
+        if (analog.has(n)) return [n, fromHw];
+        const hwSig = fromHw ? 1 : 0;
+        if (hwSig !== (x.contact === 'NC' ? 1 : 0)) return [n, hwSig];
+      }
       if (analog.has(n)) return [n, Number(fromPlant[n]) || 0]; // Analogwert (z. B. Füllstand): Zahl
       // Auch Sensoren und Endlagen der Anlage richten sich nach der Kontaktart (Öffner: betätigt = 0).
       return [n, byPlant.has(n) ? spsInputSignal(x, !!fromPlant[n]) : spsInputSignal(x, !!pressed[x.id])];

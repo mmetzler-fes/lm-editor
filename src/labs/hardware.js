@@ -12,6 +12,7 @@ import {
   defaultBoard, boardFromTable, boardErrors, formatBoard, parseBoard, boardPinOk, FIRMWARE_VERSION, BOARD_MAX,
 } from './hardware-files.js';
 import { serialSupported, pickPort, openLine, flashFirmware } from './esp-usb.js';
+import { plantLcd } from './plant-core.js';
 
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch (_) { /* Rückfall */ }
@@ -596,5 +597,36 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
     value,
     outputs,
     destroy() { void disconnect(); },
+  };
+}
+
+/**
+ * Gemeinsame Hardware-Anbindung für SPS-Labor und SPS-Labor Pro – beide haben dieselbe Zuordnungstabelle
+ * (io mit Adressen) und dieselbe Anlage. getSt(): Stand des Labors (st.io, st.plant).
+ * Liefert { button(), input(x, sim, analog), cycle(vars, world), stop(), value(x), destroy() }:
+ *  • input: Wert eines Eingangs – betätigt hat die Hardware Vorrang, in Ruhe gilt `sim` (Taster am Bildschirm, Anlage);
+ *  • cycle: nach jedem Zyklus Ausgänge und LC-Display (erstes 📟 LCD der Anlage) senden;
+ *  • stop: Steuerung steht – alles aus, Display leer.
+ */
+export function mountLabHardware({ getSt, say, openPop, onInput, exam = false }) {
+  const io = () => getSt()?.io || [];
+  const hw = mountHardware({ io, say, openPop, onInput, exam });
+  return {
+    button: () => hw.button(),
+    value: (x) => hw.value(x),
+    input(x, sim, analog = false) {
+      const v = hw.value(x);
+      if (v === undefined) return sim;
+      if (analog) return v;
+      // Elektrischer Zustand wie vom ESP32 gemeldet: weicht er von der Ruhelage ab (Schließer 0, Öffner 1), gilt er.
+      const sig = v ? 1 : 0;
+      return sig !== (x.contact === 'NC' ? 1 : 0) ? sig : sim;
+    },
+    cycle(vars, world) {
+      const st = getSt();
+      hw.outputs(vars, st?.plant ? plantLcd(st.plant, world, vars) : null);
+    },
+    stop: () => hw.outputs(null),
+    destroy: () => hw.destroy(),
   };
 }

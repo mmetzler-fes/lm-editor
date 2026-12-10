@@ -11,9 +11,9 @@
 
 import { spsSvg, spsInit, spsCycle, spsCheck, spsInputSignal, spsFlat, spsLocate, spsGraph, spsSortIo, spsNextAddr, spsInsertIo, spsRenumber, spsChains, SPS_QUALIFIERS, SPS_TIMED } from './lab-core.js';
 import { h, field, mountZoomViewport } from './labs.js';
-import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade, plantLcd } from './plant-core.js';
+import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
 import { mountPlant } from './plant-ui.js';
-import { mountHardware } from './hardware.js';
+import { mountLabHardware } from './hardware.js';
 import { tiaScl, tiaTagXlsx } from './tia-export.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -260,17 +260,9 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const hmi = io().filter((x) => x.kind === 'mem' && x.hmi && x.name).map((x) => [String(x.name).trim(), pressed[x.id] ? 1 : 0]);
     return Object.fromEntries([...hmi, ...io().filter((x) => x.kind === 'in' && x.name).map((x) => {
       const n = String(x.name).trim();
-      // Echte Hardware (🔌): der elektrische Zustand des Eingangs, wie ihn der ESP32 meldet – betätigt hat er Vorrang;
-      // in Ruhe (Schließer 0, Öffner 1) wirken Taster am Bildschirm und Anlage weiter.
-      const fromHw = hw.value(x);
-      if (fromHw !== undefined) {
-        if (analog.has(n)) return [n, fromHw];
-        const hwSig = fromHw ? 1 : 0;
-        if (hwSig !== (x.contact === 'NC' ? 1 : 0)) return [n, hwSig];
-      }
-      if (analog.has(n)) return [n, Number(fromPlant[n]) || 0]; // Analogwert (z. B. Füllstand): Zahl
-      // Auch Sensoren und Endlagen der Anlage richten sich nach der Kontaktart (Öffner: betätigt = 0).
-      return [n, byPlant.has(n) ? spsInputSignal(x, !!fromPlant[n]) : spsInputSignal(x, !!pressed[x.id])];
+      // Analogwert (z. B. Füllstand): Zahl. Sensoren und Endlagen der Anlage richten sich nach der Kontaktart (Öffner: betätigt = 0).
+      const sim = analog.has(n) ? Number(fromPlant[n]) || 0 : byPlant.has(n) ? spsInputSignal(x, !!fromPlant[n]) : spsInputSignal(x, !!pressed[x.id]);
+      return [n, hw.input(x, sim, analog.has(n))]; // 🔌 echte Hardware: betätigt hat sie Vorrang
     })]);
   };
   function tick() {
@@ -280,7 +272,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       world ||= plantInit(st.plant);
       plantStep(st.plant, world, rt.vars, CYCLE_MS / 1000);
     }
-    hw.outputs(rt.vars, st.plant ? plantLcd(st.plant, world, rt.vars) : null);
+    hw.cycle(rt.vars, world);
     renderLive();
   }
   function start() {
@@ -296,7 +288,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   function restart() { if (rt) { rt = spsInit(st); world = st.plant ? plantInit(st.plant) : null; } }
   function pause() { clearInterval(timer); timer = 0; renderBar(); }
   function resume() { if (!rt) return start(); clearInterval(timer); timer = setInterval(tick, CYCLE_MS); renderBar(); }
-  function stop() { clearInterval(timer); timer = 0; rt = null; world = null; hw.outputs(null); renderAll(); }
+  function stop() { clearInterval(timer); timer = 0; rt = null; world = null; hw.stop(); renderAll(); }
 
   function renderBar() {
     const running = !!timer;
@@ -769,8 +761,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   });
   function renderAll() { renderChains(); renderBar(); renderPanel(); }
   // 🔌 Echte Hardware über MQTT (hardware.js): Eingänge zeigen, sofort neu rechnen.
-  const hw = mountHardware({
-    io, say, exam,
+  const hw = mountLabHardware({
+    getSt: () => st, say, exam,
     openPop: (e, title, ...rows) => openPop(e, title, ...rows),
     onInput: () => {
       for (const x of io()) if (x.kind === 'in') panel.querySelectorAll(`[data-key="${x.id}"]`).forEach((k) => k.classList.toggle('lab-hw-on', !!hw.value(x)));

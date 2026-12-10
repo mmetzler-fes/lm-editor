@@ -9,6 +9,7 @@ import { plcCompile, plcInit, plcCycle, plcResume, plcErrorText, plcCallTree, pl
 import { spsInputSignal, spsNextAddr, spsInsertIo } from './lab-core.js';
 import { h, field, mountZoomViewport } from './labs.js';
 import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
+import { mountLabHardware } from './hardware.js';
 import { mountPlant } from './plant-ui.js';
 import { mountHmi, hmiWrites } from './hmi-ui.js';
 
@@ -28,7 +29,7 @@ const BOX_MENU = [
   ['Baustein', ['CALL']],
 ];
 
-export function mount(el, { state, mode, onChange, say = () => {} }) {
+export function mount(el, { state, mode, onChange, say = () => {}, exam = false }) {
   let st = clone(state);
   plantUpgrade(st.plant);
   const teacher = mode === 'teacher';
@@ -189,8 +190,8 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     const analog = st.plant ? plantAnalogNames(st.plant) : new Set();
     return Object.fromEntries(io().filter((x) => x.kind === 'in' && x.name).map((x) => {
       const n = String(x.name).trim();
-      if (analog.has(n)) return [n, Number(fromPlant[n]) || 0];
-      return [n, byPlant.has(n) ? spsInputSignal(x, !!fromPlant[n]) : spsInputSignal(x, !!pressed[x.id])];
+      const sim = analog.has(n) ? Number(fromPlant[n]) || 0 : byPlant.has(n) ? spsInputSignal(x, !!fromPlant[n]) : spsInputSignal(x, !!pressed[x.id]);
+      return [n, hw.input(x, sim, analog.has(n))]; // 🔌 echte Hardware: betätigt hat sie Vorrang
     }));
   };
   /** Schalter des HMI stehen zu Beginn wie der Startwert ihrer Variable im HMI-DB. */
@@ -243,6 +244,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       world ||= plantInit(st.plant);
       plantStep(st.plant, world, rt.tags, CYCLE_MS / 1000);
     }
+    hw.cycle(rt.error ? null : rt.tags, world);
     if (rt.error) { clearInterval(timer); timer = 0; renderBar(); }
     renderLive();
   }
@@ -304,7 +306,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   }
   function pause() { clearInterval(timer); timer = 0; renderBar(); }
   function resume() { if (!rt || rt.error) return start(); if (rt.gen) { cont('run'); return; } clearInterval(timer); timer = setInterval(tick, CYCLE_MS); renderBar(); }
-  function stop() { clearInterval(timer); timer = 0; rt = null; world = null; renderBar(); renderLive(); }
+  function stop() { clearInterval(timer); timer = 0; rt = null; world = null; hw.stop(); renderBar(); renderLive(); }
 
   function renderBar() {
     const running = !!timer;
@@ -314,6 +316,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       h('button', { type: 'button', class: 'lab-btn', onclick: stepInto, disabled: running, title: rt?.gen ? 'Nächste Anweisung ausführen (auch in aufgerufene Bausteine hinein; FUP: Netzwerk für Netzwerk)' : 'Neuen Zyklus Anweisung für Anweisung abarbeiten' }, '⤵ Einzelschritt'),
       h('button', { type: 'button', class: 'lab-btn', onclick: step, disabled: running, title: rt?.gen ? 'Den angehaltenen Zyklus zu Ende rechnen (ohne Haltepunkte) und anhalten' : 'Genau einen Zyklus rechnen und anhalten – Werte im SCL und FUP ansehen' }, rt?.gen ? '⏭ Zyklus beenden' : '⏭ 1 Zyklus'),
       plant.fullButton(),
+      hw.button(),
       h('span', { class: `pro-mode${running ? ' pro-mode-run' : rt?.error ? ' pro-mode-err' : rt?.paused ? ' pro-mode-hit' : ''}`, text: running ? 'RUN' : rt?.error ? 'STOP (Fehler)' : rt?.paused ? (rt.paused.bp ? 'HALT (Haltepunkt)' : 'HALT (Einzelschritt)') : rt ? 'HALT' : 'STOP' }),
       h('span', { class: 'lab-hint', text: rt ? '' : 'Bausteine links wählen · Netzwerke in SCL oder FUP · Eingänge an der Anlage, in „Anlage ↔ SPS“ oder am HMI betätigen.' }));
   }
@@ -1025,6 +1028,13 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     onFull: () => renderBar(),
   });
 
+  // ---------- 🔌 Echte Hardware (hardware.js, wie im SPS-Labor): Eingänge, Ausgänge, LC-Display ----------
+  const hw = mountLabHardware({
+    getSt: () => st, say, exam,
+    openPop: (e, title, ...rows) => openPop(e, title, ...rows),
+    onInput: () => { if (timer && !rt?.gen) tick(); else renderLive(); },
+  });
+
   function renderEditor() {
     if (sel.kind === 'block') {
       const b = blockById(sel.id);
@@ -1051,6 +1061,6 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       else stop();
       renderAll();
     },
-    destroy: () => { clearInterval(timer); navZoom.destroy(); editorZoom.destroy(); hmi.destroy?.(); el.replaceChildren(); },
+    destroy: () => { clearInterval(timer); hw.destroy(); navZoom.destroy(); editorZoom.destroy(); hmi.destroy?.(); el.replaceChildren(); },
   };
 }

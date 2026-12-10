@@ -38,6 +38,9 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   const usable = !exam && (mqttOk || usbOk);
   let conn = null; // MQTT
   let usb = null; // { port, write, close } – Web Serial
+  let usbReady = false; // erst wenn der ESP32 gestartet ist und seine Belegung bekannt ist, Ausgänge senden
+  /** Name im ESP32 für eine Adresse der Tabelle (A0.0 → Q0.0, wie in der Belegung). */
+  const usbAddr = (key) => board?.find((r) => hwCanon(r.addr) === hwCanon(key))?.addr || key;
   let usbPort = null; // zuletzt benutzter Anschluss (für Aufspielen und Wiederverbinden)
   let firmware = null; // { version } – Kennung der LM-Firmware, null = unbekannt (eigener Sketch)
   let board = null; // Belegung im Board (über USB gelesen)
@@ -112,7 +115,12 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   }
   async function readBoard() {
     const ans = await command('@cfg');
-    if (ans?.startsWith('@cfg')) { board = parseBoard(ans.slice(4)); draft = null; paint(); }
+    if (ans?.startsWith('@cfg')) {
+      board = parseBoard(ans.slice(4));
+      draft = null;
+      if (usbReady) { sent.clear(); outputs(lastVars); } // neue Belegung: alle Ausgänge neu senden
+      paint();
+    }
   }
 
   async function connectUsb(ask = true) {
@@ -123,6 +131,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
     try {
       const port = ask ? await pickPort() : usbPort || await pickPort({ ask: false });
       usbPort = port;
+      usbReady = false;
       firmware = null;
       board = null;
       logged.clear();
@@ -146,7 +155,10 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
         await usb.write('@hello');
         await new Promise((r) => setTimeout(r, 600));
       }
-      if (usb) { outputs(lastVars); await usb.write('?'); }
+      for (let i = 0; i < 20 && usb && firmware && !board; i++) await new Promise((r) => setTimeout(r, 150)); // Belegung abwarten
+      usbReady = true;
+      // Jetzt erst alle Ausgänge senden – was die Simulation vorher schickte, ging im Start des ESP32 verloren.
+      if (usb) { sent.clear(); outputs(lastVars); await usb.write('?'); }
       paint();
     } catch (err) {
       usb = null;
@@ -187,7 +199,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   async function disconnect() {
     if (usb) {
       const link = usb;
-      for (const x of io()) if (hwIsOutput(x) && hwKey(x)) await link.write(`${hwKey(x)}=0`); // sicher aus
+      for (const x of io()) if (hwIsOutput(x) && hwKey(x)) await link.write(`${usbAddr(hwKey(x))}=0`); // sicher aus
       if (firmware) await link.write('@off');
       usb = null;
       await link.close();
@@ -209,7 +221,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   /** Ausgänge senden, wenn sie sich ändern (vars = null: Steuerung steht, alles aus). */
   function outputs(vars) {
     lastVars = vars;
-    if (!online()) return;
+    if (!online() || (usb && !usbReady)) return;
     for (const x of io()) {
       if (!hwIsOutput(x) || !hwKey(x)) continue;
       const raw = vars ? vars[String(x.name ?? '').trim()] : 0;
@@ -217,7 +229,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
       const key = hwKey(x);
       if (sent.get(key) === v) continue;
       sent.set(key, v);
-      if (usb) void usb.write(`${board?.find((r) => hwCanon(r.addr) === hwCanon(key))?.addr || key}=${v}`); // Name wie im ESP32 (A0.0 ↔ Q0.0)
+      if (usb) void usb.write(`${usbAddr(key)}=${v}`); // Name wie im ESP32 (A0.0 ↔ Q0.0)
       else conn.publish(hwTopic(base, key), String(v));
     }
   }

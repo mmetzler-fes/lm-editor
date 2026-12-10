@@ -1,4 +1,4 @@
-// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 2)
+// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 3)
 //
 // Aufspielen: im SPS-Labor unter 🔌 Hardware → „ESP32 einrichten“ (Chrome/Edge) – oder diesen Sketch
 // mit der Arduino-IDE (Board „ESP32 Dev Module“, auch für ESP32-PICO-D4).
@@ -21,7 +21,7 @@
 
 #include <Preferences.h>
 
-#define LM_VERSION 2
+#define LM_VERSION 3
 #define MAX_SIG 32
 
 // Vorgabe: Adresse:Pin:i/o:invertiert
@@ -131,7 +131,12 @@ void apply(Signal *next, int n) {
   count = n;
   for (int i = 0; i < count; i++) {
     if (sig[i].input) pinMode(sig[i].pin, sig[i].pin >= 34 ? INPUT : INPUT_PULLUP);
-    else { digitalWrite(sig[i].pin, sig[i].invert ? HIGH : LOW); pinMode(sig[i].pin, OUTPUT); } // aus
+    else {
+      // aus – vor und nach pinMode: pinMode setzt den Pegel bei manchen Pins zurück (Core 3.x, z. B. GPIO 13/15/32/33)
+      digitalWrite(sig[i].pin, sig[i].invert ? HIGH : LOW);
+      pinMode(sig[i].pin, OUTPUT);
+      digitalWrite(sig[i].pin, sig[i].invert ? HIGH : LOW);
+    }
   }
 }
 

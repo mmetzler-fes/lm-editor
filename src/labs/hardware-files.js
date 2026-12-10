@@ -39,7 +39,7 @@ const comment = (s) => String(s ?? '').replace(/[\r\n*/]+/g, ' ').replace(/\s+/g
 
 // ---- Firmware LM-ESP32: Belegung im Board (über USB einstellbar), Zeilen „I0.0=1“ / „Q0.0=1“ ----
 
-export const FIRMWARE_VERSION = 2;
+export const FIRMWARE_VERSION = 3;
 export const BOARD_MAX = 32;
 const ADDR_RE = /^[IQEA]\d{1,3}\.[0-7]$/;
 
@@ -220,7 +220,12 @@ void apply(Signal *next, int n) {
   count = n;
   for (int i = 0; i < count; i++) {
     if (sig[i].input) pinMode(sig[i].pin, sig[i].pin >= 34 ? INPUT : INPUT_PULLUP);
-    else { digitalWrite(sig[i].pin, sig[i].invert ? HIGH : LOW); pinMode(sig[i].pin, OUTPUT); } // aus
+    else {
+      // aus – vor und nach pinMode: pinMode setzt den Pegel bei manchen Pins zurück (Core 3.x, z. B. GPIO 13/15/32/33)
+      digitalWrite(sig[i].pin, sig[i].invert ? HIGH : LOW);
+      pinMode(sig[i].pin, OUTPUT);
+      digitalWrite(sig[i].pin, sig[i].invert ? HIGH : LOW);
+    }
   }
 }
 

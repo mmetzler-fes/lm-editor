@@ -158,6 +158,8 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
       for (let i = 0; i < 20 && usb && firmware && !board; i++) await new Promise((r) => setTimeout(r, 150)); // Belegung abwarten
       usbReady = true;
       // Jetzt erst alle Ausgänge senden – was die Simulation vorher schickte, ging im Start des ESP32 verloren.
+      // @off: alle Ausgänge des ESP32 aus – auch die, die nicht in der Tabelle stehen (Firmware 2 ließ manche beim Start an).
+      if (usb && firmware) await usb.write('@off');
       if (usb) { sent.clear(); outputs(lastVars); await usb.write('?'); }
       paint();
     } catch (err) {

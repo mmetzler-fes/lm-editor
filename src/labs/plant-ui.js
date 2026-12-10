@@ -6,7 +6,7 @@
 
 import { folderOptions } from './plant-library.js';
 import { mountPlantLibrary, plantStore, builtinEntries, pickPlcFiles, plcEntry, readAs, loadImg, toPng } from './plant-library-ui.js';
-import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize, lcdDims, lcdNames, plantSetPoti, potiMax, ANALOG_MAX } from './plant-core.js';
+import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize, lcdDims, lcdNames, plantSetPoti, potiMax, ANALOG_MAX, plantHoldTemp } from './plant-core.js';
 import { spsWalk, spsIsStep, spsInsertIo, spsNextAddr } from './lab-core.js';
 import { h, field, svgPoint, zoomScrollOffset } from './labs.js';
 
@@ -22,6 +22,8 @@ const PALETTE = [
   ['gate', '⇤ Tor', 'Schiebetor mit Motor (auf/zu), Endlagen und Druckleiste'],
   ['tank', '🛢 Behälter', 'Behälter mit Zuläufen, Ablass, Heizung, Rührwerk, Füllstandsmeldern und Füllstand als Analogwert'],
   ['poti', '🎚 Poti', 'Poti / Schieberegler: Analogwert 0 … 27648 (wie %IW4) – im Lauf ziehen; mit 🔌 Hardware das echte Poti am Board'],
+  ['temp', '🌡 Temperatur', 'Temperatursensor (Anzeige, wie der LM75 am Board): im Lauf gedrückt halten = Finger drauf; mit 🔌 Hardware der echte Wert'],
+  ['leds', '▮ LEDs / 7-Seg', '8 LEDs Q0.0 … Q0.7 wie am Board – mit dem DIP-Schalter als 7-Segment-Ziffer (a = Q0.0 … g = Q0.6, Punkt = Q0.7)'],
   ['lcd', '📟 LCD', 'LC-Display 16 × 2 wie am ESP32-Board: Text mit Werten aus der Steuerung, z. B. Besucher: {iAnzahl}'],
   ['image', '🖼 Bild', 'Bild (.svg, .png, .bmp, .jpg) als festes Teil, Fläche oder Werkzeug – z. B. aus PLC-Lab'],
 ];
@@ -68,6 +70,8 @@ const NEW = {
   destroyer: () => ({ w: 2, h: 2 }),
   tank: () => ({ w: 11, h: 14, in1: '', in2: '', drain: '', heat: '', stir: '', empty: '', mid: '', full: '', temp: '', level: '', levelMax: 27648, rate: 0.05, drainRate: 0.1 }),
   poti: () => ({ w: 5, in: '', value: 0 }),
+  temp: () => ({ in: '', ambient: 22, h: 5 }),
+  leds: () => ({ byte: 'QB0', mode: 'bar' }),
   lcd: () => ({ cols: 16, rows: 2, lines: ['Hallo!', ''], color: 'green' }),
   gate: () => ({ w: 6, h: 3, travel: 5, speed: 2, open: '', close: '', isOpen: '', isClosed: '', bar: '' }),
 };
@@ -104,7 +108,7 @@ export function mountPlant(host, ctx) {
 
   // ---------- Zeichnen (plantSvg in plant-core.js – dasselbe Bild wie im Druck) ----------
   function svg() {
-    return plantSvg(plant(), { world, vars, io: getSt().io || [], pressed, edit: canEdit(), sel, cls: true });
+    return plantSvg(plant(), { world, vars, io: getSt().io || [], pressed, edit: canEdit(), sel, cls: true, hw: ctx.hwInputs?.() || null });
   }
 
   // ---------- Zoom (nur Ansicht: nicht im Dokument, nicht im Druck) ----------
@@ -573,6 +577,19 @@ export function mountPlant(host, ctx) {
       case 'destroyer':
         rows.push(sizeRow());
         break;
+      case 'temp':
+        rows.push(row('Eingang', pick(it.in, ['in'], set(it, 'in'))),
+          row('Raum', numF(it.ambient ?? 22, set(it, 'ambient')), ' °C · Finger ', numF(it.finger ?? 34, set(it, 'finger')), ' °C'),
+          row('Skala', numF(it.min ?? 0, set(it, 'min')), ' … ', numF(it.max ?? 50, set(it, 'max')), ' °C · Höhe ', numF(it.h ?? 5, (v) => set(it, 'h')(Math.max(3, v)))),
+          row('Beschriftung', field(it.label ?? '', set(it, 'label'), { size: 12 })),
+          h('div', { class: 'lab-hint', text: 'Ein Messwert, kein Bedienelement: Im Lauf gedrückt halten = Finger drauf (wird langsam wärmer), loslassen = kühlt ab. Mit 🔌 Hardware zeigt er den LM75 am Board (Eingang %IW64, REAL in °C).' }));
+        break;
+      case 'leds':
+        rows.push(row('Ausgänge', h('select', { onchange: (ev) => set(it, 'byte')(ev.target.value) }, ...[0, 1, 2].map((b) => h('option', { value: `QB${b}`, selected: (it.byte || 'QB0') === `QB${b}` }, `Q${b}.0 … Q${b}.7`)))),
+          row('Anzeige', h('select', { onchange: (ev) => set(it, 'mode')(ev.target.value) }, h('option', { value: 'bar', selected: it.mode !== 'seg7' }, '8 LEDs'), h('option', { value: 'seg7', selected: it.mode === 'seg7' }, '7-Segment-Ziffer'))),
+          row('Beschriftung', field(it.label ?? '', set(it, 'label'), { size: 12 })),
+          h('div', { class: 'lab-hint', text: 'Wie am Board: 8 LEDs (Q0.7 links … Q0.0 rechts) oder – DIP-Schalter, auch im Lauf antippen – eine Ziffer mit a = Q0.0, b = Q0.1 … g = Q0.6, Punkt = Q0.7. Die Ausgänge brauchen diese Adressen in der Zuordnungstabelle.' }));
+        break;
       case 'poti':
         rows.push(row('Eingang', pick(it.in, ['in'], set(it, 'in'))),
           row('Bereich', '0 … ', numF(it.max ?? ANALOG_MAX, (v) => set(it, 'max')(v > 0 && v !== ANALOG_MAX ? v : '')), ' ', field(it.unit ?? '', set(it, 'unit'), { size: 4, placeholder: 'Einheit' })),
@@ -886,12 +903,40 @@ export function mountPlant(host, ctx) {
       }
     }
     if (!ctx.running() && !canEdit() && e.target.closest?.('[data-pcreate]')) { tell(e, 'Werkstück einlegen geht, wenn die Steuerung läuft (▶ Start).'); return; }
-    // Poti: im Lauf ziehen
+    // DIP-Schalter der LED-Leiste: LEDs ↔ 7-Segment (wie am Board, auch im Lauf)
+    const dip = !canEdit() && e.button !== 2 ? e.target.closest?.('[data-pdip]') : null;
+    if (dip) {
+      const it = (plant().items || []).find((x) => x.id === dip.dataset.pdip);
+      if (!it) return;
+      e.preventDefault();
+      if (it.mode === 'seg7') delete it.mode; else it.mode = 'seg7';
+      changed();
+      render();
+      return;
+    }
+    // Temperatursensor: gedrückt halten = Finger drauf
+    const tmp = !canEdit() && e.button !== 2 ? e.target.closest?.('[data-ptemp]') : null;
+    if (tmp) {
+      const it = (plant().items || []).find((x) => x.id === tmp.dataset.ptemp);
+      if (!it) return;
+      if (ctx.hwInputs?.()?.has(String(it.in ?? '').trim())) { tell(e, 'Der Wert kommt vom LM75 am Board – Finger auf den echten Sensor halten.'); return; }
+      if (!ctx.running() || !world) { tell(e, 'Finger auf den Sensor: im Lauf (▶ Start) gedrückt halten.'); return; }
+      e.preventDefault();
+      const w0 = world;
+      plantHoldTemp(w0, it.id, true);
+      render();
+      const up = () => { plantHoldTemp(w0, it.id, false); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); render(); };
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+      return;
+    }
+    // Poti: im Lauf ziehen – mit 🔌 Hardware zeigt es nur das echte Poti
     const pot = !canEdit() && e.button !== 2 ? e.target.closest?.('[data-ppoti]') : null;
     if (pot) {
-      if (!ctx.running() || !world) { tell(e, 'Das Poti stellst du im Lauf (▶ Start).'); return; }
       const it = (plant().items || []).find((x) => x.id === pot.dataset.ppoti);
       if (!it) return;
+      if (ctx.hwInputs?.()?.has(String(it.in ?? '').trim())) { tell(e, 'Mit 🔌 Hardware gilt das Poti am Board – dort drehen.'); return; }
+      if (!ctx.running() || !world) { tell(e, 'Das Poti stellst du im Lauf (▶ Start).'); return; }
       e.preventDefault();
       const w0 = world;
       w0.potiDrag = it.id; // beim Ziehen zeigt der Regler sofort die eigene Stellung (nicht erst nach dem nächsten Zyklus)

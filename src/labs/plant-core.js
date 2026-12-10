@@ -77,6 +77,12 @@
 //   einen Analogwert 0 … max (Vorgabe 27648 wie eine S7-Analogbaugruppe, z. B. %IW4; oder z. B. max 50, unit '°C'
 //   für eine simulierte Temperatur %IW64); im Lauf am Regler ziehen. Mit 🔌 Hardware gilt das
 //   echte Poti am Board – der Regler zeigt dann dessen Wert.
+// Temperatursensor (Anzeige, wie der LM75 am Board): { type: 'temp', x, y, h: 5, in: 'rTemp', ambient: 22, finger: 34,
+//   min: 0, max: 50, label? } – liefert °C (0,1 genau). Im Lauf: gedrückt halten = Finger drauf (wird langsam
+//   wärmer), loslassen = kühlt auf ambient ab. Mit 🔌 Hardware zeigt er den Wert vom Board.
+// LED-Leiste / 7-Segment (wie am Board, umschaltbar mit dem DIP-Schalter): { type: 'leds', x, y, byte: 'QB0',
+//   mode: 'bar'|'seg7', label? } – zeigt die Ausgänge Q0.0 … Q0.7 (Adressen aus der Zuordnungstabelle):
+//   als 8 LEDs (Q0.7 links … Q0.0 rechts) bzw. als Ziffer mit Segment a = Q0.0 … g = Q0.6, Punkt = Q0.7.
 // Lampe dim: true – dimmbar: Helligkeit aus dem Wert des Ausgangs (0 … 27648, z. B. PWM %QW4); 1/0 = hell/aus.
 //
 // Ablauf: world = plantInit(plant); je Zyklus plantStep(plant, world, ausgänge, dt) und
@@ -84,7 +90,7 @@
 
 import { IMG_FLANGING_TOOL } from './plant-images.js';
 
-export const PLANT_TYPES = ['button', 'lamp', 'conveyor', 'cylinder', 'object', 'sensor', 'creator', 'destroyer', 'gate', 'tank', 'lcd', 'poti'];
+export const PLANT_TYPES = ['button', 'lamp', 'conveyor', 'cylinder', 'object', 'sensor', 'creator', 'destroyer', 'gate', 'tank', 'lcd', 'poti', 'temp', 'leds'];
 /** Vollausschlag eines Analogwerts (S7: 0 … 27648 = 0 … 100 %). */
 export const ANALOG_MAX = 27648;
 export const PLANT_MATERIALS = [['metal', 'Metall'], ['plastic', 'Kunststoff'], ['wood', 'Holz']];
@@ -148,6 +154,8 @@ export function plantSize(it) {
     case 'creator': return { w: num(it.object?.w, 1.5) + 0.6, h: 0.6 };
     case 'gate': return { w: num(it.w, 6), h: num(it.h, 3) };
     case 'poti': return { w: Math.max(2, num(it.w, 5)), h: 1.2 };
+    case 'temp': return { w: 2.2, h: Math.max(3, num(it.h, 5)) };
+    case 'leds': return { w: 7.6, h: 4.2 };
     case 'lcd': { const [c, r] = lcdDims(it); return { w: r3(2 * LCD.frame + c * LCD.cw - LCD.gap), h: r3(2 * LCD.frame + r * LCD.ch - LCD.gap) }; }
     default: return { w: num(it?.w, 1.5), h: num(it?.h, 1.5) };
   }
@@ -474,7 +482,10 @@ function bendAt(b, head, ground) {
 export function plantStep(plant, world, out0, dt) {
   plantLogic(plant, world, out0);
   const out = plantEnv(plant, world, out0);
-  for (const it of plant?.items || []) if (it.type === 'tank') tankStep(it, tankState(it, world), out, Math.max(0, dt));
+  for (const it of plant?.items || []) {
+    if (it.type === 'tank') tankStep(it, tankState(it, world), out, Math.max(0, dt));
+    if (it.type === 'temp') tempStep(it, world, Math.max(0, dt));
+  }
   let left = Math.max(0, dt);
   while (left > EPS) {
     const h = Math.min(SUB, left);
@@ -707,6 +718,9 @@ function sensorInputs(plant, world) {
     } else if (it.type === 'poti') {
       const n = String(it.in ?? '').trim();
       if (n) inp[n] = potiValue(it, world);
+    } else if (it.type === 'temp') {
+      const n = String(it.in ?? '').trim();
+      if (n) inp[n] = tempValue(it, world);
     } else if (it.type === 'tank') {
       const st = tankState(it, world);
       for (const [n, v] of tankSignals(it, st)) if (n) set(n, v);
@@ -725,7 +739,7 @@ export function plantInputNames(plant) {
     if (it.type === 'cylinder') { for (const k of ['home', 'ext', 'press']) if (it[k]) names.add(String(it[k]).trim()); }
     if (it.type === 'gate') { if (it.isOpen) names.add(String(it.isOpen).trim()); if (it.isClosed) names.add(String(it.isClosed).trim()); }
     if (it.type === 'tank') { for (const k of ['empty', 'mid', 'full', 'temp', 'level']) if (it[k]) names.add(String(it[k]).trim()); }
-    if (it.type === 'poti' && it.in) names.add(String(it.in).trim());
+    if ((it.type === 'poti' || it.type === 'temp') && it.in) names.add(String(it.in).trim());
   }
   for (const n of logicOutputs(plant)) names.add(n);
   return names;
@@ -820,9 +834,30 @@ export function plantAnalogNames(plant) {
   const names = new Set();
   for (const it of plant?.items || []) {
     if (it.type === 'tank' && it.level) names.add(String(it.level).trim());
-    if (it.type === 'poti' && it.in) names.add(String(it.in).trim());
+    if ((it.type === 'poti' || it.type === 'temp') && it.in) names.add(String(it.in).trim());
   }
   return names;
+}
+
+// ---------- Temperatursensor (Finger drauf) ----------
+const tempAmbient = (it) => num(it.ambient, 22);
+/** Temperatur des Sensors in °C (0,1 genau). */
+export function tempValue(it, world) {
+  const t = world?.temp2?.[it.id] ?? tempAmbient(it);
+  return Math.round(t * 10) / 10;
+}
+/** Finger auf den Sensor (true) bzw. weg (false). */
+export function plantHoldTemp(world, id, on) {
+  if (!world) return;
+  (world.tempHold ||= {})[id] = !!on;
+}
+/** Erwärmen (Finger, Zeitkonstante 6 s) bzw. Abkühlen auf die Raumtemperatur (15 s). */
+function tempStep(it, world, h) {
+  const map = (world.temp2 ||= {});
+  const hold = !!world.tempHold?.[it.id];
+  const t = map[it.id] ?? tempAmbient(it);
+  const target = hold ? num(it.finger, 34) : tempAmbient(it);
+  map[it.id] = t + (target - t) * (1 - Math.exp(-h / (hold ? 6 : 15)));
 }
 
 /** Vollausschlag eines Potis: max (Vorgabe 27648). */
@@ -1041,6 +1076,8 @@ export const PLANT_SIGNALS = {
   gate: [['open', 'out'], ['close', 'out'], ['isOpen', 'in'], ['isClosed', 'in'], ['bar', 'in']],
   tank: [['in1', 'out'], ['in2', 'out'], ['drain', 'out'], ['heat', 'out'], ['stir', 'out'], ['empty', 'in'], ['mid', 'in'], ['full', 'in'], ['temp', 'in'], ['level', 'in']],
   poti: [['in', 'in']],
+  temp: [['in', 'in']],
+  leds: [], // Ausgänge über ihre Adressen (Q0.0 … Q0.7)
   lcd: [], // Namen stecken in den Platzhaltern der Zeilen (lcdNames)
 };
 
@@ -1123,7 +1160,8 @@ const LAMP_COLOR = { yellow: '#facc15', red: '#ef4444', green: '#22c55e', blue: 
  * opts: world (Lauf) oder null (Stand), vars (Ausgänge), io (Zuordnungstabelle), pressed (Taster je io.id),
  * edit (Aufbauen: Auswahl), sel, print (ohne Raster, Schraffur und gestrichelte Endlagen).
  */
-export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {}, edit = false, sel = null, print = false } = {}) {
+export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {}, edit = false, sel = null, print = false, hw = null } = {}) {
+  const fromHw = (n) => !!(n && hw && hw.has(String(n).trim())); // Wert kommt von der Hardware (🔌)
   const ioByName = (n) => io.find((x) => n && String(x.name ?? '').trim() === String(n).trim()) || null;
   const W = p.w || 24;
   const H = p.h || 12;
@@ -1138,7 +1176,7 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
   const txt = (x, y, s, size = 0.4, fill = '#334155', anchor = 'middle') => `<text x="${r3(x)}" y="${r3(y)}" font-size="${size}" ${FONT} fill="${fill}" text-anchor="${anchor}">${esc(s)}</text>`;
   const items = plantPlaced(p, world);
   // Zuerst Flächen und Geräte, dann Werkstücke, dann Sensoren (Strahl über allem)
-  const order = { destroyer: 0, creator: 1, gate: 1.5, tank: 1.8, object: 2, conveyor: 3, cylinder: 4, lamp: 5, lcd: 5, poti: 6, button: 6, sensor: 8 };
+  const order = { destroyer: 0, creator: 1, gate: 1.5, tank: 1.8, object: 2, conveyor: 3, cylinder: 4, lamp: 5, lcd: 5, leds: 5, temp: 5, poti: 6, button: 6, sensor: 8 };
   const rank = (it) => (it.type === 'object' && it.mount ? 4.5 : it.type === 'object' && it.deco ? -1 : it.type === 'conveyor' && it.dir ? -0.5 : order[it.type] ?? 5);
   const parts = []; // [Ebene, Reihenfolge, SVG]
   const sorted = listMode ? items.map((it, k) => [it, k]).sort((a, b) => num(a[0].z, 0) - num(b[0].z, 0) || a[1] - b[1]).map(([it]) => it)
@@ -1366,7 +1404,8 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         // Wert: was die Steuerung sieht (mit 🔌 Hardware das echte Poti), sonst die eigene Stellung
         const n = String(it.in ?? '').trim();
         const max = potiMax(it);
-        const own = !n || world?.potiDrag === it.id || !(n in env) || typeof env[n] !== 'number';
+        const board = fromHw(n);
+        const own = !board && (!n || world?.potiDrag === it.id || !(n in env) || typeof env[n] !== 'number');
         const v = Math.max(0, Math.min(max, own ? potiValue(it, world) : env[n]));
         const f = v / max;
         const x0 = x + 0.5;
@@ -1377,10 +1416,38 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         g += `<line x1="${r3(x0)}" y1="${r3(cy)}" x2="${r3(x0 + (x1 - x0) * f)}" y2="${r3(cy)}" stroke="#2563eb" stroke-width="0.18" stroke-linecap="round"/>`;
         g += `<circle cx="${r3(x0 + (x1 - x0) * f)}" cy="${r3(cy)}" r="0.32" fill="#ffffff" stroke="#1d4ed8" stroke-width="0.08"/>`;
         const shown = it.unit ? `${String(Math.round(v * 10) / 10).replace('.', ',')} ${it.unit}` : `${Math.round(f * 100)} %`;
-        g += txt(x, y + 0.05, `${it.label || n || 'Poti'}: ${shown}`, 0.34, '#334155', 'start');
-        g = `<g data-ppoti="${esc(it.id)}" style="cursor:ew-resize;touch-action:none">${g}</g>`;
+        g += txt(x, y + 0.05, `${it.label || n || 'Poti'}: ${shown}${board ? ' · 🔌 Board' : ''}`, 0.34, board ? '#15803d' : '#334155', 'start');
+        g = `<g data-ppoti="${esc(it.id)}" style="${board ? 'cursor:default' : 'cursor:ew-resize'};touch-action:none">${g}</g>`;
         break;
       }
+      case 'temp': {
+        const n = String(it.in ?? '').trim();
+        const board = fromHw(n);
+        const t = board && typeof env[n] === 'number' ? env[n] : tempValue(it, world);
+        const lo = num(it.min, 0);
+        const hi = num(it.max, 50);
+        const f = Math.max(0, Math.min(1, (t - lo) / Math.max(1, hi - lo)));
+        const cx = x + 0.75;
+        const top = y + 0.9;
+        const bottom = y + hh - 1.05;
+        const held = !!world?.tempHold?.[it.id];
+        g += `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(hh)}" rx="0.15" fill="${held ? '#fef3c7' : '#f8fafc'}" stroke="#94a3b8" stroke-width="0.04"/>`;
+        g += `<rect x="${r3(cx - 0.2)}" y="${r3(top)}" width="0.4" height="${r3(bottom - top + 0.2)}" rx="0.2" fill="#ffffff" stroke="#64748b" stroke-width="0.05"/>`;
+        g += `<rect x="${r3(cx - 0.12)}" y="${r3(bottom - (bottom - top) * f)}" width="0.24" height="${r3((bottom - top) * f + 0.2)}" fill="#dc2626"/>`;
+        g += `<circle cx="${r3(cx)}" cy="${r3(bottom + 0.35)}" r="0.38" fill="#dc2626" stroke="#64748b" stroke-width="0.05"/>`;
+        for (let k = 0; k <= 5; k++) { const ty = bottom - (bottom - top) * (k / 5); g += `<line x1="${r3(cx + 0.25)}" y1="${r3(ty)}" x2="${r3(cx + 0.45)}" y2="${r3(ty)}" stroke="#64748b" stroke-width="0.03"/>${txt(cx + 0.55, ty + 0.1, String(Math.round(lo + (hi - lo) * k / 5)), 0.26, '#64748b', 'start')}`; }
+        g += txt(x + w / 2, y + 0.55, `${String(t.toFixed(1)).replace('.', ',')} °C`, 0.4, '#b91c1c');
+        g += txt(x + w / 2, y + hh + 0.45, `${it.label || n || 'Temperatur'}${board ? ' · 🔌 Board' : ''}`, 0.32, board ? '#15803d' : '#334155');
+        g = `<g data-ptemp="${esc(it.id)}" style="cursor:${board ? 'default' : 'pointer'};touch-action:none">${g}</g>`;
+        break;
+      }
+      case 'leds':
+        g += ledsSvg(it, x, y, w, hh, txt, (k) => {
+          const b = Number(String(it.byte || 'QB0').replace(/\D/g, '')) || 0;
+          const row = io.find((r) => new RegExp(`^%?[QA]${b}\\.${k}$`, 'i').test(String(r.addr ?? '').replace(/\s/g, '')));
+          return !!(row && on(row.name));
+        }, print);
+        break;
       case 'tank':
         g += tankSvg(it, tankState(it, world), { on, inp, world, x, y, w, h: hh, txt });
         break;
@@ -1432,6 +1499,44 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
     o += `<rect x="${r3((chosen.x || 0) - 0.15)}" y="${r3((chosen.y || 0) - 0.15)}" width="${r3(w + 0.3)}" height="${r3(hh + 0.3)}" fill="none" stroke="${chosen.group ? '#ea580c' : '#2563eb'}" stroke-width="0.05" stroke-dasharray="0.2 0.12" pointer-events="none"/>`;
   }
   return { w: W, h: H, defs, body: o };
+}
+
+/** LED-Leiste (8 LEDs, Q0.7 links) bzw. 7-Segment-Ziffer (a = Bit 0 … g = Bit 6, Punkt = Bit 7) mit DIP-Schalter. */
+function ledsSvg(it, x, y, w, h, txt, bit, print) {
+  const seg = it.mode === 'seg7';
+  const red = '#ef4444';
+  const dark = '#3f1d1d';
+  let g = `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.15" fill="#166534" stroke="#14532d" stroke-width="0.04"/>`;
+  // DIP-Schalter oben rechts: links = LEDs, rechts = 7-Segment
+  const dx = x + w - 2.3;
+  const dy = y + 0.25;
+  let dip = `<rect x="${r3(dx)}" y="${r3(dy)}" width="2" height="0.7" rx="0.08" fill="#1d4ed8"/><rect x="${r3(dx + 0.15)}" y="${r3(dy + 0.18)}" width="1.7" height="0.34" rx="0.06" fill="#e2e8f0"/>`;
+  dip += `<rect x="${r3(dx + (seg ? 1.0 : 0.2))}" y="${r3(dy + 0.12)}" width="0.8" height="0.46" rx="0.06" fill="#f8fafc" stroke="#334155" stroke-width="0.03"/>`;
+  g += `<g data-pdip="${esc(it.id)}" style="cursor:pointer">${dip}${txt(dx - 0.15, dy + 0.5, seg ? '7-Seg' : 'LED', 0.3, '#f0fdf4', 'end')}</g>`;
+  if (!seg) {
+    for (let k = 7; k >= 0; k--) {
+      const cx = x + 0.75 + (7 - k) * 0.87;
+      const cy = y + 2.2;
+      const lit = bit(k);
+      g += `<rect x="${r3(cx - 0.28)}" y="${r3(cy - 0.5)}" width="0.56" height="1" rx="0.12" fill="${lit ? red : dark}" stroke="#111827" stroke-width="0.04"/>`;
+      if (lit && !print) g += `<rect x="${r3(cx - 0.4)}" y="${r3(cy - 0.62)}" width="0.8" height="1.24" rx="0.2" fill="${red}" opacity="0.3"/>`;
+      g += txt(cx, cy + 1.05, String(k), 0.3, '#f0fdf4');
+    }
+  } else {
+    // Ziffer: a oben, b rechts oben, c rechts unten, d unten, e links unten, f links oben, g Mitte
+    const L = 1.05;
+    const t = 0.26;
+    const ox = x + w / 2 - (L + 0.5) / 2;
+    const oy = y + 1.4;
+    const hz = (sx, sy) => `${r3(ox + sx)},${r3(oy + sy)} ${r3(ox + sx + t / 2)},${r3(oy + sy - t / 2)} ${r3(ox + sx + L - t / 2)},${r3(oy + sy - t / 2)} ${r3(ox + sx + L)},${r3(oy + sy)} ${r3(ox + sx + L - t / 2)},${r3(oy + sy + t / 2)} ${r3(ox + sx + t / 2)},${r3(oy + sy + t / 2)}`;
+    const vt = (sx, sy) => `${r3(ox + sx)},${r3(oy + sy)} ${r3(ox + sx + t / 2)},${r3(oy + sy + t / 2)} ${r3(ox + sx + t / 2)},${r3(oy + sy + L - t / 2)} ${r3(ox + sx)},${r3(oy + sy + L)} ${r3(ox + sx - t / 2)},${r3(oy + sy + L - t / 2)} ${r3(ox + sx - t / 2)},${r3(oy + sy + t / 2)}`;
+    const segs = [hz(0.25, 0), vt(0.25 + L, 0.05), vt(0.25 + L, L + 0.15), hz(0.25, 2 * L + 0.2), vt(0.25, L + 0.15), vt(0.25, 0.05), hz(0.25, L + 0.1)];
+    g += `<rect x="${r3(ox - 0.35)}" y="${r3(oy - 0.45)}" width="${r3(L + 1.35)}" height="${r3(2 * L + 1.05)}" rx="0.1" fill="#111827"/>`;
+    segs.forEach((pts, k) => { g += `<polygon points="${pts}" fill="${bit(k) ? red : dark}"/>`; });
+    g += `<circle cx="${r3(ox + L + 0.7)}" cy="${r3(oy + 2 * L + 0.25)}" r="0.17" fill="${bit(7) ? red : dark}"/>`;
+  }
+  if (it.label) g += txt(x + w / 2, y + h + 0.45, it.label, 0.34);
+  return g;
 }
 
 /** Helligkeit einer Lampe 0 … 1: dimmbar aus dem Analogwert des Ausgangs, sonst an/aus. */

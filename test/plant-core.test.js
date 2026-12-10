@@ -392,3 +392,29 @@ test('Poti liefert einen Analogwert, Lampe dimmbar, LCD in Prozent', async () =>
   assert.equal(lcdText('{x:3%} %', { x: 13824 }).trimEnd(), ' 50 %');
   assert.equal(lcdText('{x:5.1%}', { x: 1000 }).trimEnd(), '  3,6');
 });
+
+test('Temperatursensor: Finger drauf wärmt, loslassen kühlt; LED-Leiste und 7-Segment aus Q0.0 … Q0.7; Poti zeigt das Board', async () => {
+  const { plantInit, plantStep, plantInputs, plantHoldTemp, plantSvg, plantAnalogNames } = await import('../src/labs/plant-core.js');
+  const p = { items: [{ id: 't', type: 'temp', x: 1, y: 1, in: 'rTemp', ambient: 22 }, { id: 'p', type: 'poti', x: 5, y: 1, in: 'iwPoti', value: 100 }] };
+  const w = plantInit(p);
+  assert.equal(plantInputs(p, w).rTemp, 22);
+  assert.ok(plantAnalogNames(p).has('rTemp'));
+  plantHoldTemp(w, 't', true);
+  for (let i = 0; i < 60; i++) plantStep(p, w, {}, 0.1);
+  const warm = plantInputs(p, w).rTemp;
+  assert.ok(warm > 28 && warm < 34, String(warm));
+  plantHoldTemp(w, 't', false);
+  for (let i = 0; i < 100; i++) plantStep(p, w, {}, 0.1);
+  assert.ok(plantInputs(p, w).rTemp < warm);
+  // Mit Hardware: Poti und Sensor zeigen den Wert der Steuerung (vom Board)
+  const svg = plantSvg(p, { world: w, vars: { iwPoti: 27648, rTemp: 30.5 }, hw: new Set(['iwPoti', 'rTemp']) });
+  assert.match(svg, /iwPoti: 100 % · 🔌 Board/);
+  assert.match(svg, /30,5 °C/);
+  // LEDs: Q0.7 links … Q0.0 rechts; 7-Segment „1“ = b + c
+  const io = [...Array(8)].map((_, k) => ({ id: `q${k}`, kind: 'out', name: `xQ${k}`, addr: `%Q0.${k}` }));
+  const leds = { items: [{ id: 'l', type: 'leds', x: 0, y: 0 }] };
+  const lit = (svg2) => (svg2.match(/fill="#ef4444"/g) || []).length;
+  assert.equal(lit(plantSvg(leds, { vars: { xQ0: 1, xQ3: 1 }, io, print: true })), 2);
+  leds.items[0].mode = 'seg7';
+  assert.equal(lit(plantSvg(leds, { vars: { xQ1: 1, xQ2: 1 }, io, print: true })), 2);
+});

@@ -1018,7 +1018,9 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   function renderHmi() { hmi.render(); }
 
   // ---------- Anlage ----------
+  let hwRef = null; // 🔌 Hardware (unten angelegt) – welche Eingänge vom Board kommen
   const plant = mountPlant(plantHost, {
+    hwInputs: () => hwRef?.names() || null,
     getSt: () => st, changed: () => changed(), pressed, teacher, say, uid,
     ioByName: (nm) => io().find((x) => nm && String(x.name ?? '').trim() === String(nm).trim()) || null,
     openPop: (e, title, ...rows) => openPop(e, title, ...rows), closePop: () => closePop(),
@@ -1034,6 +1036,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     openPop: (e, title, ...rows) => openPop(e, title, ...rows),
     onInput: () => { if (timer && !rt?.gen) tick(); else renderLive(); },
   });
+  hwRef = hw;
 
   function renderEditor() {
     if (sel.kind === 'block') {

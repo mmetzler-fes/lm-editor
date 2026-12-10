@@ -750,7 +750,9 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     panel.querySelectorAll(`[data-key="${x.id}"]`).forEach((k) => k.classList.toggle('lab-on', v));
     if (rt) tick(); else renderLive();
   }
+  let hwRef = null; // 🔌 Hardware (unten angelegt) – welche Eingänge vom Board kommen
   const plant = mountPlant(plantHost, {
+    hwInputs: () => hwRef?.names() || null,
     getSt: () => st, changed, pressed, teacher, say, uid,
     ioByName: (n) => io().find((x) => n && String(x.name ?? '').trim() === String(n).trim()) || null,
     openPop: (e, title, ...rows) => openPop(e, title, ...rows), closePop: () => closePop(),
@@ -769,6 +771,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       if (rt) tick(); else renderLive();
     },
   });
+  hwRef = hw;
 
   renderAll();
   return {

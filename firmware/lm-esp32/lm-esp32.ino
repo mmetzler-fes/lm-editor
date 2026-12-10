@@ -1,8 +1,9 @@
-// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 4)
+// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 5)
 //
 // Aufspielen: im SPS-Labor unter 🔌 Hardware → „ESP32 einrichten“ (Chrome/Edge) – oder diesen Sketch
 // mit der Arduino-IDE (Board „ESP32 Dev Module“, auch für ESP32-PICO-D4).
-// Verbindung: USB direkt aus dem Browser (Web Serial) oder über Node-RED und MQTT.
+// Verbindung: USB direkt aus dem Browser (Web Serial), über Node-RED und MQTT – oder (ab Version 5) selbst
+// über WLAN: MQTT über WebSocket mit TLS (wss://…/mqtt, Port 443, wie eine Webseite) zum Broker von LearningModules.
 //
 // Zeilen über USB (115200 Baud):
 //   ESP32 → PC:  I0.0=1            Eingang geändert (alle 2 s der ganze Stand)
@@ -13,6 +14,12 @@
 //                @cfg I0.0:4:i:1;… Belegung setzen und im Board speichern (Adresse:Pin:i/o:invertiert)
 //                @default          zurück zur Vorgabe unten (beim ESP32-PICO-D4 die PICO-Vorgabe, falls nötig)
 //                @off              alle Ausgänge aus
+//                @wifi Name<Tab>Passwort          WLAN speichern und verbinden (leer: WLAN aus)
+//                @mqtt wss://…/mqtt<Tab>Bereich<Tab>Token   Zugang zum Broker speichern (Gerätezugang aus dem SPS-Labor)
+//                @net              Stand: @net wlan=… mqtt=… ip=… | WLAN-Name | Server (meldet sich auch bei Änderung)
+//                @netoff           WLAN und Zugang vergessen
+// Über MQTT: Eingänge gehen als <Bereich>/sps/I0.0 = 1/0 hinaus, Ausgänge kommen als <Bereich>/sps/Q0.0.
+// Bricht die Verbindung ab, gehen alle Ausgänge aus.
 //
 // Eingänge mit INPUT_PULLUP: Taster/Schalter gegen GND – gedrückt = LOW, darum invertiert (1).
 // Pins 34–39: nur Eingänge, ohne Pull-up (Widerstand außen).
@@ -20,8 +27,12 @@
 // Ausgänge nie direkt mit Motoren oder Relais belasten – Treiber bzw. Relaismodul dazwischen.
 
 #include <Preferences.h>
+#include <WiFi.h>
+#include "mqtt_client.h"
+#include "esp_crt_bundle.h"
+#include "esp_tls_errors.h"
 
-#define LM_VERSION 4
+#define LM_VERSION 5
 #define MAX_SIG 32
 
 // Vorgabe: Adresse:Pin:i/o:invertiert
@@ -72,6 +83,16 @@ String line;
 unsigned long lastAll = 0;
 bool pico = false; // ESP32-PICO-D4: Flash an 16/17 statt 9/10
 
+// WLAN und MQTT (im Board gespeichert)
+String wifiSsid, wifiPass, mqttUrl, mqttBase, mqttTok;
+esp_mqtt_client_handle_t mq = NULL;
+volatile bool mqOn = false;      // mit dem Broker verbunden
+volatile bool pubAll = false;    // gerade verbunden: alle Eingänge melden
+volatile bool offNow = false;    // Verbindung weg: Ausgänge aus
+volatile int mqErr = 0;          // 1 = Zugang abgelehnt, 2 = TLS/Zertifikat, 3 = Netz
+String netShown;
+unsigned long lastNet = 0, lastPub = 0;
+
 bool pinOk(int pin, bool input) {
   if (pin < 2 || pin > 39) return false;
   if (pin == 3 || (pin >= 6 && pin <= 8) || pin == 11 || pin == 12 || pin == 20 || pin == 24 || (pin >= 28 && pin <= 31)) return false;
@@ -121,6 +142,17 @@ String currentConfig() {
   return s;
 }
 
+// E0.0 = I0.0, A0.0 = Q0.0 (deutsche Zuordnungstabelle)
+bool sameAddr(const char *a, const char *b) {
+  char x = a[0] == 'E' ? 'I' : a[0] == 'A' ? 'Q' : a[0];
+  char y = b[0] == 'E' ? 'I' : b[0] == 'A' ? 'Q' : b[0];
+  return x == y && strcmp(a + 1, b + 1) == 0;
+}
+
+void setOutput(const char *addr, bool on) {
+  for (int i = 0; i < count; i++) if (!sig[i].input && sameAddr(addr, sig[i].addr)) digitalWrite(sig[i].pin, (on != sig[i].invert) ? HIGH : LOW);
+}
+
 void outputsOff() {
   for (int i = 0; i < count; i++) if (!sig[i].input) digitalWrite(sig[i].pin, sig[i].invert ? HIGH : LOW);
 }
@@ -159,10 +191,94 @@ void loadDefaults(Signal *next, int &n) {
   if (!parseConfig(DEFAULTS, next, n, err) && pico) parseConfig(DEFAULTS_PICO, next, n, err);
 }
 
+void publish(const char *addr, int v) {
+  if (!mq || !mqOn) return;
+  String t = mqttBase + "/sps/" + addr;
+  esp_mqtt_client_publish(mq, t.c_str(), v ? "1" : "0", 1, 0, 0);
+}
+
+void publishAll() {
+  for (int i = 0; i < count; i++) if (sig[i].input) publish(sig[i].addr, readInput(sig[i]));
+}
+
+void mqttEvent(void *arg, esp_event_base_t base, int32_t id, void *data) {
+  esp_mqtt_event_handle_t ev = (esp_mqtt_event_handle_t)data;
+  if (id == MQTT_EVENT_CONNECTED) {
+    mqOn = true;
+    mqErr = 0;
+    String t = mqttBase + "/sps/+";
+    esp_mqtt_client_subscribe(mq, t.c_str(), 0);
+    pubAll = true;
+  } else if (id == MQTT_EVENT_DISCONNECTED) {
+    if (mqOn) offNow = true;
+    mqOn = false;
+  } else if (id == MQTT_EVENT_ERROR && ev->error_handle) {
+    if (ev->error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED) mqErr = 1;
+    else if (ev->error_handle->esp_tls_last_esp_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME
+          || ev->error_handle->esp_tls_last_esp_err == ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST
+          || ev->error_handle->esp_tls_last_esp_err == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT) mqErr = 3;
+    else if (ev->error_handle->esp_tls_stack_err || ev->error_handle->esp_tls_last_esp_err) mqErr = 2;
+    else mqErr = 3;
+  } else if (id == MQTT_EVENT_DATA) {
+    // <Bereich>/sps/Q0.0 = 1/0 – nur Ausgänge (Eingänge schickt das Board selbst)
+    int tl = ev->topic_len;
+    if (tl <= 0 || tl > 120 || ev->data_len <= 0 || ev->data_len > 8) return;
+    char topic[128], val[9];
+    memcpy(topic, ev->topic, tl);
+    topic[tl] = 0;
+    memcpy(val, ev->data, ev->data_len);
+    val[ev->data_len] = 0;
+    const char *key = strrchr(topic, '/');
+    if (!key || (key[1] != 'Q' && key[1] != 'A')) return;
+    setOutput(key + 1, atoi(val) != 0);
+  }
+}
+
+void startNet() {
+  if (mq) { esp_mqtt_client_stop(mq); esp_mqtt_client_destroy(mq); mq = NULL; }
+  if (mqOn) offNow = true;
+  mqOn = false;
+  mqErr = 0;
+  WiFi.disconnect(true);
+  if (!wifiSsid.length()) { WiFi.mode(WIFI_OFF); return; }
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
+  if (!mqttUrl.length() || !mqttTok.length()) return;
+  esp_mqtt_client_config_t cfg = {};
+  cfg.broker.address.uri = mqttUrl.c_str();
+  cfg.broker.verification.crt_bundle_attach = esp_crt_bundle_attach; // Zertifikat des Servers prüfen (z. B. Let's Encrypt)
+  cfg.credentials.username = "lm";
+  cfg.credentials.authentication.password = mqttTok.c_str();
+  cfg.session.keepalive = 30;
+  cfg.network.reconnect_timeout_ms = 5000;
+  cfg.network.timeout_ms = 10000;
+  mq = esp_mqtt_client_init(&cfg);
+  if (!mq) return;
+  esp_mqtt_client_register_event(mq, (esp_mqtt_event_id_t)ESP_EVENT_ANY_ID, mqttEvent, NULL);
+  esp_mqtt_client_start(mq);
+}
+
+String netStatus() {
+  String w = "aus";
+  if (wifiSsid.length()) {
+    wl_status_t st = WiFi.status();
+    w = st == WL_CONNECTED ? "verbunden" : st == WL_NO_SSID_AVAIL ? "nicht_gefunden" : st == WL_CONNECT_FAILED ? "abgelehnt" : "suche";
+  }
+  String m = !mqttUrl.length() || !wifiSsid.length() ? "aus" : w != "verbunden" ? "wartet" : mqOn ? "verbunden" : mqErr == 1 ? "abgelehnt" : mqErr == 2 ? "tls" : mqErr == 3 ? "server" : "verbinde";
+  String host = mqttUrl;
+  int p = host.indexOf("://");
+  if (p >= 0) host = host.substring(p + 3);
+  p = host.indexOf('/');
+  if (p >= 0) host = host.substring(0, p);
+  return "@net wlan=" + w + " mqtt=" + m + " ip=" + (w == "verbunden" ? WiFi.localIP().toString() : String("-")) + " | " + wifiSsid + " | " + host;
+}
+
 void hello() { Serial.printf("@lm LM-ESP32 %d %s\n", LM_VERSION, ESP.getChipModel()); }
 
 void setup() {
   Serial.begin(115200);
+  esp_log_level_set("*", ESP_LOG_NONE); // Meldungen von WLAN/TLS nicht in die Zeilen über USB mischen
   pico = String(ESP.getChipModel()).indexOf("PICO") >= 0;
   Signal next[MAX_SIG];
   int n = 0;
@@ -172,6 +288,12 @@ void setup() {
   if (!saved.length() || !parseConfig(saved, next, n, err)) loadDefaults(next, n);
   apply(next, n);
   hello();
+  wifiSsid = prefs.getString("ssid", "");
+  wifiPass = prefs.getString("pass", "");
+  mqttUrl = prefs.getString("url", "");
+  mqttBase = prefs.getString("base", "");
+  mqttTok = prefs.getString("tok", "");
+  startNet();
 }
 
 void command(String cmd) {
@@ -181,6 +303,41 @@ void command(String cmd) {
   if (cmd == "@hello") { hello(); return; }
   if (cmd == "@cfg") { Serial.println("@cfg " + currentConfig()); return; }
   if (cmd == "@off") { outputsOff(); Serial.println("@ok"); return; }
+  if (cmd == "@net") { Serial.println(netStatus()); return; }
+  if (cmd == "@netoff") {
+    wifiSsid = wifiPass = mqttUrl = mqttBase = mqttTok = "";
+    prefs.remove("ssid"); prefs.remove("pass"); prefs.remove("url"); prefs.remove("base"); prefs.remove("tok");
+    startNet();
+    Serial.println("@ok");
+    return;
+  }
+  if (cmd == "@wifi" || cmd.startsWith("@wifi ")) {
+    String rest = cmd.length() > 6 ? cmd.substring(6) : "";
+    int t = rest.indexOf('\t');
+    wifiSsid = t < 0 ? rest : rest.substring(0, t);
+    wifiPass = t < 0 ? "" : rest.substring(t + 1);
+    prefs.putString("ssid", wifiSsid);
+    prefs.putString("pass", wifiPass);
+    startNet();
+    Serial.println("@ok");
+    return;
+  }
+  if (cmd.startsWith("@mqtt ")) {
+    String rest = cmd.substring(6);
+    int a = rest.indexOf('\t'), b = rest.indexOf('\t', a + 1);
+    if (a < 0 || b < 0) { Serial.println("@err Format: @mqtt Adresse<Tab>Bereich<Tab>Token"); return; }
+    String url = rest.substring(0, a);
+    if (!url.startsWith("wss://") && !url.startsWith("ws://") && !url.startsWith("mqtts://") && !url.startsWith("mqtt://")) { Serial.println("@err Adresse: wss://…/mqtt"); return; }
+    mqttUrl = url;
+    mqttBase = rest.substring(a + 1, b);
+    mqttTok = rest.substring(b + 1);
+    prefs.putString("url", mqttUrl);
+    prefs.putString("base", mqttBase);
+    prefs.putString("tok", mqttTok);
+    startNet();
+    Serial.println("@ok");
+    return;
+  }
   if (cmd == "@default") {
     loadDefaults(next, n);
     apply(next, n);
@@ -207,10 +364,7 @@ void handle(String cmd) {
   int eq = cmd.indexOf('=');
   if (eq < 0) return;
   String addr = cmd.substring(0, eq);
-  bool on = cmd.substring(eq + 1).toInt() != 0;
-  for (int i = 0; i < count; i++) {
-    if (!sig[i].input && addr == sig[i].addr) digitalWrite(sig[i].pin, (on != sig[i].invert) ? HIGH : LOW);
-  }
+  setOutput(addr.c_str(), cmd.substring(eq + 1).toInt() != 0);
 }
 
 void loop() {
@@ -221,9 +375,18 @@ void loop() {
     if (v != sig[i].last) {
       sig[i].last = v;
       Serial.printf("%s=%d\n", sig[i].addr, v);
+      publish(sig[i].addr, v);
     }
   }
   if (millis() - lastAll > 2000) { lastAll = millis(); sendAll(); }
+  // MQTT: nach dem Verbinden und alle 5 s den ganzen Stand; Verbindung weg → Ausgänge aus
+  if (offNow) { offNow = false; outputsOff(); }
+  if (pubAll || (mqOn && millis() - lastPub > 5000)) { pubAll = false; lastPub = millis(); publishAll(); }
+  if (millis() - lastNet > 1000) {
+    lastNet = millis();
+    String s = netStatus();
+    if (s != netShown) { netShown = s; Serial.println(s); }
+  }
   // Zeilen vom PC
   while (Serial.available()) {
     char c = Serial.read();

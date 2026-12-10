@@ -60,7 +60,7 @@ test('Hardware: ESP32-Sketch nach der Zuordnungstabelle', () => {
   ]);
   assert.match(sk, /"I0\.0:4:i:1;"  \/\/ S1 – Start/);
   assert.match(sk, /"Q0\.0:16:o:0;"  \/\/ Y1 – Motor ein/);
-  assert.ok(!sk.includes('IW64'));
+  assert.ok(!sk.includes('"IW64:')); // Wortadressen sind keine Pins (IW64 = Temperatur vom LM75)
   assert.ok(sk.includes('Serial.printf("%s=%d\\n"'));
   assert.match(esp32Sketch([{ kind: 'out', name: 'Y1', addr: '%Q0.0' }], { lowActive: true }), /"Q0\.0:16:o:1;"/);
 });
@@ -129,13 +129,14 @@ test('ESP32-PICO-D4: 9/10 frei, 16/17 Flash; eigene Vorgabe', async () => {
   assert.ok(d.filter((r) => !r.input).every((r) => r.invert), 'PICO: LEDs low-aktiv');
 });
 
-test('Firmware 7: LC-Display über LCD0=… und MQTT, Node-RED reicht LCD-Zeilen weiter', async () => {
+test('Firmware 7/8: LC-Display + LM75 über LCD0=… und MQTT, Node-RED reicht LCD-Zeilen weiter', async () => {
   const { esp32Firmware, nodeRedFlow } = await import('../src/labs/hardware-files.js');
   const fw = esp32Firmware();
   assert.match(fw, /#include <Wire\.h>/);
   assert.match(fw, /lcdKey\(addr\.c_str\(\), row\)/);
   assert.match(fw, /@i2cscan/);
-  assert.match(fw, /lcd=0x%02X/);
+  assert.match(fw, /lcd=%s temp=%s/);
+  assert.match(fw, /IW64=/);
   assert.doesNotMatch(fw, /[\x00-\x08]/); // keine Steuerzeichen im Quelltext
   const toSer = nodeRedFlow({ url: 'x', token: 't', topicBase: 'b' }).find((n) => n.name === 'nur Ausgänge → Zeile');
   // eslint-disable-next-line no-new-func

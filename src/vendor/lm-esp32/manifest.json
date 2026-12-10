@@ -1,6 +1,6 @@
 {
   "name": "LM-ESP32 (SPS-Labor)",
-  "version": "7",
+  "version": "8",
   "new_install_prompt_erase": false,
   "builds": [
     {

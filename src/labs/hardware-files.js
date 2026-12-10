@@ -39,7 +39,7 @@ const comment = (s) => String(s ?? '').replace(/[\r\n*/]+/g, ' ').replace(/\s+/g
 
 // ---- Firmware LM-ESP32: Belegung im Board (über USB einstellbar), Zeilen „I0.0=1“ / „Q0.0=1“ ----
 
-export const FIRMWARE_VERSION = 7;
+export const FIRMWARE_VERSION = 8;
 export const BOARD_MAX = 32;
 const ADDR_RE = /^[IQEA]\d{1,3}\.[0-7]$/;
 
@@ -126,10 +126,11 @@ export function esp32Firmware(board = null) {
 //
 // Zeilen über USB (115200 Baud):
 //   ESP32 → PC:  I0.0=1            Eingang geändert (alle 2 s der ganze Stand)
+//                IW64=23.5         Temperatur in °C vom LM75 am I²C-Bus (ab Version 8, jede Sekunde bei Änderung)
 //   PC → ESP32:  Q0.0=1            Ausgang schalten
 //                LCD0=Besucher: 5  Zeile 1 (LCD0) bzw. 2 (LCD1) des LC-Displays (ab Version 7; ä ö ü ß ° µ gehen)
 //                ?                 alle Eingänge melden
-//                @hello            Kennung: @lm LM-ESP32 <Version> <Chip, z. B. ESP32-D0WD-V3 oder ESP32-PICO-D4> lcd=<0x27 oder ->
+//                @hello            Kennung: @lm LM-ESP32 <Version> <Chip, z. B. ESP32-D0WD-V3 oder ESP32-PICO-D4> lcd=<0x27 oder -> temp=<0x48 oder ->
 //                @i2cscan          Geräte am I²C-Bus (SDA 21, SCL 22): Zeilen „@i2c 0x27“, dann @ok
 //                @cfg              Belegung zeigen
 //                @cfg I0.0:4:i:1;… Belegung setzen und im Board speichern (Adresse:Pin:i/o:invertiert)
@@ -148,6 +149,8 @@ export function esp32Firmware(board = null) {
 //
 // LC-Display (wie am Schulboard): 16 × 2 Zeichen, HD44780 mit PCF8574 an I²C (SDA 21, SCL 22, Adresse 0x27
 // oder 0x3F – wird beim Start gesucht). Nur, wenn 21 und 22 nicht als Ein-/Ausgang belegt sind.
+// Temperatursensor LM75 (Adresse 0x48–0x4F, am Schulboard 0x48): Analogeingang IW64 in °C (0,1 genau);
+// im SPS-Labor ein Eingang mit Adresse %IW64, z. B. rTemp (REAL).
 // Bricht die Verbindung ab, gehen alle Ausgänge aus.
 //
 // Eingänge mit INPUT_PULLUP: Taster/Schalter gegen GND – gedrückt = LOW, darum invertiert (1).
@@ -210,6 +213,9 @@ bool wireOn = false;
 String lcdShown[LCD_ROWS];
 char lcdIn[LCD_ROWS][48];        // Zeile von MQTT (anderer Task) – schreibt loop()
 volatile bool lcdNew[LCD_ROWS];
+int tempAddr = 0;                // LM75: 0 = keiner
+float tempLast = -999;
+unsigned long lastTemp = 0;
 portMUX_TYPE lcdMux = portMUX_INITIALIZER_UNLOCKED;
 
 void lcdNibble(uint8_t v) {      // v: obere 4 Bit Daten, unten RS
@@ -262,12 +268,28 @@ void lcdLine(int row, const String &text) {
 
 bool i2cThere(int addr) { Wire.beginTransmission(addr); return Wire.endTransmission() == 0; }
 
+// LM75: Register 0 = Temperatur, 2 Byte, obere 9–11 Bit in 1/256 °C
+bool tempRead(int addr, float &t) {
+  Wire.beginTransmission(addr);
+  Wire.write(0);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(addr, 2) != 2) return false;
+  int16_t raw = (int16_t)((Wire.read() << 8) | Wire.read());
+  t = raw / 256.0;
+  return t > -55 && t < 130;
+}
+
+String tempText() { return String(round(tempLast * 10) / 10.0, 1); }
+
 // Display suchen und einschalten – nur, wenn SDA/SCL nicht als Ein- oder Ausgang belegt sind
 void lcdSetup() {
   bool busy = false;
   for (int i = 0; i < count; i++) if (sig[i].pin == LCD_SDA || sig[i].pin == LCD_SCL) busy = true;
-  if (busy) { if (wireOn) { Wire.end(); wireOn = false; } lcdAddr = 0; return; }
+  if (busy) { if (wireOn) { Wire.end(); wireOn = false; } lcdAddr = 0; tempAddr = 0; return; }
   if (!wireOn) { Wire.begin(LCD_SDA, LCD_SCL); wireOn = true; }
+  tempAddr = 0;
+  float t;
+  for (int a = 0x48; a <= 0x4F && !tempAddr; a++) if (i2cThere(a) && tempRead(a, t)) { tempAddr = a; tempLast = -999; }
   const int cand[] = { 0x27, 0x3F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E };
   int found = 0;
   for (int a : cand) if (i2cThere(a)) { found = a; break; }
@@ -384,6 +406,7 @@ void sendAll() {
     if (!sig[i].input) continue;
     Serial.printf("%s=%d\\n", sig[i].addr, readInput(sig[i]));
   }
+  if (tempAddr && tempLast > -100) Serial.println("IW64=" + tempText());
 }
 
 // Vorgabe laden: die obere, beim PICO-D4 die eigene, falls die obere dort Flash-Pins nutzt
@@ -398,8 +421,15 @@ void publish(const char *addr, int v) {
   esp_mqtt_client_publish(mq, t.c_str(), v ? "1" : "0", 1, 0, 0);
 }
 
+void publishText(const char *addr, const String &v) {
+  if (!mq || !mqOn) return;
+  String t = mqttBase + "/sps/" + addr;
+  esp_mqtt_client_publish(mq, t.c_str(), v.c_str(), 0, 0, 0);
+}
+
 void publishAll() {
   for (int i = 0; i < count; i++) if (sig[i].input) publish(sig[i].addr, readInput(sig[i]));
+  if (tempAddr && tempLast > -100) publishText("IW64", tempText());
 }
 
 void mqttEvent(void *arg, esp_event_base_t base, int32_t id, void *data) {
@@ -571,8 +601,9 @@ String netStatus() {
 }
 
 void hello() {
-  if (lcdAddr) Serial.printf("@lm LM-ESP32 %d %s lcd=0x%02X\\n", LM_VERSION, ESP.getChipModel(), lcdAddr);
-  else Serial.printf("@lm LM-ESP32 %d %s lcd=-\\n", LM_VERSION, ESP.getChipModel());
+  String lcd = lcdAddr ? "0x" + String(lcdAddr, HEX) : "-";
+  String tmp = tempAddr ? "0x" + String(tempAddr, HEX) : "-";
+  Serial.printf("@lm LM-ESP32 %d %s lcd=%s temp=%s\\n", LM_VERSION, ESP.getChipModel(), lcd.c_str(), tmp.c_str());
 }
 
 void setup() {
@@ -729,6 +760,16 @@ void loop() {
       sig[i].last = v;
       Serial.printf("%s=%d\\n", sig[i].addr, v);
       publish(sig[i].addr, v);
+    }
+  }
+  // Temperatur (LM75): jede Sekunde lesen, bei Änderung um 0,1 °C melden
+  if (tempAddr && millis() - lastTemp > 1000) {
+    lastTemp = millis();
+    float t;
+    if (tempRead(tempAddr, t) && fabs(round(t * 10) / 10.0 - tempLast) > 0.05) {
+      tempLast = round(t * 10) / 10.0;
+      Serial.println("IW64=" + tempText());
+      publishText("IW64", tempText());
     }
   }
   if (millis() - lastAll > 2000) { lastAll = millis(); sendAll(); }

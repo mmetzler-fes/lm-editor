@@ -104,8 +104,8 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
       const [, , ver, model = '', ...more] = line.split(/\s+/); // @lm LM-ESP32 7 ESP32-PICO-D4 lcd=0x27 (Version 1: ohne Modell)
       const v = Number(ver);
       const fresh = !firmware;
-      const lcd = more.find((t) => t.startsWith('lcd='))?.slice(4) || '';
-      firmware = { version: Number.isFinite(v) ? v : 0, model, lcd: lcd === '-' ? '' : lcd };
+      const kv = (k) => { const t = more.find((x) => x.startsWith(`${k}=`))?.slice(k.length + 1) || ''; return t === '-' ? '' : t; };
+      firmware = { version: Number.isFinite(v) ? v : 0, model, lcd: kv('lcd'), temp: kv('temp') };
       if (fresh) { void readBoard(); paint(); }
       return;
     }
@@ -404,7 +404,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   let noderedBox = null;
 
   function renderPanel() {
-    const status = busy || { online: usb ? `Verbunden über USB${firmware ? ` – Firmware LM-ESP32 ${firmware.version}${firmware.model ? ` (${firmware.model})` : ''}${firmware.version >= 7 ? ` · LC-Display ${firmware.lcd ? `an ${firmware.lcd}` : 'nicht gefunden'}` : ' · LC-Display erst ab Firmware 7'}` : ' – keine Antwort der Firmware (eigener Sketch? sonst EN/RST-Taste am ESP32 drücken)'}` : `Verbunden über MQTT – Bereich ${base}/sps`, connecting: 'Verbinde …', error: `⚠️ ${stateText}`, offline: stateText || 'Nicht verbunden' }[state] || '';
+    const status = busy || { online: usb ? `Verbunden über USB${firmware ? ` – Firmware LM-ESP32 ${firmware.version}${firmware.model ? ` (${firmware.model})` : ''}${firmware.version >= 7 ? ` · LC-Display ${firmware.lcd ? `an ${firmware.lcd}` : 'nicht gefunden'}` : ' · LC-Display erst ab Firmware 7'}${firmware.temp ? ` · Temperatur (LM75) als %IW64` : ''}` : ' – keine Antwort der Firmware (eigener Sketch? sonst EN/RST-Taste am ESP32 drücken)'}` : `Verbunden über MQTT – Bereich ${base}/sps`, connecting: 'Verbinde …', error: `⚠️ ${stateText}`, offline: stateText || 'Nicht verbunden' }[state] || '';
     const linked = online() || state === 'connecting';
     const low = h('input', { type: 'checkbox' });
     try { low.checked = localStorage.getItem('lm-hw-low') === '1'; } catch (_) { /* ohne */ }
@@ -617,7 +617,7 @@ export function mountLabHardware({ getSt, say, openPop, onInput, exam = false })
     input(x, sim, analog = false) {
       const v = hw.value(x);
       if (v === undefined) return sim;
-      if (analog) return v;
+      if (analog || /^[IE][WD]\d/.test(hwKey(x))) return v; // Analogwert (z. B. %IW64 = Temperatur vom LM75)
       // Elektrischer Zustand wie vom ESP32 gemeldet: weicht er von der Ruhelage ab (Schließer 0, Öffner 1), gilt er.
       const sig = v ? 1 : 0;
       return sig !== (x.contact === 'NC' ? 1 : 0) ? sig : sim;

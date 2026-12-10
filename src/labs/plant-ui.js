@@ -6,7 +6,7 @@
 
 import { folderOptions } from './plant-library.js';
 import { mountPlantLibrary, plantStore, builtinEntries, pickPlcFiles, plcEntry, readAs, loadImg, toPng } from './plant-library-ui.js';
-import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize, lcdDims, lcdNames, plantSetPoti, ANALOG_MAX } from './plant-core.js';
+import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize, lcdDims, lcdNames, plantSetPoti, potiMax, ANALOG_MAX } from './plant-core.js';
 import { spsWalk, spsIsStep, spsInsertIo, spsNextAddr } from './lab-core.js';
 import { h, field, svgPoint, zoomScrollOffset } from './labs.js';
 
@@ -575,10 +575,11 @@ export function mountPlant(host, ctx) {
         break;
       case 'poti':
         rows.push(row('Eingang', pick(it.in, ['in'], set(it, 'in'))),
-          row('Start', numF(Math.round((it.value ?? 0) * 100 / ANALOG_MAX), (v) => set(it, 'value')(Math.round(Math.max(0, Math.min(100, v)) * ANALOG_MAX / 100))), ' %'),
+          row('Bereich', '0 … ', numF(it.max ?? ANALOG_MAX, (v) => set(it, 'max')(v > 0 && v !== ANALOG_MAX ? v : '')), ' ', field(it.unit ?? '', set(it, 'unit'), { size: 4, placeholder: 'Einheit' })),
+          row('Start', numF(Math.round((it.value ?? 0) * 100 / potiMax(it)), (v) => set(it, 'value')(Math.max(0, Math.min(100, v)) * potiMax(it) / 100)), ' %'),
           row('Länge', numF(it.w ?? 5, (v) => set(it, 'w')(Math.max(2, v)))),
           row('Beschriftung', field(it.label ?? '', set(it, 'label'), { size: 12 })),
-          h('div', { class: 'lab-hint', text: 'Liefert 0 … 27648 (= 100 %, wie eine S7-Analogbaugruppe) – Eingang z. B. %IW4. Im Lauf am Regler ziehen; mit 🔌 Hardware gilt das Poti am Board (GPIO 34).' }));
+          h('div', { class: 'lab-hint', text: 'Liefert 0 … 27648 (= 100 %, wie eine S7-Analogbaugruppe) – Eingang z. B. %IW4; oder einen eigenen Bereich, z. B. 0 … 50 °C für die Temperatur %IW64. Im Lauf am Regler ziehen; mit 🔌 Hardware gilt der Wert vom Board (Poti GPIO 34, LM75).' }));
         break;
       case 'lcd': {
         const [cols, nrows] = lcdDims(it);
@@ -895,7 +896,7 @@ export function mountPlant(host, ctx) {
       const setFrom = (ev) => {
         const [px] = svgPoint(svgEl, ev);
         const { w } = plantSize(it);
-        plantSetPoti(world, it.id, ((px - (it.x || 0) - 0.5) / Math.max(0.5, w - 1)) * ANALOG_MAX);
+        plantSetPoti(world, it.id, (px - (it.x || 0) - 0.5) / Math.max(0.5, w - 1), potiMax(it));
         render();
       };
       setFrom(e);

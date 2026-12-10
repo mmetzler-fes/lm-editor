@@ -73,8 +73,9 @@
 //   {Name:5.1} mit einer Nachkommastelle, {Name?Ein:Aus} Text je nach Signal. Das erste LCD ohne noHw
 //   zeigt dasselbe auf dem echten Display am ESP32 (🔌 Hardware, Zeilen LCD0=… / Thema <Bereich>/sps/LCD0).
 //
-// Poti / Schieberegler: { type: 'poti', x, y, w: 5, in: 'iwPoti', value: 0, label? } – liefert einen Analogwert
-//   0 … 27648 (wie eine S7-Analogbaugruppe, z. B. %IW4); im Lauf am Regler ziehen. Mit 🔌 Hardware gilt das
+// Poti / Schieberegler: { type: 'poti', x, y, w: 5, in: 'iwPoti', value: 0, max?: 27648, unit?, label? } – liefert
+//   einen Analogwert 0 … max (Vorgabe 27648 wie eine S7-Analogbaugruppe, z. B. %IW4; oder z. B. max 50, unit '°C'
+//   für eine simulierte Temperatur %IW64); im Lauf am Regler ziehen. Mit 🔌 Hardware gilt das
 //   echte Poti am Board – der Regler zeigt dann dessen Wert.
 // Lampe dim: true – dimmbar: Helligkeit aus dem Wert des Ausgangs (0 … 27648, z. B. PWM %QW4); 1/0 = hell/aus.
 //
@@ -824,15 +825,18 @@ export function plantAnalogNames(plant) {
   return names;
 }
 
-/** Stellung eines Potis (0 … 27648): im Lauf world.poti, sonst der Startwert. */
+/** Vollausschlag eines Potis: max (Vorgabe 27648). */
+export const potiMax = (it) => Math.max(1, num(it?.max, ANALOG_MAX));
+/** Stellung eines Potis (0 … max): im Lauf world.poti, sonst der Startwert; ganze Zahlen, bei kleinem max 0,1 genau. */
 export function potiValue(it, world) {
-  const v = world?.poti?.[it.id] ?? num(it.value, 0);
-  return Math.max(0, Math.min(ANALOG_MAX, Math.round(v)));
+  const max = potiMax(it);
+  const v = Math.max(0, Math.min(max, world?.poti?.[it.id] ?? num(it.value, 0)));
+  return max >= 1000 ? Math.round(v) : Math.round(v * 10) / 10;
 }
-/** Poti im Lauf verstellen (Ziehen am Regler). */
-export function plantSetPoti(world, id, v) {
+/** Poti im Lauf verstellen (Ziehen am Regler): Anteil 0 … 1. */
+export function plantSetPoti(world, id, f, max = ANALOG_MAX) {
   if (!world) return;
-  (world.poti ||= {})[id] = Math.max(0, Math.min(ANALOG_MAX, Math.round(Number(v) || 0)));
+  (world.poti ||= {})[id] = Math.max(0, Math.min(1, Number(f) || 0)) * max;
 }
 
 /**
@@ -1361,8 +1365,9 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
       case 'poti': {
         // Wert: was die Steuerung sieht (mit 🔌 Hardware das echte Poti), sonst die eigene Stellung
         const n = String(it.in ?? '').trim();
-        const v = Math.max(0, Math.min(ANALOG_MAX, n && n in env && typeof env[n] === 'number' ? env[n] : potiValue(it, world)));
-        const f = v / ANALOG_MAX;
+        const max = potiMax(it);
+        const v = Math.max(0, Math.min(max, n && n in env && typeof env[n] === 'number' ? env[n] : potiValue(it, world)));
+        const f = v / max;
         const x0 = x + 0.5;
         const x1 = x + w - 0.5;
         const cy = y + 0.75;
@@ -1370,7 +1375,8 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         g += `<line x1="${r3(x0)}" y1="${r3(cy)}" x2="${r3(x1)}" y2="${r3(cy)}" stroke="#cbd5e1" stroke-width="0.18" stroke-linecap="round"/>`;
         g += `<line x1="${r3(x0)}" y1="${r3(cy)}" x2="${r3(x0 + (x1 - x0) * f)}" y2="${r3(cy)}" stroke="#2563eb" stroke-width="0.18" stroke-linecap="round"/>`;
         g += `<circle cx="${r3(x0 + (x1 - x0) * f)}" cy="${r3(cy)}" r="0.32" fill="#ffffff" stroke="#1d4ed8" stroke-width="0.08"/>`;
-        g += txt(x, y + 0.05, `${it.label || n || 'Poti'}: ${Math.round(f * 100)} %`, 0.34, '#334155', 'start');
+        const shown = it.unit ? `${String(Math.round(v * 10) / 10).replace('.', ',')} ${it.unit}` : `${Math.round(f * 100)} %`;
+        g += txt(x, y + 0.05, `${it.label || n || 'Poti'}: ${shown}`, 0.34, '#334155', 'start');
         g = `<g data-ppoti="${esc(it.id)}" style="cursor:ew-resize">${g}</g>`;
         break;
       }

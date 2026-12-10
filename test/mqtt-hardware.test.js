@@ -102,3 +102,11 @@ test('Hardware: Node-RED-Flow mit Broker, Themen und Port', () => {
   assert.equal(new Function('msg', toSer.func)({ topic: 'lm/u/T/sps/I0.0', payload: '1' }), null);
   assert.equal(new Function('msg', toSer.func)({ topic: 'lm/u/T/sps/Q0.0', payload: '1' }).payload, 'Q0.0=1');
 });
+
+test('E/A und I/Q sind dasselbe Signal (Tabelle deutsch, ESP32 international)', async () => {
+  const { hwCanon, boardErrors } = await import('../src/labs/hardware-files.js');
+  assert.equal(hwCanon('E0.3'), 'I0.3');
+  assert.equal(hwCanon('A1.7'), 'Q1.7');
+  assert.equal(hwCanon('Q0.0'), 'Q0.0');
+  assert.ok(boardErrors([{ addr: 'A0.0', pin: 16, input: false }, { addr: 'Q0.0', pin: 17, input: false }]).some((e) => /doppelt/.test(e)));
+});

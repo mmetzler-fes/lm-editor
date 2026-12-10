@@ -8,7 +8,7 @@
 import { h } from './labs.js';
 import { connectMqtt } from './mqtt-client.js';
 import {
-  hwKey, hwIsInput, hwIsOutput, hwTopic, hwValue, esp32Sketch, nodeRedFlow,
+  hwKey, hwCanon, hwIsInput, hwIsOutput, hwTopic, hwValue, esp32Sketch, nodeRedFlow,
   defaultBoard, boardFromTable, boardErrors, formatBoard, parseBoard, boardPinOk, FIRMWARE_VERSION, BOARD_MAX,
 } from './hardware-files.js';
 import { serialSupported, pickPort, openLine, flashFirmware } from './esp-usb.js';
@@ -61,11 +61,12 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
 
   // ---------- Eingänge (gleich für USB und MQTT) ----------
   function gotInput(key, payload) {
-    const x = io().find((r) => hwIsInput(r) && hwKey(r) === key);
+    const x = io().find((r) => hwIsInput(r) && hwCanon(hwKey(r)) === hwCanon(key)); // ESP32 meldet I0.0, Tabelle sagt E0.0
     if (!x) return;
     const v = hwValue(payload);
-    if (v === null || inputs.get(key) === v) return;
-    inputs.set(key, v);
+    const k = hwKey(x);
+    if (v === null || inputs.get(k) === v) return;
+    inputs.set(k, v);
     onInput(x, v);
   }
 
@@ -200,7 +201,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
       const key = hwKey(x);
       if (sent.get(key) === v) continue;
       sent.set(key, v);
-      if (usb) void usb.write(`${key}=${v}`);
+      if (usb) void usb.write(`${board?.find((r) => hwCanon(r.addr) === hwCanon(key))?.addr || key}=${v}`); // Name wie im ESP32 (A0.0 ↔ Q0.0)
       else conn.publish(hwTopic(base, key), String(v));
     }
   }
@@ -254,8 +255,8 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
     draft ||= board.map((r) => ({ ...r }));
     const errs = boardErrors(draft);
     const changed = formatBoard(draft) !== formatBoard(board);
-    const used = new Set(draft.map((r) => r.addr));
-    const missing = io().map(hwKey).filter((k, i) => /^[IQEA]\d+\.[0-7]$/.test(k) && (hwIsInput(io()[i]) || hwIsOutput(io()[i])) && !used.has(k));
+    const used = new Set(draft.map((r) => hwCanon(r.addr)));
+    const missing = io().map(hwKey).filter((k, i) => /^[IQEA]\d+\.[0-7]$/.test(k) && (hwIsInput(io()[i]) || hwIsOutput(io()[i])) && !used.has(hwCanon(k)));
     const rerender = () => paint();
     const rows = draft.map((r, i) => h('tr', {},
       h('td', {}, h('input', { class: 'lab-input', value: r.addr, size: 5, oninput: (e) => { r.addr = e.target.value.trim().toUpperCase(); r.input = /^[IE]/.test(r.addr); }, onchange: rerender })),

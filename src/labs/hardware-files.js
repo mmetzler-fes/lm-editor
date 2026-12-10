@@ -8,6 +8,8 @@ export function hwKey(x) {
   const n = String(x?.name ?? '').trim();
   return /^[\w.-]{1,40}$/.test(n) ? n : '';
 }
+/** Adresse ohne Sprachunterschied: E = I (Eingang), A = Q (Ausgang) – E0.0 und I0.0 sind dasselbe Signal. */
+export const hwCanon = (k) => String(k ?? '').replace(/^E/, 'I').replace(/^A/, 'Q');
 export const hwIsInput = (x) => x?.kind === 'in';
 export const hwIsOutput = (x) => x?.kind === 'out';
 /** Thema eines Signals im eigenen Bereich. */
@@ -73,8 +75,8 @@ export function boardErrors(list) {
     const a = String(r?.addr ?? '');
     if (!ADDR_RE.test(a)) { errs.push(`Adresse „${a}“: so wie I0.0 oder Q1.7.`); continue; }
     if (/^[IE]/.test(a) !== !!r.input) errs.push(`${a}: ${r.input ? 'Eingänge beginnen mit I' : 'Ausgänge beginnen mit Q'}.`);
-    if (addrs.has(a)) errs.push(`${a} steht doppelt da.`);
-    addrs.add(a);
+    if (addrs.has(hwCanon(a))) errs.push(`${a} steht doppelt da.`);
+    addrs.add(hwCanon(a));
     if (!boardPinOk(r.pin, !!r.input)) errs.push(`${a}: Pin ${r.pin} geht ${r.pin >= 34 && r.pin <= 39 ? 'nur für Eingänge' : 'nicht (Boot-, Flash- oder USB-Pin bzw. gibt es nicht)'}.`);
     else if (pins.has(r.pin)) errs.push(`Pin ${r.pin} ist doppelt belegt.`);
     pins.add(r.pin);

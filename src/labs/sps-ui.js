@@ -14,6 +14,7 @@ import { h, field, mountZoomViewport } from './labs.js';
 import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
 import { mountPlant } from './plant-ui.js';
 import { mountHardware } from './hardware.js';
+import { tiaScl, tiaTagXlsx } from './tia-export.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const CYCLE_MS = 50;
@@ -304,6 +305,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       h('button', { type: 'button', class: 'lab-btn', onclick: stop, disabled: !rt, title: 'Steuerung stoppen und zurücksetzen' }, '⏹ Stopp'),
       plant.fullButton(),
       hw.button(),
+      exam ? null : h('button', { type: 'button', class: 'lab-btn', title: 'Ablaufkette als SCL-Quelle und Variablentabelle für TIA Portal', onclick: (e) => popTia(e) }, '⬇ TIA'),
       h('span', { class: 'lab-hint', text: rt ? '' : 'Eingänge in der Zuordnungstabelle betätigen (Taster: drücken, rastend: antippen).' }));
   }
   function renderLive() {
@@ -377,6 +379,30 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   const byStep = (id) => allSteps().find((x) => x.id === id) || null;
   let pop = null;
   const closePop = () => { pop?.remove(); pop = null; };
+  // ⬇ TIA: Ablaufkette als externe SCL-Quelle (FB, Instanz-DB, OB „LM_Main“) und Variablentabelle (.xlsx)
+  let tiaPrefix = '';
+  function saveFile(name, data, type) {
+    const url = URL.createObjectURL(new Blob([data], { type }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: name });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  function popTia(e) {
+    const all = canon();
+    const res = () => tiaScl(all, { prefix: tiaPrefix });
+    const { problems, tags } = res();
+    const prefix = field(tiaPrefix, (v) => { tiaPrefix = v.trim().replace(/[^A-Za-z0-9_]/g, ''); }, { size: 8, placeholder: 'z. B. LM_' });
+    openPop(e, '⬇ Für TIA Portal (S7-1500 / S7-1200)', h('div', { class: 'tia-panel' },
+      h('p', { class: 'lab-hint', text: 'SCL-Quelle: die Ablaufkette als FB „LM_Ablauf“ mit Instanz-DB und eigenem Programmzyklus-OB „LM_Main“. In TIA: Externe Quellen → Neue externe Datei hinzufügen → Rechtsklick → „Bausteine aus Quelle generieren“. Vorhandene Bausteine bleiben unberührt.' }),
+      h('p', { class: 'lab-hint', text: `Variablentabelle „LM_Variablen“ (${tags.length} Variablen mit Adresse): PLC-Variablen → Importieren. Gibt es die Variablen im Projekt schon (gleiche Namen und Adressen), diesen Schritt weglassen.` }),
+      h('label', { class: 'lab-row' }, 'Präfix vor den PLC-Variablen ', prefix),
+      problems.length ? h('ul', { class: 'lab-hint hw-warn' }, ...problems.map((t) => h('li', { text: t }))) : null,
+      h('div', { class: 'lab-row' },
+        h('button', { type: 'button', class: 'lab-btn lab-btn-primary', onclick: () => { prefix.dispatchEvent(new Event('change')); saveFile('LM_Ablauf.scl', res().text, 'text/plain;charset=utf-8'); say('⬇ LM_Ablauf.scl gespeichert'); } }, '⬇ SCL-Quelle'),
+        h('button', { type: 'button', class: 'lab-btn', onclick: () => { prefix.dispatchEvent(new Event('change')); saveFile('LM_Variablen.xlsx', tiaTagXlsx(res().tags, { table: 'LM_Variablen' }), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); say('⬇ LM_Variablen.xlsx gespeichert'); } }, '⬇ Variablentabelle'))));
+  }
   function openPop(e, title, ...rows) {
     closePop();
     // Am Labor (nicht in der Zeichnung): Die Zeichnung wird bei jeder Änderung neu aufgebaut.

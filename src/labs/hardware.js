@@ -342,7 +342,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   let noderedBox = null;
 
   function renderPanel() {
-    const status = busy || { online: usb ? `Verbunden über USB${firmware ? ` – Firmware LM-ESP32 ${firmware.version}` : ' – eigener Sketch'}` : `Verbunden über MQTT – Bereich ${base}/sps`, connecting: 'Verbinde …', error: `⚠️ ${stateText}`, offline: stateText || 'Nicht verbunden' }[state] || '';
+    const status = busy || { online: usb ? `Verbunden über USB${firmware ? ` – Firmware LM-ESP32 ${firmware.version}${firmware.model ? ` (${firmware.model})` : ''}` : ' – keine Antwort der Firmware (eigener Sketch? sonst EN/RST-Taste am ESP32 drücken)'}` : `Verbunden über MQTT – Bereich ${base}/sps`, connecting: 'Verbinde …', error: `⚠️ ${stateText}`, offline: stateText || 'Nicht verbunden' }[state] || '';
     const linked = online() || state === 'connecting';
     const low = h('input', { type: 'checkbox' });
     try { low.checked = localStorage.getItem('lm-hw-low') === '1'; } catch (_) { /* ohne */ }

@@ -21,6 +21,21 @@ export async function pickPort({ ask = true } = {}) {
  * Zeilenweise Verbindung (115200 Baud). `onLine(text)` je Zeile, `onClose()` wenn das Gerät weg ist
  * (Kabel gezogen) – nicht nach close(). Liefert { port, write(line), close() }.
  */
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Sauberer Neustart über die Steuerleitungen (Auto-Reset der Boards: RTS → EN, DTR → IO0): kurz Reset, dann beide
+ * frei – so startet die Firmware und nicht der Flash-Modus. Beim Öffnen setzt der Browser DTR und RTS; je nach
+ * Reihenfolge hing der ESP32 sonst stumm im Flash-Modus (ESP32-PICO-D4, 2026-12-10).
+ */
+async function cleanStart(port) {
+  try {
+    await port.setSignals({ dataTerminalReady: false, requestToSend: true }); // Reset, IO0 hoch
+    await wait(120);
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false }); // Start der Firmware
+  } catch (_) { /* Adapter ohne Steuerleitungen: nichts zu tun */ }
+}
+
 export async function openLine(port, { onLine, onClose } = {}) {
   try {
     await port.open({ baudRate: 115200 });
@@ -30,6 +45,7 @@ export async function openLine(port, { onLine, onClose } = {}) {
     }
     throw err;
   }
+  await cleanStart(port);
   const enc = new TextEncoder();
   const writer = port.writable.getWriter();
   let reader = null;
@@ -74,6 +90,7 @@ export async function openLine(port, { onLine, onClose } = {}) {
     async close() {
       if (closed) return;
       closed = true;
+      try { await port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch (_) { /* schon zu */ }
       try { await reader?.cancel(); } catch (_) { /* schon zu */ }
       await loop.catch(() => {});
       try { await writer.close(); } catch (_) { /* schon zu */ }

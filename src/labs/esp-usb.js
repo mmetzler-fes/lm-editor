@@ -85,8 +85,10 @@ const FIRMWARE_DIR = new URL('../vendor/lm-esp32/', import.meta.url);
  */
 export async function flashFirmware(port, { onStep = () => {}, onProgress = () => {} } = {}) {
   onStep('Firmware wird geladen …');
-  const manifest = await (await fetch(new URL('manifest.json', FIRMWARE_DIR))).json();
-  const build = manifest.builds.find((b) => b.chipFamily === 'ESP32');
+  const mres = await fetch(new URL('manifest.json', FIRMWARE_DIR));
+  const manifest = mres.ok ? await mres.json().catch(() => null) : null;
+  const build = manifest?.builds?.find((b) => b.chipFamily === 'ESP32');
+  if (!build) throw new Error('Die Firmware liegt nicht auf dem Server (vendor/lm-esp32/manifest.json fehlt).');
   const files = await Promise.all(build.parts.map(async (p) => {
     const res = await fetch(new URL(p.path, FIRMWARE_DIR));
     if (!res.ok) throw new Error(`${p.path} fehlt auf dem Server.`);

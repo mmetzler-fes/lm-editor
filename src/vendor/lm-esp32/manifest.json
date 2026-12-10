@@ -1,0 +1,28 @@
+{
+  "name": "LM-ESP32 (SPS-Labor)",
+  "version": "1",
+  "new_install_prompt_erase": false,
+  "builds": [
+    {
+      "chipFamily": "ESP32",
+      "parts": [
+        {
+          "path": "bootloader.bin",
+          "offset": 4096
+        },
+        {
+          "path": "partitions.bin",
+          "offset": 32768
+        },
+        {
+          "path": "boot_app0.bin",
+          "offset": 57344
+        },
+        {
+          "path": "lm-esp32.bin",
+          "offset": 65536
+        }
+      ]
+    }
+  ]
+}

@@ -1162,6 +1162,13 @@ const LAMP_COLOR = { yellow: '#facc15', red: '#ef4444', green: '#22c55e', blue: 
  */
 export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {}, edit = false, sel = null, print = false, hw = null } = {}) {
   const fromHw = (n) => !!(n && hw && hw.has(String(n).trim())); // Wert kommt von der Hardware (🔌)
+  /** Zahl vom Board (hw: Map Name → Wert) – sonst der Wert der Steuerung; auch im Stopp. undefined = keiner. */
+  const hwNum = (n) => {
+    const k = String(n ?? '').trim();
+    const a = hw?.get?.(k);
+    if (typeof a === 'number' && Number.isFinite(a)) return a;
+    return typeof env[k] === 'number' && Number.isFinite(env[k]) ? env[k] : undefined;
+  };
   const ioByName = (n) => io.find((x) => n && String(x.name ?? '').trim() === String(n).trim()) || null;
   const W = p.w || 24;
   const H = p.h || 12;
@@ -1405,8 +1412,8 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
         const n = String(it.in ?? '').trim();
         const max = potiMax(it);
         const board = fromHw(n);
-        const own = !board && (!n || world?.potiDrag === it.id || !(n in env) || typeof env[n] !== 'number');
-        const v = Math.max(0, Math.min(max, own ? potiValue(it, world) : env[n]));
+        const ext = board ? hwNum(n) : world?.potiDrag === it.id ? undefined : n && typeof env[n] === 'number' && Number.isFinite(env[n]) ? env[n] : undefined;
+        const v = Math.max(0, Math.min(max, ext ?? potiValue(it, world)));
         const f = v / max;
         const x0 = x + 0.5;
         const x1 = x + w - 0.5;
@@ -1423,7 +1430,7 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
       case 'temp': {
         const n = String(it.in ?? '').trim();
         const board = fromHw(n);
-        const t = board && typeof env[n] === 'number' ? env[n] : tempValue(it, world);
+        const t = (board ? hwNum(n) : undefined) ?? tempValue(it, world);
         const lo = num(it.min, 0);
         const hi = num(it.max, 50);
         const f = Math.max(0, Math.min(1, (t - lo) / Math.max(1, hi - lo)));

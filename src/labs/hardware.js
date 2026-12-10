@@ -627,8 +627,8 @@ export function mountLabHardware({ getSt, say, openPop, onInput, exam = false })
       hw.outputs(vars, st?.plant ? plantLcd(st.plant, world, vars) : null);
     },
     stop: () => hw.outputs(null),
-    /** Namen der Eingänge, deren Wert gerade von der Hardware kommt (Poti, Temperatur … zeigen dann den Wert vom Board). */
-    names: () => new Set(io().filter((x) => x.kind === 'in' && x.name && hw.value(x) !== undefined).map((x) => String(x.name).trim())),
+    /** Eingänge, deren Wert gerade von der Hardware kommt: Map Name → Wert (Poti, Temperatur … zeigen ihn auch im Stopp). */
+    names: () => new Map(io().filter((x) => x.kind === 'in' && x.name && hw.value(x) !== undefined).map((x) => [String(x.name).trim(), hw.value(x)])),
     destroy: () => hw.destroy(),
   };
 }

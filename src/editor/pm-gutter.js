@@ -61,6 +61,14 @@ export function mountBlockGutter(scroller, pm, openMenu) {
   line.className = 'ds-pm-gline';
   line.hidden = true;
   scroller.append(bar, line);
+  // Textfläche im Stift-Editor: ⠿ und (+) links außerhalb des Rahmens, damit sie keinen Text verdecken
+  // (die Fläche hat keinen Rand und schneidet bei fester Größe ab). Die Leiste liegt dann am äußeren Rahmen.
+  let layer = scroller;
+  const outside = () => {
+    const free = scroller.closest('.ink-rich-inline-free');
+    if (free && layer !== free) { layer = free; free.append(bar, line); bar.classList.add('ds-pm-gutter-out'); }
+    return layer !== scroller;
+  };
 
   let cur = null; // { pos, node, dom, before }
   let dragging = false;
@@ -100,15 +108,17 @@ export function mountBlockGutter(scroller, pm, openMenu) {
   };
   const place = () => {
     if (!cur) return;
-    const sr = scroller.getBoundingClientRect();
+    const out = outside();
+    const sr = layer.getBoundingClientRect();
     // Das Blatt kann verkleinert sein (CSS zoom): Bildschirm-Pixel → Pixel im Blatt.
-    const k = scroller.offsetWidth ? sr.width / scroller.offsetWidth || 1 : 1;
-    const x = (cx) => (cx - sr.left - scroller.clientLeft * k) / k + scroller.scrollLeft;
-    const y = (cy) => (cy - sr.top - scroller.clientTop * k) / k + scroller.scrollTop;
+    const k = layer.offsetWidth ? sr.width / layer.offsetWidth || 1 : 1;
+    const x = (cx) => (cx - sr.left - layer.clientLeft * k) / k + layer.scrollLeft;
+    const y = (cy) => (cy - sr.top - layer.clientTop * k) / k + layer.scrollTop;
     const r = cur.dom.getBoundingClientRect();
     const left = x(contentLeft());
     const pr = (parseFloat(getComputedStyle(view.dom).paddingRight) || 0) * k;
-    bar.style.left = `${Math.max(0, left - GUTTER_PX)}px`;
+    // Außen: ⠿ und (+) (42 px) plus 6 px Polsterung reichen genau bis an den Text – die Maus verliert sie nicht.
+    bar.style.left = out ? `${left - 48}px` : `${Math.max(0, left - GUTTER_PX)}px`;
     bar.style.top = `${y(r.top)}px`;
     bar.hidden = false;
     plus.title = cur.before ? 'Davor einfügen' : 'Danach einfügen';
@@ -131,6 +141,7 @@ export function mountBlockGutter(scroller, pm, openMenu) {
     place();
   });
   scroller.addEventListener('pointerleave', (e) => { if (!dragging && !bar.contains(e.relatedTarget)) hide(); });
+  bar.addEventListener('pointerleave', (e) => { if (!dragging && layer !== scroller && !scroller.contains(e.relatedTarget) && !bar.contains(e.relatedTarget)) hide(); });
   scroller.addEventListener('scroll', () => { if (!dragging) hide(); }, { passive: true });
 
   plus.addEventListener('pointerenter', () => { if (cur) line.hidden = false; });

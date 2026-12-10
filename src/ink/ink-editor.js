@@ -1593,6 +1593,8 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     p.el.style.setProperty('--z', state.zoom);
     // Das Blatt hat seine natürliche Größe in CSS-Pixeln; 1 pt der Seite = zoom Bildschirmpixel.
     if (p.paper && paperView) paperView.host.style.zoom = String(PX_PT * state.zoom);
+    // Offene Textfläche zieht mit (sonst bliebe sie beim Zoomen in der alten Größe stehen).
+    p.el.querySelectorAll('.ink-rich-inline-free > .ink-rich-inline').forEach((host) => { host.style.zoom = String(RICH_PX_PT * state.zoom); });
   }
 
   // ---------- Dokument als Hintergrund ----------

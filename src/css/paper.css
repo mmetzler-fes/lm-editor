@@ -41,6 +41,8 @@
 /* Modul-Editor: ⠿ und (+) am Rand des Bausteins unter der Maus (editor/pm-gutter.js) */
 .ds-pm-gutter { position: absolute; z-index: 5; display: flex; align-items: center; gap: 2px; height: 22px; user-select: none; }
 .ds-pm-gutter[hidden], .ds-pm-gline[hidden] { display: none; }
+/* Textfläche im Stift-Editor: außen links am Rahmen; die Polsterung rechts schließt die Lücke zum Text. */
+.ds-pm-gutter.ds-pm-gutter-out { box-sizing: content-box; padding-right: 6px; z-index: 7; }
 .ds-pm-grip { width: 18px; height: 22px; line-height: 22px; text-align: center; color: #94a3b8; cursor: grab; border-radius: 4px; font-size: 14px; }
 .ds-pm-grip:hover { background: #e2e8f0; color: #334155; }
 .ds-pm-grip:active { cursor: grabbing; }

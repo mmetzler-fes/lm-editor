@@ -37,6 +37,60 @@ function fromMarkup(root, text) {
   root.innerHTML = answerHtml(text, 'relation');
 }
 
+/**
+ * Nur PK/FK-Markierungen und Zeilenumbrüche bleiben im Feld. Chrome übernimmt sonst eine gelöschte
+ * Unterstreichung als „Schreibformat“ (<u> ohne Klasse bzw. text-decoration): Alles Getippte erschien
+ * unterstrichen, eine PK darin doppelt – gespeichert wurde es aber ohne (Klassenarbeit 2026-12-10).
+ * Die Schreibmarke bleibt an ihrer Stelle im Text.
+ */
+function cleanField(root) {
+  const stray = [...root.querySelectorAll('*')].filter((el) => {
+    if (el.nodeName === 'BR') return false;
+    if (el.nodeName === 'U' && (el.classList.contains('ans-pk') || el.classList.contains('ans-fk'))) {
+      return !!el.parentElement?.closest('u.ans-pk, u.ans-fk'); // verschachtelt: innere weg
+    }
+    if ((el.nodeName === 'DIV' || el.nodeName === 'P') && !el.getAttribute('style')) return false;
+    return true;
+  });
+  if (!stray.length) return false;
+  const caret = caretOffset(root);
+  for (const el of stray.reverse()) el.replaceWith(...el.childNodes);
+  root.normalize();
+  if (caret !== null) setCaret(root, caret);
+  return true;
+}
+
+/** Schreibmarke als Zeichenzahl im Feld (Text und <br>). */
+function caretOffset(root) {
+  const sel = window.getSelection();
+  if (!sel?.rangeCount || !root.contains(sel.focusNode)) return null;
+  const r = document.createRange();
+  r.selectNodeContents(root);
+  r.setEnd(sel.focusNode, sel.focusOffset);
+  const frag = r.cloneContents();
+  return (frag.textContent || '').length + frag.querySelectorAll('br').length;
+}
+
+function setCaret(root, n) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let left = n;
+  const r = document.createRange();
+  r.selectNodeContents(root);
+  r.collapse(false);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === 3) {
+      if (left <= node.nodeValue.length) { r.setStart(node, left); r.collapse(true); break; }
+      left -= node.nodeValue.length;
+    } else if (node.nodeName === 'BR') {
+      if (left === 0) { r.setStartBefore(node); r.collapse(true); break; }
+      left -= 1;
+    }
+  }
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
+
 /** Markierung (pk/fk) um die Auswahl – oder entfernen, wenn die Auswahl schon in einer steckt. */
 function markSelection(root, kind) {
   const sel = window.getSelection();
@@ -132,6 +186,7 @@ export function mount(el, { state, mode, onChange, exam = false }) {
   }
   let timer = null;
   function input() {
+    if (field && field.tagName !== 'TEXTAREA') cleanField(field);
     st.text = valueOf();
     clearTimeout(timer);
     timer = setTimeout(changed, 250);

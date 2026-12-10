@@ -9,7 +9,7 @@ import { h } from './labs.js';
 import { connectMqtt } from './mqtt-client.js';
 import {
   hwKey, hwCanon, hwIsInput, hwIsOutput, hwTopic, hwValue, esp32Sketch, nodeRedFlow,
-  defaultBoard, boardFromTable, boardErrors, formatBoard, parseBoard, boardPinOk, FIRMWARE_VERSION, BOARD_MAX,
+  defaultBoard, boardFromTable, boardErrors, formatBoard, parseBoard, boardPinOk, isPico, PICO_RESERVED, FIRMWARE_VERSION, BOARD_MAX,
 } from './hardware-files.js';
 import { serialSupported, pickPort, openLine, flashFirmware } from './esp-usb.js';
 
@@ -282,7 +282,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
       h('td', {}, h('label', { title: r.input ? 'Gedrückt = LOW (Taster gegen GND, Pull-up)' : 'Leuchtet bei LOW (LED gegen 3,3 V)' },
         h('input', { type: 'checkbox', checked: !!r.invert, onchange: (e) => { r.invert = e.target.checked; rerender(); } }), ' LOW = 1')),
       h('td', {}, h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Zeile löschen', onclick: () => { draft.splice(i, 1); rerender(); } }, '✕'))));
-    const free = (input) => [4, 13, 14, 27, 26, 25, 33, 32, 34, 35, 36, 39, 9, 10, 16, 17, 18, 19, 21, 22, 23, 5, 15, 2].find((p) => boardPinOk(p, input, model) && !draft.some((r) => r.pin === p));
+    const free = (input) => [4, 13, 14, 27, 26, 25, 33, 32, 34, 35, 36, 39, 9, 10, 16, 17, 18, 19, 21, 22, 23, 5, 15, 2].find((p) => boardPinOk(p, input, model) && !(isPico(model) && PICO_RESERVED.includes(p)) && !draft.some((r) => r.pin === p));
     wrap.append(
       h('div', { class: 'lab-label', text: `Pins des ${model || 'ESP32'} (Firmware ${firmware.version}${firmware.version < FIRMWARE_VERSION ? ' – bitte neu aufspielen' : ''})` }),
       h('table', { class: 'hw-pin-table' }, h('tr', {}, h('th', { text: 'Adresse' }), h('th', { text: 'GPIO' }), h('th', { text: 'Art' }), h('th', { text: 'invertiert' }), h('th', {})), ...rows),

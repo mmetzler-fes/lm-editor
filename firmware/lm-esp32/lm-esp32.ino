@@ -1,4 +1,4 @@
-// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 3)
+// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 4)
 //
 // Aufspielen: im SPS-Labor unter 🔌 Hardware → „ESP32 einrichten“ (Chrome/Edge) – oder diesen Sketch
 // mit der Arduino-IDE (Board „ESP32 Dev Module“, auch für ESP32-PICO-D4).
@@ -21,7 +21,7 @@
 
 #include <Preferences.h>
 
-#define LM_VERSION 3
+#define LM_VERSION 4
 #define MAX_SIG 32
 
 // Vorgabe: Adresse:Pin:i/o:invertiert
@@ -53,6 +53,7 @@ const char* DEFAULTS_PICO =
   "I0.4:25:i:1;"
   "I0.5:26:i:1;"
   "I0.6:27:i:1;"
+  "I0.7:39:i:1;"
   "Q0.0:9:o:1;"
   "Q0.1:10:o:1;"
   "Q0.2:14:o:1;"
@@ -74,7 +75,7 @@ bool pico = false; // ESP32-PICO-D4: Flash an 16/17 statt 9/10
 bool pinOk(int pin, bool input) {
   if (pin < 2 || pin > 39) return false;
   if (pin == 3 || (pin >= 6 && pin <= 8) || pin == 11 || pin == 12 || pin == 20 || pin == 24 || (pin >= 28 && pin <= 31)) return false;
-  if (pico ? (pin == 16 || pin == 17) : (pin == 9 || pin == 10)) return false;
+  if (pico ? (pin == 16 || pin == 17 || pin == 21 || pin == 22) : (pin == 9 || pin == 10)) return false; // PICO-Schulboard: 21/22 = I²C
   return input || pin < 34;
 }
 

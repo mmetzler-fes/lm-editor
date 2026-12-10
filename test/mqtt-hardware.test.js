@@ -118,6 +118,8 @@ test('ESP32-PICO-D4: 9/10 frei, 16/17 Flash; eigene Vorgabe', async () => {
   const d = defaultBoard({ model: 'ESP32-PICO-D4' });
   assert.deepEqual(d.filter((r) => !r.input).map((r) => r.pin), [9, 10, 14, 4, 33, 15, 13, 32]);
   assert.deepEqual(boardErrors(d, 'ESP32-PICO-D4'), []);
+  assert.equal(d.find((r) => r.addr === 'I0.7').pin, 39);
+  assert.ok(!boardPinOk(21, true, 'ESP32-PICO-D4') && boardPinOk(21, true));
   assert.ok(boardErrors(defaultBoard(), 'ESP32-PICO-D4').length > 0);
   const ino = esp32Firmware();
   assert.match(ino, /DEFAULTS_PICO =\n {2}"I0\.0:5:i:1;"/);

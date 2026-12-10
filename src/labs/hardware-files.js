@@ -28,9 +28,9 @@ export function hwValue(payload) {
 const IN_PINS = [4, 13, 14, 27, 26, 25, 33, 32];
 const OUT_PINS = [16, 17, 18, 19, 21, 22, 23, 5];
 // ESP32-PICO-D4: Flash an 6–8, 11, 16, 17 – dafür sind 9 und 10 frei. Vorgabe der Schulboards.
-// Taster des Schulboards an 5, 23, 19, 18; 21/22 sind dort I²C (SDA/SCL) – frei bleiben, darum nur 7 Eingänge.
-const PICO_IN_PINS = [5, 23, 19, 18, 25, 26, 27];
-/** Pins, die das PICO-D4-Schulboard anderweitig braucht (I²C): beim Ergänzen nicht vorschlagen. */
+// Taster des Schulboards an 5, 23, 19, 18; 21/22 sind dort I²C (SDA/SCL) und gesperrt. 39: nur Eingang, ohne Pull-up.
+const PICO_IN_PINS = [5, 23, 19, 18, 25, 26, 27, 39];
+/** Pins, die das PICO-D4-Schulboard anderweitig braucht (I²C) – dort gesperrt. */
 export const PICO_RESERVED = [21, 22];
 const PICO_OUT_PINS = [9, 10, 14, 4, 33, 15, 13, 32];
 /** Modellname aus der Kennung der Firmware (@lm LM-ESP32 2 ESP32-PICO-D4) → PICO-Regeln? */
@@ -39,19 +39,20 @@ const comment = (s) => String(s ?? '').replace(/[\r\n*/]+/g, ' ').replace(/\s+/g
 
 // ---- Firmware LM-ESP32: Belegung im Board (über USB einstellbar), Zeilen „I0.0=1“ / „Q0.0=1“ ----
 
-export const FIRMWARE_VERSION = 3;
+export const FIRMWARE_VERSION = 4;
 export const BOARD_MAX = 32;
 const ADDR_RE = /^[IQEA]\d{1,3}\.[0-7]$/;
 
 /**
  * Pins, die der ESP32 dafür hergibt: ohne Flash, USB-Seriell (1, 3) und die Boot-Pins 0 und 12.
- * Klassisch (DevKit): Flash an 6–11. ESP32-PICO-D4 (model): Flash an 6–8, 11, 16, 17, dafür 9 und 10 frei.
+ * Klassisch (DevKit): Flash an 6–11. ESP32-PICO-D4 (model): Flash an 6–8, 11, 16, 17, dafür 9 und 10 frei;
+ * 21/22 dort gesperrt (I²C des Schulboards).
  * 34–39 nur als Eingang und ohne inneren Pull-up (Widerstand außen nötig).
  */
 export function boardPinOk(pin, input, model = '') {
   if (!Number.isInteger(pin) || pin < 2 || pin > 39) return false;
   if ([3, 6, 7, 8, 11, 12, 20, 24, 28, 29, 30, 31].includes(pin)) return false;
-  if (isPico(model) ? [16, 17].includes(pin) : [9, 10].includes(pin)) return false;
+  if (isPico(model) ? [16, 17, ...PICO_RESERVED].includes(pin) : [9, 10].includes(pin)) return false;
   return input || pin < 34;
 }
 
@@ -89,7 +90,7 @@ export function boardErrors(list, model = '') {
     if (/^[IE]/.test(a) !== !!r.input) errs.push(`${a}: ${r.input ? 'Eingänge beginnen mit I' : 'Ausgänge beginnen mit Q'}.`);
     if (addrs.has(hwCanon(a))) errs.push(`${a} steht doppelt da.`);
     addrs.add(hwCanon(a));
-    if (!boardPinOk(r.pin, !!r.input, model)) errs.push(`${a}: Pin ${r.pin} geht ${r.pin >= 34 && r.pin <= 39 ? 'nur für Eingänge' : 'nicht (Boot-, Flash- oder USB-Pin bzw. gibt es nicht)'}.`);
+    if (!boardPinOk(r.pin, !!r.input, model)) errs.push(`${a}: Pin ${r.pin} geht ${r.pin >= 34 && r.pin <= 39 ? 'nur für Eingänge' : isPico(model) && PICO_RESERVED.includes(r.pin) ? 'nicht (I²C des Boards)' : 'nicht (Boot-, Flash- oder USB-Pin bzw. gibt es nicht)'}.`);
     else if (pins.has(r.pin)) errs.push(`Pin ${r.pin} ist doppelt belegt.`);
     pins.add(r.pin);
   }
@@ -163,7 +164,7 @@ bool pico = false; // ESP32-PICO-D4: Flash an 16/17 statt 9/10
 bool pinOk(int pin, bool input) {
   if (pin < 2 || pin > 39) return false;
   if (pin == 3 || (pin >= 6 && pin <= 8) || pin == 11 || pin == 12 || pin == 20 || pin == 24 || (pin >= 28 && pin <= 31)) return false;
-  if (pico ? (pin == 16 || pin == 17) : (pin == 9 || pin == 10)) return false;
+  if (pico ? (pin == 16 || pin == 17 || pin == 21 || pin == 22) : (pin == 9 || pin == 10)) return false; // PICO-Schulboard: 21/22 = I²C
   return input || pin < 34;
 }
 

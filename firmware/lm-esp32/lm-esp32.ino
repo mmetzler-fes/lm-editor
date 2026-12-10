@@ -1,17 +1,17 @@
-// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 1)
+// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 2)
 //
 // Aufspielen: im SPS-Labor unter 🔌 Hardware → „ESP32 einrichten“ (Chrome/Edge) – oder diesen Sketch
-// mit der Arduino-IDE (Board „ESP32 Dev Module“).
+// mit der Arduino-IDE (Board „ESP32 Dev Module“, auch für ESP32-PICO-D4).
 // Verbindung: USB direkt aus dem Browser (Web Serial) oder über Node-RED und MQTT.
 //
 // Zeilen über USB (115200 Baud):
 //   ESP32 → PC:  I0.0=1            Eingang geändert (alle 2 s der ganze Stand)
 //   PC → ESP32:  Q0.0=1            Ausgang schalten
 //                ?                 alle Eingänge melden
-//                @hello            Kennung: @lm LM-ESP32 <Version>
+//                @hello            Kennung: @lm LM-ESP32 <Version> <Chip, z. B. ESP32-D0WD-V3 oder ESP32-PICO-D4>
 //                @cfg              Belegung zeigen
 //                @cfg I0.0:4:i:1;… Belegung setzen und im Board speichern (Adresse:Pin:i/o:invertiert)
-//                @default          zurück zur Vorgabe unten
+//                @default          zurück zur Vorgabe unten (beim ESP32-PICO-D4 die PICO-Vorgabe, falls nötig)
 //                @off              alle Ausgänge aus
 //
 // Eingänge mit INPUT_PULLUP: Taster/Schalter gegen GND – gedrückt = LOW, darum invertiert (1).
@@ -21,7 +21,7 @@
 
 #include <Preferences.h>
 
-#define LM_VERSION 1
+#define LM_VERSION 2
 #define MAX_SIG 32
 
 // Vorgabe: Adresse:Pin:i/o:invertiert
@@ -44,16 +44,38 @@ const char* DEFAULTS =
   "Q0.7:5:o:0;"
   "";
 
+// ESP32-PICO-D4 (Flash an GPIO 16/17, dafür 9/10 frei): diese Vorgabe, wenn die obere dort nicht geht
+const char* DEFAULTS_PICO =
+  "I0.0:25:i:1;"
+  "I0.1:26:i:1;"
+  "I0.2:27:i:1;"
+  "I0.3:18:i:1;"
+  "I0.4:19:i:1;"
+  "I0.5:21:i:1;"
+  "I0.6:22:i:1;"
+  "I0.7:23:i:1;"
+  "Q0.0:9:o:0;"
+  "Q0.1:10:o:0;"
+  "Q0.2:14:o:0;"
+  "Q0.3:4:o:0;"
+  "Q0.4:33:o:0;"
+  "Q0.5:15:o:0;"
+  "Q0.6:13:o:0;"
+  "Q0.7:32:o:0;"
+  "";
+
 struct Signal { char addr[8]; int pin; bool input; bool invert; int last; };
 Signal sig[MAX_SIG];
 int count = 0;
 Preferences prefs;
 String line;
 unsigned long lastAll = 0;
+bool pico = false; // ESP32-PICO-D4: Flash an 16/17 statt 9/10
 
 bool pinOk(int pin, bool input) {
   if (pin < 2 || pin > 39) return false;
-  if (pin == 3 || (pin >= 6 && pin <= 12) || pin == 20 || pin == 24 || (pin >= 28 && pin <= 31)) return false;
+  if (pin == 3 || (pin >= 6 && pin <= 8) || pin == 11 || pin == 12 || pin == 20 || pin == 24 || (pin >= 28 && pin <= 31)) return false;
+  if (pico ? (pin == 16 || pin == 17) : (pin == 9 || pin == 10)) return false;
   return input || pin < 34;
 }
 
@@ -126,27 +148,36 @@ void sendAll() {
   }
 }
 
+// Vorgabe laden: die obere, beim PICO-D4 die eigene, falls die obere dort Flash-Pins nutzt
+void loadDefaults(Signal *next, int &n) {
+  String err;
+  if (!parseConfig(DEFAULTS, next, n, err) && pico) parseConfig(DEFAULTS_PICO, next, n, err);
+}
+
+void hello() { Serial.printf("@lm LM-ESP32 %d %s\n", LM_VERSION, ESP.getChipModel()); }
+
 void setup() {
   Serial.begin(115200);
+  pico = String(ESP.getChipModel()).indexOf("PICO") >= 0;
   Signal next[MAX_SIG];
   int n = 0;
   String err;
   prefs.begin("lm", false);
   String saved = prefs.getString("cfg", "");
-  if (!saved.length() || !parseConfig(saved, next, n, err)) parseConfig(DEFAULTS, next, n, err);
+  if (!saved.length() || !parseConfig(saved, next, n, err)) loadDefaults(next, n);
   apply(next, n);
-  Serial.printf("@lm LM-ESP32 %d\n", LM_VERSION);
+  hello();
 }
 
 void command(String cmd) {
   Signal next[MAX_SIG];
   int n = 0;
   String err;
-  if (cmd == "@hello") { Serial.printf("@lm LM-ESP32 %d\n", LM_VERSION); return; }
+  if (cmd == "@hello") { hello(); return; }
   if (cmd == "@cfg") { Serial.println("@cfg " + currentConfig()); return; }
   if (cmd == "@off") { outputsOff(); Serial.println("@ok"); return; }
   if (cmd == "@default") {
-    parseConfig(DEFAULTS, next, n, err);
+    loadDefaults(next, n);
     apply(next, n);
     prefs.remove("cfg");
     Serial.println("@ok");

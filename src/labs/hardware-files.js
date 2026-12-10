@@ -27,29 +27,37 @@ export function hwValue(payload) {
 // Freie GPIOs des ESP32 (DevKit), ohne Boot- und Flash-Pins.
 const IN_PINS = [4, 13, 14, 27, 26, 25, 33, 32];
 const OUT_PINS = [16, 17, 18, 19, 21, 22, 23, 5];
+// ESP32-PICO-D4: Flash an 6–8, 11, 16, 17 – dafür sind 9 und 10 frei. Vorgabe der Schulboards.
+const PICO_IN_PINS = [25, 26, 27, 18, 19, 21, 22, 23];
+const PICO_OUT_PINS = [9, 10, 14, 4, 33, 15, 13, 32];
+/** Modellname aus der Kennung der Firmware (@lm LM-ESP32 2 ESP32-PICO-D4) → PICO-Regeln? */
+export const isPico = (model) => /PICO/i.test(String(model ?? ''));
 const comment = (s) => String(s ?? '').replace(/[\r\n*/]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 // ---- Firmware LM-ESP32: Belegung im Board (über USB einstellbar), Zeilen „I0.0=1“ / „Q0.0=1“ ----
 
-export const FIRMWARE_VERSION = 1;
+export const FIRMWARE_VERSION = 2;
 export const BOARD_MAX = 32;
 const ADDR_RE = /^[IQEA]\d{1,3}\.[0-7]$/;
 
 /**
- * Pins, die der ESP32 (klassisch, DevKit) dafür hergibt: ohne Flash (6–11), USB-Seriell (1, 3) und die
- * Boot-Pins 0 und 12. 34–39 nur als Eingang und ohne inneren Pull-up (Widerstand außen nötig).
+ * Pins, die der ESP32 dafür hergibt: ohne Flash, USB-Seriell (1, 3) und die Boot-Pins 0 und 12.
+ * Klassisch (DevKit): Flash an 6–11. ESP32-PICO-D4 (model): Flash an 6–8, 11, 16, 17, dafür 9 und 10 frei.
+ * 34–39 nur als Eingang und ohne inneren Pull-up (Widerstand außen nötig).
  */
-export function boardPinOk(pin, input) {
+export function boardPinOk(pin, input, model = '') {
   if (!Number.isInteger(pin) || pin < 2 || pin > 39) return false;
-  if ([3, 6, 7, 8, 9, 10, 11, 12, 20, 24, 28, 29, 30, 31].includes(pin)) return false;
+  if ([3, 6, 7, 8, 11, 12, 20, 24, 28, 29, 30, 31].includes(pin)) return false;
+  if (isPico(model) ? [16, 17].includes(pin) : [9, 10].includes(pin)) return false;
   return input || pin < 34;
 }
 
 /** Belegung: [{ addr, pin, input, invert }] – Vorgabe I0.0–I0.7 und Q0.0–Q0.7 (Eingänge gegen GND). */
-export function defaultBoard({ lowActive = false } = {}) {
+export function defaultBoard({ lowActive = false, model = '' } = {}) {
+  const [ins, outs] = isPico(model) ? [PICO_IN_PINS, PICO_OUT_PINS] : [IN_PINS, OUT_PINS];
   return [
-    ...IN_PINS.map((pin, i) => ({ addr: `I0.${i}`, pin, input: true, invert: true })),
-    ...OUT_PINS.map((pin, i) => ({ addr: `Q0.${i}`, pin, input: false, invert: !!lowActive })),
+    ...ins.map((pin, i) => ({ addr: `I0.${i}`, pin, input: true, invert: true })),
+    ...outs.map((pin, i) => ({ addr: `Q0.${i}`, pin, input: false, invert: !!lowActive })),
   ];
 }
 
@@ -65,7 +73,7 @@ export function boardFromTable(io = [], { lowActive = false } = {}) {
 }
 
 /** Fehler einer Belegung (leer = in Ordnung) – dieselben Regeln prüft die Firmware. */
-export function boardErrors(list) {
+export function boardErrors(list, model = '') {
   const errs = [];
   if (!Array.isArray(list)) return ['Keine Belegung.'];
   if (list.length > BOARD_MAX) errs.push(`Höchstens ${BOARD_MAX} Signale.`);
@@ -77,7 +85,7 @@ export function boardErrors(list) {
     if (/^[IE]/.test(a) !== !!r.input) errs.push(`${a}: ${r.input ? 'Eingänge beginnen mit I' : 'Ausgänge beginnen mit Q'}.`);
     if (addrs.has(hwCanon(a))) errs.push(`${a} steht doppelt da.`);
     addrs.add(hwCanon(a));
-    if (!boardPinOk(r.pin, !!r.input)) errs.push(`${a}: Pin ${r.pin} geht ${r.pin >= 34 && r.pin <= 39 ? 'nur für Eingänge' : 'nicht (Boot-, Flash- oder USB-Pin bzw. gibt es nicht)'}.`);
+    if (!boardPinOk(r.pin, !!r.input, model)) errs.push(`${a}: Pin ${r.pin} geht ${r.pin >= 34 && r.pin <= 39 ? 'nur für Eingänge' : 'nicht (Boot-, Flash- oder USB-Pin bzw. gibt es nicht)'}.`);
     else if (pins.has(r.pin)) errs.push(`Pin ${r.pin} ist doppelt belegt.`);
     pins.add(r.pin);
   }
@@ -101,21 +109,24 @@ export function parseBoard(text) {
  */
 export function esp32Firmware(board = null) {
   const list = board || defaultBoard();
-  const rows = list.map((r) => `  "${r.addr}:${r.pin}:${r.input ? 'i' : 'o'}:${r.invert ? 1 : 0};"${r.label ? `  // ${r.label}` : ''}`);
+  const row = (r) => `  "${r.addr}:${r.pin}:${r.input ? 'i' : 'o'}:${r.invert ? 1 : 0};"${r.label ? `  // ${r.label}` : ''}`;
+  const rows = list.map(row);
+  const lowActive = list.some((r) => !r.input && r.invert);
+  const picoRows = defaultBoard({ lowActive, model: 'PICO' }).map(row);
   return `// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version ${FIRMWARE_VERSION})
 //
 // Aufspielen: im SPS-Labor unter 🔌 Hardware → „ESP32 einrichten“ (Chrome/Edge) – oder diesen Sketch
-// mit der Arduino-IDE (Board „ESP32 Dev Module“).
+// mit der Arduino-IDE (Board „ESP32 Dev Module“, auch für ESP32-PICO-D4).
 // Verbindung: USB direkt aus dem Browser (Web Serial) oder über Node-RED und MQTT.
 //
 // Zeilen über USB (115200 Baud):
 //   ESP32 → PC:  I0.0=1            Eingang geändert (alle 2 s der ganze Stand)
 //   PC → ESP32:  Q0.0=1            Ausgang schalten
 //                ?                 alle Eingänge melden
-//                @hello            Kennung: @lm LM-ESP32 <Version>
+//                @hello            Kennung: @lm LM-ESP32 <Version> <Chip, z. B. ESP32-D0WD-V3 oder ESP32-PICO-D4>
 //                @cfg              Belegung zeigen
 //                @cfg I0.0:4:i:1;… Belegung setzen und im Board speichern (Adresse:Pin:i/o:invertiert)
-//                @default          zurück zur Vorgabe unten
+//                @default          zurück zur Vorgabe unten (beim ESP32-PICO-D4 die PICO-Vorgabe, falls nötig)
 //                @off              alle Ausgänge aus
 //
 // Eingänge mit INPUT_PULLUP: Taster/Schalter gegen GND – gedrückt = LOW, darum invertiert (1).
@@ -133,16 +144,23 @@ const char* DEFAULTS =
 ${rows.join('\n')}
   "";
 
+// ESP32-PICO-D4 (Flash an GPIO 16/17, dafür 9/10 frei): diese Vorgabe, wenn die obere dort nicht geht
+const char* DEFAULTS_PICO =
+${picoRows.join('\n')}
+  "";
+
 struct Signal { char addr[8]; int pin; bool input; bool invert; int last; };
 Signal sig[MAX_SIG];
 int count = 0;
 Preferences prefs;
 String line;
 unsigned long lastAll = 0;
+bool pico = false; // ESP32-PICO-D4: Flash an 16/17 statt 9/10
 
 bool pinOk(int pin, bool input) {
   if (pin < 2 || pin > 39) return false;
-  if (pin == 3 || (pin >= 6 && pin <= 12) || pin == 20 || pin == 24 || (pin >= 28 && pin <= 31)) return false;
+  if (pin == 3 || (pin >= 6 && pin <= 8) || pin == 11 || pin == 12 || pin == 20 || pin == 24 || (pin >= 28 && pin <= 31)) return false;
+  if (pico ? (pin == 16 || pin == 17) : (pin == 9 || pin == 10)) return false;
   return input || pin < 34;
 }
 
@@ -215,27 +233,36 @@ void sendAll() {
   }
 }
 
+// Vorgabe laden: die obere, beim PICO-D4 die eigene, falls die obere dort Flash-Pins nutzt
+void loadDefaults(Signal *next, int &n) {
+  String err;
+  if (!parseConfig(DEFAULTS, next, n, err) && pico) parseConfig(DEFAULTS_PICO, next, n, err);
+}
+
+void hello() { Serial.printf("@lm LM-ESP32 %d %s\\n", LM_VERSION, ESP.getChipModel()); }
+
 void setup() {
   Serial.begin(115200);
+  pico = String(ESP.getChipModel()).indexOf("PICO") >= 0;
   Signal next[MAX_SIG];
   int n = 0;
   String err;
   prefs.begin("lm", false);
   String saved = prefs.getString("cfg", "");
-  if (!saved.length() || !parseConfig(saved, next, n, err)) parseConfig(DEFAULTS, next, n, err);
+  if (!saved.length() || !parseConfig(saved, next, n, err)) loadDefaults(next, n);
   apply(next, n);
-  Serial.printf("@lm LM-ESP32 %d\\n", LM_VERSION);
+  hello();
 }
 
 void command(String cmd) {
   Signal next[MAX_SIG];
   int n = 0;
   String err;
-  if (cmd == "@hello") { Serial.printf("@lm LM-ESP32 %d\\n", LM_VERSION); return; }
+  if (cmd == "@hello") { hello(); return; }
   if (cmd == "@cfg") { Serial.println("@cfg " + currentConfig()); return; }
   if (cmd == "@off") { outputsOff(); Serial.println("@ok"); return; }
   if (cmd == "@default") {
-    parseConfig(DEFAULTS, next, n, err);
+    loadDefaults(next, n);
     apply(next, n);
     prefs.remove("cfg");
     Serial.println("@ok");

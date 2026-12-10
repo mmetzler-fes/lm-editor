@@ -110,3 +110,16 @@ test('E/A und I/Q sind dasselbe Signal (Tabelle deutsch, ESP32 international)', 
   assert.equal(hwCanon('Q0.0'), 'Q0.0');
   assert.ok(boardErrors([{ addr: 'A0.0', pin: 16, input: false }, { addr: 'Q0.0', pin: 17, input: false }]).some((e) => /doppelt/.test(e)));
 });
+
+test('ESP32-PICO-D4: 9/10 frei, 16/17 Flash; eigene Vorgabe', async () => {
+  const { boardPinOk, defaultBoard, boardErrors, esp32Firmware } = await import('../src/labs/hardware-files.js');
+  assert.ok(!boardPinOk(9, false) && boardPinOk(16, false));
+  assert.ok(boardPinOk(9, false, 'ESP32-PICO-D4') && boardPinOk(10, false, 'ESP32-PICO-D4') && !boardPinOk(16, false, 'ESP32-PICO-D4') && !boardPinOk(17, true, 'ESP32-PICO-D4'));
+  const d = defaultBoard({ model: 'ESP32-PICO-D4' });
+  assert.deepEqual(d.filter((r) => !r.input).map((r) => r.pin), [9, 10, 14, 4, 33, 15, 13, 32]);
+  assert.deepEqual(boardErrors(d, 'ESP32-PICO-D4'), []);
+  assert.ok(boardErrors(defaultBoard(), 'ESP32-PICO-D4').length > 0);
+  const ino = esp32Firmware();
+  assert.match(ino, /DEFAULTS_PICO =\n {2}"I0\.0:25:i:1;"/);
+  assert.match(ino, /"Q0\.0:9:o:0;"/);
+});

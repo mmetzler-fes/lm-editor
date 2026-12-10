@@ -74,9 +74,10 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   let pending = null; // { resolve, timer } – Antwort auf einen @-Befehl
   function onLine(line) {
     if (line.startsWith('@lm ')) {
-      const v = Number(line.split(/\s+/)[2]);
+      const [, , ver, model = ''] = line.split(/\s+/); // @lm LM-ESP32 2 ESP32-PICO-D4 (Version 1: ohne Modell)
+      const v = Number(ver);
       const fresh = !firmware;
-      firmware = { version: Number.isFinite(v) ? v : 0 };
+      firmware = { version: Number.isFinite(v) ? v : 0, model };
       if (fresh) { void readBoard(); paint(); }
       return;
     }
@@ -253,7 +254,8 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
       return wrap;
     }
     draft ||= board.map((r) => ({ ...r }));
-    const errs = boardErrors(draft);
+    const model = firmware?.model || '';
+    const errs = boardErrors(draft, model);
     const changed = formatBoard(draft) !== formatBoard(board);
     const used = new Set(draft.map((r) => hwCanon(r.addr)));
     const missing = io().map(hwKey).filter((k, i) => /^[IQEA]\d+\.[0-7]$/.test(k) && (hwIsInput(io()[i]) || hwIsOutput(io()[i])) && !used.has(hwCanon(k)));
@@ -265,9 +267,9 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
       h('td', {}, h('label', { title: r.input ? 'Gedrückt = LOW (Taster gegen GND, Pull-up)' : 'Leuchtet bei LOW (LED gegen 3,3 V)' },
         h('input', { type: 'checkbox', checked: !!r.invert, onchange: (e) => { r.invert = e.target.checked; rerender(); } }), ' LOW = 1')),
       h('td', {}, h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Zeile löschen', onclick: () => { draft.splice(i, 1); rerender(); } }, '✕'))));
-    const free = (input) => [4, 13, 14, 27, 26, 25, 33, 32, 34, 35, 36, 39, 16, 17, 18, 19, 21, 22, 23, 5, 15, 2].find((p) => boardPinOk(p, input) && !draft.some((r) => r.pin === p));
+    const free = (input) => [4, 13, 14, 27, 26, 25, 33, 32, 34, 35, 36, 39, 9, 10, 16, 17, 18, 19, 21, 22, 23, 5, 15, 2].find((p) => boardPinOk(p, input, model) && !draft.some((r) => r.pin === p));
     wrap.append(
-      h('div', { class: 'lab-label', text: `Pins des ESP32 (Firmware ${firmware.version}${firmware.version < FIRMWARE_VERSION ? ' – neuere aufspielen' : ''})` }),
+      h('div', { class: 'lab-label', text: `Pins des ${model || 'ESP32'} (Firmware ${firmware.version}${firmware.version < FIRMWARE_VERSION ? ' – bitte neu aufspielen' : ''})` }),
       h('table', { class: 'hw-pin-table' }, h('tr', {}, h('th', { text: 'Adresse' }), h('th', { text: 'GPIO' }), h('th', { text: 'Art' }), h('th', { text: 'invertiert' }), h('th', {})), ...rows),
       missing.length ? h('div', { class: 'lab-hint hw-warn', text: `Nicht auf dem Board: ${missing.join(', ')}` }) : null,
       errs.length ? h('div', { class: 'lab-hint hw-warn', text: errs.join(' ') }) : null,
@@ -282,7 +284,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
           }
           rerender();
         } }, '+ aus Zuordnungstabelle') : null,
-        h('button', { type: 'button', class: 'lab-btn', title: 'Vorgabe: I0.0–I0.7 an GPIO 4, 13, 14, 27, 26, 25, 33, 32; Q0.0–Q0.7 an 16, 17, 18, 19, 21, 22, 23, 5', onclick: () => { draft = defaultBoard({ lowActive: draft.some((r) => !r.input && r.invert) }); rerender(); } }, 'Vorgabe'),
+        h('button', { type: 'button', class: 'lab-btn', title: `Vorgabe ${model || 'ESP32'}: ${(() => { const d = defaultBoard({ model }); return `I0.0–I0.7 an GPIO ${d.filter((r) => r.input).map((r) => r.pin).join(', ')}; Q0.0–Q0.7 an ${d.filter((r) => !r.input).map((r) => r.pin).join(', ')}`; })()}`, onclick: () => { draft = defaultBoard({ lowActive: draft.some((r) => !r.input && r.invert), model }); rerender(); } }, 'Vorgabe'),
         h('button', { type: 'button', class: 'lab-btn', title: 'Alle Ausgänge leuchten bei LOW (LED gegen 3,3 V, z. B. Carrier Board von AS-Elektronik) – bzw. wieder bei HIGH', onclick: () => {
           const low = !draft.filter((r) => !r.input).every((r) => r.invert);
           for (const r of draft) if (!r.input) r.invert = low;

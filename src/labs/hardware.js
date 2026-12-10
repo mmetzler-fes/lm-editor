@@ -59,6 +59,10 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
   let net = null; // WLAN/MQTT des ESP32 (Firmware 5): { wlan, mqtt, ip, ssid, host }
   let wifiName = ''; // Eingaben im Fenster (bleiben beim Neuzeichnen)
   let wifiPass = '';
+  let known = null; // gespeicherte WLANs im Board (Firmware 6)
+  let aps = null; // Ergebnis von „WLANs suchen“: [{ name, rssi, kind }]
+  let collect = null; // Zeilen @known/@ap während eines Befehls
+  let netEl = null; // Statuszeilen im Fenster – nur sie werden bei @net neu geschrieben (Eingabefelder behalten den Fokus)
   const online = () => !!usb || !!conn?.online;
 
   const label = () => ({ online: `🔌 ${usb ? 'USB' : 'Hardware'} ●`, connecting: '🔌 Hardware …', error: '🔌 Hardware ⚠' }[state] || '🔌 Hardware');
@@ -106,11 +110,12 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
       // @net wlan=verbunden mqtt=verbinde ip=192.168.1.5 | Schul-WLAN | lm.example.de
       const [head, ssid = '', host2 = ''] = line.slice(5).split(' | ');
       const kv = Object.fromEntries(head.trim().split(/\s+/).map((t) => t.split('=')));
+      const had = !!net;
       net = { wlan: kv.wlan || 'aus', mqtt: kv.mqtt || 'aus', ip: kv.ip || '-', ssid: ssid.trim(), host: host2.trim() };
-      if (!wifiName && net.ssid) wifiName = net.ssid;
-      paint();
+      if (had && netEl?.isConnected) paintNet(); else paint();
       return;
     }
+    if (line.startsWith('@known ') || line.startsWith('@ap ')) { collect?.push(line); return; }
     if (line.startsWith('@cfg ') || line === '@cfg' || line === '@ok' || line.startsWith('@err')) {
       if (pending) { clearTimeout(pending.timer); const p = pending; pending = null; p.resolve(line); }
       return;
@@ -154,6 +159,8 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
         onClose: () => {
           usb = null;
           net = null;
+          known = null;
+          aps = null;
           state = 'offline';
           stateText = 'USB getrennt (Kabel gezogen?)';
           inputs.clear();
@@ -178,6 +185,7 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
       if (usb && firmware) await usb.write('@off');
       if (usb) { sent.clear(); outputs(lastVars); await usb.write('?'); }
       if (usb && firmware?.version >= 5) await usb.write('@net');
+      known = null;
       paint();
     } catch (err) {
       usb = null;
@@ -417,51 +425,110 @@ export function mountHardware({ io, say = () => {}, openPop, onInput = () => {},
 
   // ---------- WLAN (Firmware 5): MQTT über wss://…/mqtt, Port 443 mit TLS ----------
   const NET_TEXT = {
-    wlan: { aus: 'aus', suche: 'sucht bzw. verbindet …', verbunden: 'verbunden', nicht_gefunden: 'WLAN nicht gefunden (Name? 2,4 GHz?)', abgelehnt: 'abgelehnt (Passwort?)' },
-    mqtt: { aus: 'nicht eingerichtet', wartet: 'wartet auf das WLAN', server: 'Server nicht erreichbar (Adresse? Internet im WLAN?)', verbinde: 'verbindet …', verbunden: 'verbunden', abgelehnt: 'Zugang abgelehnt (gelöscht oder abgelaufen? neu einrichten)', tls: 'verschlüsselte Verbindung scheitert (Uhrzeit/Zertifikat, Proxy im Schulnetz?)' },
+    wlan: { aus: 'kein WLAN gespeichert', suche: 'sucht bzw. verbindet …', verbunden: 'verbunden', nicht_gefunden: 'kein gespeichertes WLAN in der Nähe (Name? nur 2,4 GHz)', passwort: 'Passwort falsch', verschluesselung: 'Verschlüsselung passt nicht (nur WPA3? am Router WPA2/WPA3 einstellen)', abgelehnt: 'abgelehnt (Passwort?)' },
+    mqtt: { aus: 'nicht eingerichtet', wartet: 'wartet auf das WLAN', server: 'Server nicht erreichbar (Adresse? Internet im WLAN?)', verbinde: 'verbindet …', verbunden: 'verbunden', abgelehnt: 'Zugang abgelehnt (gelöscht oder abgelaufen? „🔑 Neuer Zugang“)', tls: 'verschlüsselte Verbindung scheitert (Uhrzeit/Zertifikat, Proxy im Schulnetz?)' },
   };
+  const AP_KIND = ['offen', '', 'nur WPA3 – geht evtl. nicht', 'Enterprise – geht nicht'];
+  function paintNet() {
+    if (!netEl || !net) return;
+    netEl.replaceChildren(
+      h('div', { text: `WLAN: ${NET_TEXT.wlan[net.wlan] || net.wlan}${net.ssid ? ` – „${net.ssid}“` : ''}${net.wlan === 'verbunden' && net.ip !== '-' ? ` (IP ${net.ip})` : ''}` }),
+      h('div', { text: `LearningModules: ${NET_TEXT.mqtt[net.mqtt] || net.mqtt}${net.host ? ` – ${net.host}` : ''}` }));
+  }
+  /** Befehl, dessen Antwort aus Zeilen (@known/@ap) und @ok besteht. */
+  async function listCommand(text, ms) {
+    collect = [];
+    const ans = await command(text, ms);
+    const lines = collect;
+    collect = null;
+    return ans === '@ok' ? lines : null;
+  }
+  async function loadKnown() {
+    const lines = await listCommand('@wifis', 3000);
+    if (lines) { known = lines.map((l) => l.slice(7)); paint(); }
+  }
   function wlanPanel() {
     const box = h('div', { class: 'hw-wlan' });
-    box.append(h('p', { class: 'lab-hint', text: 'Der ESP32 verbindet sich selbst über das WLAN mit LearningModules – verschlüsselt über Port 443 wie eine Webseite. Danach kann das USB-Kabel ab (Strom z. B. von einer Powerbank), und das SPS-Labor verbindet sich mit „📡 MQTT verbinden“ – auch am iPad. Geht nicht in WLANs mit Anmeldeseite oder mit Benutzername (WPA2-Enterprise); nur 2,4 GHz.' }));
+    netEl = null;
+    box.append(h('p', { class: 'lab-hint', text: 'Der ESP32 verbindet sich selbst über das WLAN mit LearningModules – verschlüsselt über Port 443 wie eine Webseite. Danach kann das USB-Kabel ab (Strom z. B. von einer Powerbank), und das SPS-Labor verbindet sich mit „📡 MQTT verbinden“ – auch am iPad. Bis zu 5 WLANs (z. B. Schule und Handy-Hotspot): das Board nimmt das stärkste, das gerade da ist. Geht nicht in WLANs mit Anmeldeseite oder mit Benutzername (WPA2-Enterprise); nur 2,4 GHz.' }));
     if (!mqttOk) { box.append(h('p', { class: 'lab-hint hw-warn', text: 'Dafür braucht es die Anmeldung in LearningModules (MQTT-Broker).' })); return box; }
     if (!usb) { box.append(h('p', { class: 'lab-hint', text: 'Zum Einrichten erst „USB verbinden“.' })); return box; }
-    if (!firmware || firmware.version < 5) { box.append(h('p', { class: 'lab-hint hw-warn', text: 'Braucht die Firmware LM-ESP32 ab Version 5 – oben „⚡ Firmware aufspielen“ (die Pins bleiben).' })); return box; }
-    if (net) {
-      box.append(h('div', { class: 'hw-net' },
-        h('div', { text: `WLAN: ${NET_TEXT.wlan[net.wlan] || net.wlan}${net.ssid ? ` – „${net.ssid}“` : ''}${net.wlan === 'verbunden' && net.ip !== '-' ? ` (IP ${net.ip})` : ''}` }),
-        h('div', { text: `LearningModules: ${NET_TEXT.mqtt[net.mqtt] || net.mqtt}${net.host ? ` – ${net.host}` : ''}` })));
+    if (!firmware || firmware.version < 6) { box.append(h('p', { class: 'lab-hint hw-warn', text: 'Braucht die Firmware LM-ESP32 ab Version 6 – oben „⚡ Firmware aufspielen“ (Pins und WLAN bleiben).' })); return box; }
+    if (/^wss?:\/\/(localhost|127\.|\[::1\])/i.test(location.origin.replace(/^http/, 'ws'))) {
+      box.append(h('p', { class: 'lab-hint hw-warn', text: 'Diese Seite läuft auf localhost – diese Adresse erreicht der ESP32 nicht. Zum Einrichten des Zugangs LearningModules über die Server-Adresse öffnen.' }));
     }
+    netEl = h('div', { class: 'hw-net' });
+    paintNet();
+    box.append(netEl);
+    if (known === null) void loadKnown();
     const name = h('input', { type: 'text', class: 'lab-input', value: wifiName, size: 18, placeholder: 'WLAN-Name', autocomplete: 'off', spellcheck: false, oninput: (e) => { wifiName = e.target.value; } });
     const pass = h('input', { type: 'password', class: 'lab-input', value: wifiPass, size: 18, placeholder: 'WLAN-Passwort', autocomplete: 'new-password', oninput: (e) => { wifiPass = e.target.value; } });
     for (const f of [name, pass]) f.addEventListener('keydown', (e) => e.stopPropagation());
     const bad = (v) => /[\t\r\n]/.test(v);
-    const setup = async (fresh) => {
+    const ensureAccess = async (fresh) => {
+      if (!fresh && net && net.mqtt !== 'aus' && net.mqtt !== 'abgelehnt') return true;
+      let dev;
+      try { dev = await host.createDevice(`ESP32 ${firmware.model || ''} ${new Date().toLocaleDateString('de-DE')}`.replace(/\s+/g, ' ')); } catch (err) { say(`Zugang: ${err.message}`); return false; }
+      const ans = await command(`@mqtt ${dev.url}\t${dev.topicBase}\t${dev.token}`, 4000);
+      if (ans !== '@ok') { say(ans?.startsWith('@err') ? `ESP32: ${ans.slice(5)}` : 'Keine Antwort vom ESP32'); return false; }
+      return true;
+    };
+    const addWifi = async () => {
       const ssid = wifiName.trim();
       if (!ssid) { say('WLAN-Name fehlt.'); return; }
       if (bad(ssid) || bad(wifiPass)) { say('WLAN-Name und Passwort ohne Tabulator und Zeilenumbruch.'); return; }
-      let ans = await command(`@wifi ${ssid}\t${wifiPass}`, 4000);
+      if (wifiName !== ssid && !confirm(`Der WLAN-Name hat Leerzeichen am Anfang oder Ende – als „${ssid}“ speichern?`)) return;
+      const ans = await command(`@wifi ${ssid}\t${wifiPass}`, 4000);
       if (ans !== '@ok') { say(ans?.startsWith('@err') ? `ESP32: ${ans.slice(5)}` : 'Keine Antwort vom ESP32'); return; }
-      if (fresh || !net || net.mqtt === 'aus' || net.mqtt === 'abgelehnt') {
-        let dev;
-        try { dev = await host.createDevice(`ESP32 ${firmware.model || ''} ${new Date().toLocaleDateString('de-DE')}`.replace(/\s+/g, ' ')); } catch (err) { say(`Zugang: ${err.message}`); return; }
-        ans = await command(`@mqtt ${dev.url}\t${dev.topicBase}\t${dev.token}`, 4000);
-        if (ans !== '@ok') { say(ans?.startsWith('@err') ? `ESP32: ${ans.slice(5)}` : 'Keine Antwort vom ESP32'); return; }
-      }
+      if (!(await ensureAccess(false))) return;
+      wifiName = '';
       wifiPass = '';
-      say('📶 Im ESP32 gespeichert – er verbindet sich jetzt (Stand siehe oben).');
+      say(`📶 „${ssid}“ im ESP32 gespeichert – er verbindet sich jetzt (Stand siehe oben).`);
+      await loadKnown();
       void usb?.write('@net');
     };
+    const scan = async (btnEl) => {
+      btnEl.disabled = true;
+      btnEl.textContent = '🔍 Suche …';
+      const lines = await listCommand('@scan', 12000);
+      if (!lines) { say('Keine Antwort vom ESP32'); paint(); return; }
+      const seen = new Map();
+      for (const l of lines) {
+        const m = /^@ap (-?\d+) (\d) (.+)$/.exec(l);
+        if (m && !(seen.get(m[3])?.rssi >= Number(m[1]))) seen.set(m[3], { name: m[3], rssi: Number(m[1]), kind: Number(m[2]) });
+      }
+      aps = [...seen.values()].sort((a, b) => b.rssi - a.rssi);
+      paint();
+    };
+    const bars = (rssi) => (rssi > -55 ? '▂▄▆█' : rssi > -67 ? '▂▄▆' : rssi > -78 ? '▂▄' : '▂');
+    const scanBtn = h('button', { type: 'button', class: 'lab-btn', title: 'WLANs in der Nähe zeigen (2,4 GHz) – anklicken übernimmt den Namen', onclick: (e) => void scan(e.currentTarget) }, '🔍 WLANs suchen');
     box.append(
+      known?.length ? h('div', { class: 'hw-known' },
+        h('div', { class: 'lab-label', text: 'Im ESP32 gespeichert' }),
+        ...known.map((k) => h('div', { class: 'lab-row' },
+          h('span', { text: `${net?.wlan === 'verbunden' && net.ssid === k ? '● ' : ''}${k}` }),
+          h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Dieses WLAN im ESP32 vergessen', onclick: async () => {
+            const ans = await command(`@wifidel ${k}`, 4000);
+            if (ans !== '@ok') say(ans?.startsWith('@err') ? `ESP32: ${ans.slice(5)}` : 'Keine Antwort vom ESP32');
+            await loadKnown();
+          } }, '✕')))) : null,
+      aps ? h('div', { class: 'hw-aps' },
+        h('div', { class: 'lab-label', text: aps.length ? 'In der Nähe (anklicken übernimmt den Namen)' : 'Kein WLAN gefunden (nur 2,4 GHz)' }),
+        ...aps.map((a) => h('button', { type: 'button', class: 'lab-mini hw-ap', disabled: a.kind === 3, title: AP_KIND[a.kind] || 'mit Passwort', onclick: () => { wifiName = a.name; wifiPass = ''; aps = null; paint(); setTimeout(() => popBody?.querySelector('.hw-wlan input[type=password]')?.focus(), 0); } },
+          `${bars(a.rssi)} ${a.name}${a.kind === 0 ? ' (offen)' : ''}${a.kind >= 2 ? ` (${AP_KIND[a.kind]})` : ''}`))) : null,
       h('div', { class: 'lab-row' }, name, pass),
       h('div', { class: 'lab-row' },
-        h('button', { type: 'button', class: 'lab-btn lab-btn-primary', title: 'WLAN im ESP32 speichern; fehlt noch ein Zugang zu LearningModules, wird er erzeugt (mit deinen Rechten, unter „Gerätezugänge“ löschbar)', onclick: () => void setup(false) }, '📶 Im ESP32 speichern'),
-        h('button', { type: 'button', class: 'lab-btn', title: 'Neuen Gerätezugang erzeugen und im ESP32 speichern (z. B. wenn der alte gelöscht wurde)', onclick: () => void setup(true) }, '🔑 Neuer Zugang'),
-        net && net.wlan !== 'aus' ? h('button', { type: 'button', class: 'lab-btn', title: 'WLAN und Zugang im ESP32 löschen – dann nur noch USB', onclick: async () => {
-          if (!confirm('WLAN und Zugang im ESP32 löschen?')) return;
-          const ans = await command('@netoff', 4000);
-          say(ans === '@ok' ? 'WLAN im ESP32 gelöscht' : 'Keine Antwort vom ESP32');
+        h('button', { type: 'button', class: 'lab-btn lab-btn-primary', disabled: (known?.length || 0) >= 5 && !known.includes(wifiName.trim()), title: 'WLAN im ESP32 speichern (dazu, bis 5) und gleich damit verbinden; fehlt noch ein Zugang zu LearningModules, wird er erzeugt (mit deinen Rechten, unter „Gerätezugänge“ löschbar)', onclick: () => void addWifi() }, '📶 WLAN speichern'),
+        scanBtn),
+      h('div', { class: 'lab-row' },
+        h('button', { type: 'button', class: 'lab-btn', title: 'Neuen Gerätezugang erzeugen und im ESP32 speichern (z. B. wenn der alte gelöscht wurde oder das Board an eine andere Person geht)', onclick: async () => { if (await ensureAccess(true)) { say('🔑 Neuer Zugang im ESP32'); void usb?.write('@net'); } } }, '🔑 Neuer Zugang'),
+        net && (net.wlan !== 'aus' || net.mqtt !== 'aus') ? h('button', { type: 'button', class: 'lab-btn', title: 'Alle WLANs und den Zugang im ESP32 löschen – dann nur noch USB', onclick: async () => {
+          if (!confirm('Alle WLANs und den Zugang im ESP32 löschen?')) return;
+          const ans = await command('@netoff', 5000);
+          say(ans === '@ok' ? 'WLAN und Zugang im ESP32 gelöscht' : 'Keine Antwort vom ESP32');
+          await loadKnown();
           void usb?.write('@net');
-        } }, 'WLAN aus') : null),
+        } }, 'Alles löschen') : null),
       h('p', { class: 'lab-hint', text: 'Der Zugang gehört dem, der ihn hier erzeugt: Das Board erscheint dann in dessen SPS-Labor unter „📡 MQTT verbinden“. Am USB können Kabel und WLAN gleichzeitig laufen.' }));
     return box;
   }

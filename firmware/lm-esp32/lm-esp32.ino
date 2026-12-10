@@ -1,4 +1,4 @@
-// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 5)
+// LearningModules – SPS-Labor ↔ ESP32 (Firmware LM-ESP32, Version 6)
 //
 // Aufspielen: im SPS-Labor unter 🔌 Hardware → „ESP32 einrichten“ (Chrome/Edge) – oder diesen Sketch
 // mit der Arduino-IDE (Board „ESP32 Dev Module“, auch für ESP32-PICO-D4).
@@ -14,10 +14,14 @@
 //                @cfg I0.0:4:i:1;… Belegung setzen und im Board speichern (Adresse:Pin:i/o:invertiert)
 //                @default          zurück zur Vorgabe unten (beim ESP32-PICO-D4 die PICO-Vorgabe, falls nötig)
 //                @off              alle Ausgänge aus
-//                @wifi Name<Tab>Passwort          WLAN speichern und verbinden (leer: WLAN aus)
+//                @wifi Name<Tab>Passwort          WLAN dazu (bis 5) und gleich damit verbinden – das Board nimmt
+//                                                 danach immer das stärkste bekannte WLAN, das gerade da ist
+//                @wifidel Name     WLAN vergessen
+//                @wifis            gespeicherte WLANs: Zeilen „@known Name“, dann @ok
+//                @scan             WLANs in der Nähe: Zeilen „@ap <Signal dBm> <0 offen|1 Passwort|2 nur WPA3|3 Enterprise> Name“, dann @ok
 //                @mqtt wss://…/mqtt<Tab>Bereich<Tab>Token   Zugang zum Broker speichern (Gerätezugang aus dem SPS-Labor)
 //                @net              Stand: @net wlan=… mqtt=… ip=… | WLAN-Name | Server (meldet sich auch bei Änderung)
-//                @netoff           WLAN und Zugang vergessen
+//                @netoff           alle WLANs und den Zugang vergessen
 // Über MQTT: Eingänge gehen als <Bereich>/sps/I0.0 = 1/0 hinaus, Ausgänge kommen als <Bereich>/sps/Q0.0.
 // Bricht die Verbindung ab, gehen alle Ausgänge aus.
 //
@@ -32,7 +36,7 @@
 #include "esp_crt_bundle.h"
 #include "esp_tls_errors.h"
 
-#define LM_VERSION 5
+#define LM_VERSION 6
 #define MAX_SIG 32
 
 // Vorgabe: Adresse:Pin:i/o:invertiert
@@ -84,7 +88,14 @@ unsigned long lastAll = 0;
 bool pico = false; // ESP32-PICO-D4: Flash an 16/17 statt 9/10
 
 // WLAN und MQTT (im Board gespeichert)
-String wifiSsid, wifiPass, mqttUrl, mqttBase, mqttTok;
+#define MAX_WIFI 5
+String wSsid[MAX_WIFI], wPass[MAX_WIFI];
+int wCount = 0;
+String wifiSsid;                 // WLAN, mit dem es gerade verbindet
+String mqttUrl, mqttBase, mqttTok;
+volatile int wReason = 0;        // letzter Grund für den Abbruch (WIFI_REASON_…)
+bool wScanning = false, wNoneFound = false;
+unsigned long wTry = 0;
 esp_mqtt_client_handle_t mq = NULL;
 volatile bool mqOn = false;      // mit dem Broker verbunden
 volatile bool pubAll = false;    // gerade verbunden: alle Eingänge melden
@@ -234,16 +245,94 @@ void mqttEvent(void *arg, esp_event_base_t base, int32_t id, void *data) {
   }
 }
 
+// ---------- WLANs: bis zu 5 gespeichert, das stärkste vorhandene wird genommen ----------
+void saveWifis() {
+  prefs.putInt("wn", wCount);
+  for (int i = 0; i < MAX_WIFI; i++) {
+    String k = String(i);
+    if (i < wCount) { prefs.putString(("s" + k).c_str(), wSsid[i]); prefs.putString(("p" + k).c_str(), wPass[i]); }
+    else { prefs.remove(("s" + k).c_str()); prefs.remove(("p" + k).c_str()); }
+  }
+}
+
+void loadWifis() {
+  wCount = 0;
+  String old = prefs.getString("ssid", ""); // Firmware 5: ein WLAN
+  if (old.length()) {
+    wSsid[0] = old; wPass[0] = prefs.getString("pass", ""); wCount = 1;
+    prefs.remove("ssid"); prefs.remove("pass");
+    saveWifis();
+    return;
+  }
+  int n = prefs.getInt("wn", 0);
+  for (int i = 0; i < n && i < MAX_WIFI; i++) {
+    String k = String(i);
+    wSsid[wCount] = prefs.getString(("s" + k).c_str(), "");
+    wPass[wCount] = prefs.getString(("p" + k).c_str(), "");
+    if (wSsid[wCount].length()) wCount++;
+  }
+}
+
+int findWifi(const String &name) {
+  for (int i = 0; i < wCount; i++) if (wSsid[i] == name) return i;
+  return -1;
+}
+
+void connectWifi(int i) {
+  wifiSsid = wSsid[i];
+  wReason = 0;
+  wNoneFound = false;
+  WiFi.disconnect(false);
+  WiFi.begin(wSsid[i].c_str(), wPass[i].c_str());
+  wTry = millis();
+}
+
+void wifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) wReason = info.wifi_sta_disconnected.reason;
+  if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) wReason = 0;
+}
+
+// Nicht verbunden: nach 15 s neu suchen und das stärkste bekannte WLAN nehmen (Hotspot, Schule …)
+void wifiLoop() {
+  if (!wCount) return;
+  if (WiFi.status() == WL_CONNECTED) { wTry = millis(); return; }
+  if (wScanning) {
+    int n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING) return;
+    wScanning = false;
+    int best = -1, bestRssi = -1000;
+    for (int k = 0; k < n; k++) {
+      int i = findWifi(WiFi.SSID(k));
+      if (i >= 0 && WiFi.RSSI(k) > bestRssi) { best = i; bestRssi = WiFi.RSSI(k); }
+    }
+    WiFi.scanDelete();
+    if (best >= 0) connectWifi(best);
+    else { wNoneFound = true; wTry = millis(); }
+    return;
+  }
+  if (millis() - wTry > 15000) {
+    WiFi.disconnect(false);
+    WiFi.scanNetworks(true);
+    wScanning = true;
+    wTry = millis();
+  }
+}
+
+void startWifi() {
+  WiFi.disconnect(true);
+  wScanning = false;
+  if (!wCount) { wifiSsid = ""; WiFi.mode(WIFI_OFF); return; }
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  wTry = millis() - 20000; // gleich suchen
+  wifiSsid = "";
+}
+
 void startNet() {
   if (mq) { esp_mqtt_client_stop(mq); esp_mqtt_client_destroy(mq); mq = NULL; }
   if (mqOn) offNow = true;
   mqOn = false;
   mqErr = 0;
-  WiFi.disconnect(true);
-  if (!wifiSsid.length()) { WiFi.mode(WIFI_OFF); return; }
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
   if (!mqttUrl.length() || !mqttTok.length()) return;
   esp_mqtt_client_config_t cfg = {};
   cfg.broker.address.uri = mqttUrl.c_str();
@@ -261,11 +350,15 @@ void startNet() {
 
 String netStatus() {
   String w = "aus";
-  if (wifiSsid.length()) {
-    wl_status_t st = WiFi.status();
-    w = st == WL_CONNECTED ? "verbunden" : st == WL_NO_SSID_AVAIL ? "nicht_gefunden" : st == WL_CONNECT_FAILED ? "abgelehnt" : "suche";
+  if (wCount) {
+    int r = wReason;
+    w = WiFi.status() == WL_CONNECTED ? "verbunden"
+      : wNoneFound || r == WIFI_REASON_NO_AP_FOUND ? "nicht_gefunden"
+      : r == WIFI_REASON_AUTH_FAIL || r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || r == WIFI_REASON_HANDSHAKE_TIMEOUT || r == WIFI_REASON_AUTH_EXPIRE ? "passwort"
+      : r == WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY || r == WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD ? "verschluesselung"
+      : "suche";
   }
-  String m = !mqttUrl.length() || !wifiSsid.length() ? "aus" : w != "verbunden" ? "wartet" : mqOn ? "verbunden" : mqErr == 1 ? "abgelehnt" : mqErr == 2 ? "tls" : mqErr == 3 ? "server" : "verbinde";
+  String m = !mqttUrl.length() || !wCount ? "aus" : w != "verbunden" ? "wartet" : mqOn ? "verbunden" : mqErr == 1 ? "abgelehnt" : mqErr == 2 ? "tls" : mqErr == 3 ? "server" : "verbinde";
   String host = mqttUrl;
   int p = host.indexOf("://");
   if (p >= 0) host = host.substring(p + 3);
@@ -288,8 +381,9 @@ void setup() {
   if (!saved.length() || !parseConfig(saved, next, n, err)) loadDefaults(next, n);
   apply(next, n);
   hello();
-  wifiSsid = prefs.getString("ssid", "");
-  wifiPass = prefs.getString("pass", "");
+  WiFi.onEvent(wifiEvent);
+  loadWifis();
+  startWifi();
   mqttUrl = prefs.getString("url", "");
   mqttBase = prefs.getString("base", "");
   mqttTok = prefs.getString("tok", "");
@@ -305,20 +399,62 @@ void command(String cmd) {
   if (cmd == "@off") { outputsOff(); Serial.println("@ok"); return; }
   if (cmd == "@net") { Serial.println(netStatus()); return; }
   if (cmd == "@netoff") {
-    wifiSsid = wifiPass = mqttUrl = mqttBase = mqttTok = "";
-    prefs.remove("ssid"); prefs.remove("pass"); prefs.remove("url"); prefs.remove("base"); prefs.remove("tok");
+    mqttUrl = mqttBase = mqttTok = "";
+    wCount = 0;
+    saveWifis();
+    prefs.remove("url"); prefs.remove("base"); prefs.remove("tok");
     startNet();
+    startWifi();
     Serial.println("@ok");
     return;
   }
-  if (cmd == "@wifi" || cmd.startsWith("@wifi ")) {
-    String rest = cmd.length() > 6 ? cmd.substring(6) : "";
+  if (cmd.startsWith("@wifi ")) {
+    String rest = cmd.substring(6);
     int t = rest.indexOf('\t');
-    wifiSsid = t < 0 ? rest : rest.substring(0, t);
-    wifiPass = t < 0 ? "" : rest.substring(t + 1);
-    prefs.putString("ssid", wifiSsid);
-    prefs.putString("pass", wifiPass);
-    startNet();
+    String name = t < 0 ? rest : rest.substring(0, t);
+    String pass = t < 0 ? "" : rest.substring(t + 1);
+    if (!name.length() || name.length() > 32 || pass.length() > 63) { Serial.println("@err WLAN-Name 1–32, Passwort bis 63 Zeichen"); return; }
+    int i = findWifi(name);
+    if (i < 0) {
+      if (wCount >= MAX_WIFI) { Serial.println("@err schon 5 WLANs – erst eins löschen"); return; }
+      i = wCount++;
+    }
+    wSsid[i] = name;
+    wPass[i] = pass;
+    saveWifis();
+    if (WiFi.getMode() != WIFI_STA) { WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(true); }
+    if (wScanning) { WiFi.scanDelete(); wScanning = false; }
+    connectWifi(i); // gleich ausprobieren
+    Serial.println("@ok");
+    return;
+  }
+  if (cmd.startsWith("@wifidel ")) {
+    int i = findWifi(cmd.substring(9));
+    if (i < 0) { Serial.println("@err nicht gespeichert"); return; }
+    bool current = wSsid[i] == wifiSsid;
+    for (int k = i; k < wCount - 1; k++) { wSsid[k] = wSsid[k + 1]; wPass[k] = wPass[k + 1]; }
+    wCount--;
+    saveWifis();
+    if (current || !wCount) startWifi();
+    Serial.println("@ok");
+    return;
+  }
+  if (cmd == "@wifis") {
+    for (int i = 0; i < wCount; i++) Serial.println("@known " + wSsid[i]);
+    Serial.println("@ok");
+    return;
+  }
+  if (cmd == "@scan") {
+    if (WiFi.getMode() == WIFI_OFF) WiFi.mode(WIFI_STA);
+    if (wScanning) { WiFi.scanDelete(); wScanning = false; }
+    int n = WiFi.scanNetworks();
+    for (int k = 0; k < n && k < 30; k++) {
+      wifi_auth_mode_t a = WiFi.encryptionType(k);
+      int kind = a == WIFI_AUTH_OPEN ? 0 : a == WIFI_AUTH_WPA3_PSK ? 2 : (a == WIFI_AUTH_WPA2_ENTERPRISE || a == WIFI_AUTH_WPA3_ENT_192 || a == WIFI_AUTH_WPA2_WPA3_ENTERPRISE || a == WIFI_AUTH_WPA3_ENTERPRISE) ? 3 : 1;
+      if (WiFi.SSID(k).length()) Serial.printf("@ap %d %d %s\n", WiFi.RSSI(k), kind, WiFi.SSID(k).c_str());
+    }
+    WiFi.scanDelete();
+    if (!wCount) WiFi.mode(WIFI_OFF);
     Serial.println("@ok");
     return;
   }
@@ -382,6 +518,7 @@ void loop() {
   // MQTT: nach dem Verbinden und alle 5 s den ganzen Stand; Verbindung weg → Ausgänge aus
   if (offNow) { offNow = false; outputsOff(); }
   if (pubAll || (mqOn && millis() - lastPub > 5000)) { pubAll = false; lastPub = millis(); publishAll(); }
+  wifiLoop();
   if (millis() - lastNet > 1000) {
     lastNet = millis();
     String s = netStatus();

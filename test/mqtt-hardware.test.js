@@ -83,8 +83,8 @@ test('Hardware: Belegung des Boards – Vorgabe, Zeile hin und zurück, Fehler',
   assert.equal(ino, esp32Firmware(), 'firmware/lm-esp32/lm-esp32.ino veraltet: node tools/build-firmware.mjs');
   const manifest = JSON.parse(readFileSync(new URL('../src/vendor/lm-esp32/manifest.json', import.meta.url), 'utf8'));
   assert.equal(manifest.version, String(FIRMWARE_VERSION));
-  // Ab Version 5: WLAN + MQTT über wss (Port 443, TLS mit Zertifikatsprüfung)
-  for (const t of ['@wifi', '@mqtt ', '@net', '@netoff', 'esp_crt_bundle_attach', '/sps/+', 'outputsOff()']) assert.ok(ino.includes(t), t);
+  // Ab Version 5: WLAN + MQTT, ab 6 mehrere WLANs über wss (Port 443, TLS mit Zertifikatsprüfung)
+  for (const t of ['@wifi ', '@wifidel ', '@wifis', '@scan', '@mqtt ', '@net', '@netoff', 'WIFI_REASON_AUTH_FAIL', 'esp_crt_bundle_attach', '/sps/+', 'outputsOff()']) assert.ok(ino.includes(t), t);
 });
 
 test('Hardware: Node-RED-Flow mit Broker, Themen und Port', () => {

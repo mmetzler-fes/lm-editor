@@ -38,6 +38,8 @@ export function boardSvg() {
   const p = [];
   p.push(`<svg xmlns="${NS}" viewBox="0 0 ${BOARD_W} ${BOARD_H}" class="esp-board-svg" role="img" aria-label="ESP32-Carrier-Board">`);
   p.push(`<defs><filter id="espGlow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="espLcdInk" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="1.1" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <radialGradient id="espLcdLight" cx="50%" cy="50%" r="65%"><stop offset="0" stop-color="#bcd0ff" stop-opacity="0.55"/><stop offset="0.7" stop-color="#7f9cff" stop-opacity="0.2"/><stop offset="1" stop-color="#5a78ff" stop-opacity="0"/></radialGradient>
     <pattern id="espHoles" width="7" height="7" patternUnits="userSpaceOnUse"><rect width="7" height="7" fill="#f4cf12"/><rect x="2.2" y="2.2" width="2.6" height="2.6" fill="#6b5a08"/></pattern></defs>`);
   // Platine
   p.push(`<rect x="1" y="1" width="${BOARD_W - 2}" height="${BOARD_H - 2}" rx="10" fill="#1c4d9c" stroke="#123a78" stroke-width="2"/>`);
@@ -79,6 +81,8 @@ export function boardSvg() {
   for (let i = 0; i < 16; i++) p.push(`<circle cx="${352 + i * 9}" cy="13" r="2" fill="#c9a640"/>`);
   p.push(`<rect x="328" y="24" width="270" height="92" rx="3" fill="#1b1b1b"/>`);
   p.push(`<rect data-id="lcdScreen" x="${LCD.x - 4}" y="${LCD.y - 4}" width="${LCD.w + 8}" height="${LCD.h + 8}" rx="2" fill="#141c5a"/>`);
+  // Lichtschein des Hintergrundlichts (Deckkraft = empfundene Helligkeit)
+  p.push(`<rect data-id="lcdHalo" x="${LCD.x - 4}" y="${LCD.y - 4}" width="${LCD.w + 8}" height="${LCD.h + 8}" rx="2" fill="url(#espLcdLight)" opacity="0" pointer-events="none"/>`);
   p.push(`<g data-id="lcdCells" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace">`);
   for (let r = 0; r < 2; r++) {
     for (let c = 0; c < 16; c++) {
@@ -231,8 +235,14 @@ export function updateBoard(svg, snap, board, extra = {}) {
   // LCD
   const lcd = snap?.lcd;
   const light = lcd ? lcd.light : (board.backlight === 'prg' ? 0 : 1);
-  q('[data-id="lcdScreen"]')?.setAttribute('fill', mix('#121845', '#2f45e0', light));
-  const ink = mix('#3c4a96', '#f2f5ff', light);
+  // Das Auge empfindet PWM-Licht nicht linear: 25 % Tastgrad wirken etwa halb so hell (Gamma ≈ 2,2).
+  const seen = light > 0 ? Math.pow(Math.min(1, light), 1 / 2.2) : 0;
+  q('[data-id="lcdScreen"]')?.setAttribute('fill', mix('#070a22', '#3552ff', seen));
+  q('[data-id="lcdHalo"]')?.setAttribute('opacity', seen.toFixed(3));
+  // ohne Licht sind die Zeichen nur schwach zu erahnen
+  const ink = mix('#1d2766', '#ffffff', seen);
+  const cells = q('[data-id="lcdCells"]');
+  if (cells) { if (seen > 0.55) cells.setAttribute('filter', 'url(#espLcdInk)'); else cells.removeAttribute('filter'); }
   const showText = lcd && lcd.ready && lcd.on;
   for (let i = 0; i < 32; i++) {
     const r = i >> 4; const c = i & 15;

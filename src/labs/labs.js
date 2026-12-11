@@ -178,6 +178,7 @@ const LOADERS = {
   spspro: () => import('./plcpro-ui.js'),
   sql: () => import('./sql-ui.js'),
   code: () => import('./code-ui.js'),
+  esp32: () => import('./esp-ui.js'),
   antwort: () => import('./answer-ui.js'),
   zeichnung: () => import('./drawing-ui.js'),
 };

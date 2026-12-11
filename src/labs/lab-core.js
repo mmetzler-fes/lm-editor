@@ -23,6 +23,7 @@ export const LABS = [
   { name: 'spspro', label: 'SPS-Labor Pro', icon: '🧩', what: 'Bausteine OB1, FB, FC, DB in SCL und FUP mit Anlage und HMI simulieren' },
   { name: 'sql', label: 'SQL-Labor', icon: '🗄', what: 'SQL-Abfragen an einer vorgegebenen Datenbank üben (MySQL-nah)', group: 'it' },
   { name: 'code', label: 'Code-Labor', icon: '⌨', what: 'Programmieren in Python oder JavaScript mit Testfällen, die das Labor selbst prüft', group: 'it' },
+  { name: 'esp32', label: 'ESP32-Labor', icon: '📟', what: 'Arduino-C++ für den ESP32 auf dem Carrier-Board: Programm links, Platine rechts (LEDs, Taster, LCD, Poti, Timer, Interrupts)', group: 'it' },
   // Antworten, die die Lehrkraft bewertet (Klassenarbeit): ohne Werkzeugleiste (bare).
   { name: 'antwort', label: 'Antwortfeld', icon: '✍', what: 'Freie Antwort der Schüler (Text, Relationenmodell mit PK/FK, Code) – bewertet die Lehrkraft', group: 'answer', bare: true },
   { name: 'zeichnung', label: 'Zeichnung', icon: '📐', what: 'Zeichnung mit draw.io aus einer Vorlage (z. B. ERM) – bewertet die Lehrkraft', group: 'answer', bare: true },
@@ -1884,7 +1885,10 @@ export function spsSvg(state, { active = [], vars = {}, edit = false } = {}) {
 // ==================== Vorgabe + Schülerstand, Prüfen, Zeichnen ====================
 
 const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }), sql: sqlDefault, code: codeDefault,
+  esp32: () => ({ code: ESP32_START, board: { display: 'led', analog: 'poti', backlight: 'on', bounce: false } }),
   antwort: () => ({ format: 'text', lines: 4, text: '' }), zeichnung: () => ({ template: null }) };
+/** Startcode des ESP32-Labors (ohne Vorgabe). */
+const ESP32_START = '// ESP32 auf dem Carrier-Board: die unterste LED blinkt.\n// LEDs der Leiste sind nullaktiv: LOW = an.\n\nconst int LED = 9;\n\nvoid setup()\n{\n  pinMode(LED, OUTPUT);\n}\n\nvoid loop()\n{\n  digitalWrite(LED, LOW);\n  delay(500);\n  digitalWrite(LED, HIGH);\n  delay(500);\n}\n';
 /** Listen, deren Einträge die Lehrkraft einzeln mit locked: true festlegen kann. */
 const LOCKABLE = { zeiger: ['items'], bode: ['params', 'curves'], ortskurve: ['params', 'curves'], logik: ['parts', 'wires'], sps: ['io', 'steps'], spspro: ['io', 'blocks'] };
 
@@ -1906,6 +1910,12 @@ export function labMerge(name, preset, state) {
   if (name === 'code') {
     for (const k of ['lang', 'tests', 'rules', 'solution', 'examTests', 'mode', 'parsons', 'distractors', 'joins', 'indent']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
     out.start = typeof base.code === 'string' ? base.code : '';
+  }
+  // ESP32-Labor: Startcode (↺) und ob Schüler Beispiele sehen, bestimmt die Vorgabe; Jumper/Regler dürfen sie ändern.
+  if (name === 'esp32') {
+    out.start = typeof base.code === 'string' ? base.code : '';
+    if (base.examples === undefined) delete out.examples; else out.examples = base.examples;
+    out.board = { ...(base.board || {}), ...(state.board || {}) };
   }
   for (const key of LOCKABLE[name] || []) {
     const fixed = (Array.isArray(base[key]) ? base[key] : []).filter((x) => x && x.locked);
@@ -2008,6 +2018,19 @@ export function labValidate(block) {
         if (p.check !== undefined && (!p.check || typeof p.check !== 'object' || !Number.isInteger(p.check.cols) || !Number.isInteger(p.check.rows))) errors.push('preset.check: Fingerabdruck der Musterlösung – trägt das Labor selbst ein (Musterlösung im Labor festlegen).');
       }
       if (block.lab === 'code') errors.push(...codeValidate(p));
+      if (block.lab === 'esp32') {
+        if (p.code !== undefined && typeof p.code !== 'string') errors.push('preset.code: Arduino-Programm (C++) als Text – Startcode für die Schüler.');
+        if (p.board !== undefined) {
+          const b = p.board;
+          if (!b || typeof b !== 'object') errors.push('preset.board: { display: "led"|"7seg", analog: "poti"|"ldr", backlight: "prg"|"pwm"|"on", bounce: true|false }.');
+          else {
+            if (b.display !== undefined && !['led', '7seg'].includes(b.display)) errors.push('preset.board.display: "led" (LED-Leiste) oder "7seg" (7-Segment-Anzeige).');
+            if (b.analog !== undefined && !['poti', 'ldr'].includes(b.analog)) errors.push('preset.board.analog: "poti" oder "ldr".');
+            if (b.backlight !== undefined && !['prg', 'pwm', 'on'].includes(b.backlight)) errors.push('preset.board.backlight: "prg", "pwm" oder "on".');
+          }
+        }
+        if (p.examples !== undefined && typeof p.examples !== 'boolean') errors.push('preset.examples: true oder false (Beispiele für Schüler zeigen).');
+      }
       if (block.lab === 'logik' && Array.isArray(p.parts)) {
         for (const part of p.parts) if (!LOGIK_TYPES[part?.type]) { errors.push(`preset.parts: unbekannter Typ „${part?.type}“ (${Object.keys(LOGIK_TYPES).join(', ')}).`); break; }
       }
@@ -2054,6 +2077,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'spspro': return proSvg(st, opts);
       case 'sql': return sqlSvg(st, opts);
       case 'code': return codeSvg(st, opts);
+      case 'esp32': return codeSvg({ code: st.code, lang: 'cpp' }, { ...opts, title: 'ESP32-Programm (Arduino-C++)' });
       case 'antwort': return answerSvg(st, opts);
       case 'zeichnung': return drawingSvg(st, opts);
       default: return '';
@@ -2250,7 +2274,7 @@ function sqlSvg(st, { width = 16 } = {}) {
 // ==================== Code-Labor ====================
 
 /** Programm (mit Zeilennummern, lange Zeilen umbrochen), Ausgabe und Stand der Tests; ohne Code: Schreiblinien. */
-function codeSvg(st, { width = 16 } = {}) {
+function codeSvg(st, { width = 16, title = null } = {}) {
   const W = width;
   const size = 0.3;
   const lh = 0.44;
@@ -2259,7 +2283,7 @@ function codeSvg(st, { width = 16 } = {}) {
   let y = 0.5;
   const parsons = st.mode === 'parsons';
   const arranged = parsons && Array.isArray(st.arranged) && st.arranged.length;
-  parts.push(text(0.1, y, parsons ? `${codeLangLabel(st.lang)}: Zeilen ordnen` : `${codeLangLabel(st.lang)}-Programm`, { size: 0.34, bold: true }));
+  parts.push(text(0.1, y, title || (parsons ? `${codeLangLabel(st.lang)}: Zeilen ordnen` : `${codeLangLabel(st.lang)}-Programm`), { size: 0.34, bold: true }));
   if (parsons && !arranged) {
     // Arbeitsblatt: die Teile gemischt in Kästen, davor ein Feld für die Nummer
     const { pieces } = parsonsPieces(st);

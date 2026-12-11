@@ -75,10 +75,13 @@ export function codeValidate(p) {
 const KW = {
   python: new Set('False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case'.split(' ')),
   javascript: new Set('break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof let new return super switch this throw try typeof var void while with yield async await of null undefined true false'.split(' ')),
+  // Arduino-C++ (ESP32-Labor): Schlüsselwörter und Typen
+  cpp: new Set('break case char const continue default do double else enum float for if int long return short signed sizeof static switch unsigned void volatile while bool boolean byte word true false NULL nullptr String uint8_t uint16_t uint32_t uint64_t int8_t int16_t int32_t int64_t size_t IRAM_ATTR static_cast hw_timer_t HIGH LOW INPUT OUTPUT INPUT_PULLUP RISING FALLING CHANGE'.split(' ')),
 };
 const BUILTIN = {
   python: new Set('print input len range int float str list dict set tuple abs min max sum round sorted reversed enumerate zip map filter open type isinstance bool chr ord any all divmod pow format'.split(' ')),
   javascript: new Set('console Math parseInt parseFloat Number String Array Object JSON prompt alert isNaN Boolean Date Map Set'.split(' ')),
+  cpp: new Set('Serial Wire lcd pinMode digitalWrite digitalRead analogRead delay delayMicroseconds millis micros attachInterrupt ledcSetup ledcAttachPin ledcWrite ledcAttach dacWrite timerBegin timerAttachInterrupt timerAlarmWrite timerAlarmEnable timerAlarmDisable timerAlarm sprintf map constrain pinToggle lm75_read lm75_init LiquidCrystal_I2C'.split(' ')),
 };
 
 /**
@@ -87,7 +90,10 @@ const BUILTIN = {
  */
 export function highlightCode(src, lang = 'python') {
   const s = String(src ?? '');
-  const js = lang === 'javascript';
+  const cpp = lang === 'cpp';
+  const js = lang === 'javascript' || cpp; // Kommentare und Texte wie in C
+  const kwSet = KW[cpp ? 'cpp' : js ? 'javascript' : 'python'];
+  const biSet = BUILTIN[cpp ? 'cpp' : js ? 'javascript' : 'python'];
   const out = [];
   const push = (text, cls = null) => {
     if (!text) return;
@@ -100,6 +106,16 @@ export function highlightCode(src, lang = 'python') {
     const c = s[i];
     const rest = s.slice(i);
     let m;
+    // C++: #include, #define … bis zum Zeilenende (<Bibliothek> als Text)
+    if (cpp && c === '#' && /^[ \t]*$/.test(s.slice(s.lastIndexOf('\n', i - 1) + 1, i))) {
+      const e = s.indexOf('\n', i);
+      const j = e < 0 ? s.length : e;
+      const lineText = s.slice(i, j);
+      const m2 = /^(#\s*\w+)(\s*)(<[^>]*>)?(.*)$/.exec(lineText);
+      if (m2) { push(m2[1], 'kw'); push(m2[2]); if (m2[3]) push(m2[3], 'str'); const rest2 = m2[4]; const ci = rest2.indexOf('//'); if (ci >= 0) { push(rest2.slice(0, ci)); push(rest2.slice(ci), 'com'); } else push(rest2); } else push(lineText, 'kw');
+      i = j;
+      continue;
+    }
     if (!js && c === '#') { const e = s.indexOf('\n', i); const j = e < 0 ? s.length : e; push(s.slice(i, j), 'com'); i = j; continue; }
     if (js && rest.startsWith('//')) { const e = s.indexOf('\n', i); const j = e < 0 ? s.length : e; push(s.slice(i, j), 'com'); i = j; continue; }
     if (js && rest.startsWith('/*')) { const e = s.indexOf('*/', i + 2); const j = e < 0 ? s.length : e + 2; push(s.slice(i, j), 'com'); i = j; continue; }
@@ -113,7 +129,7 @@ export function highlightCode(src, lang = 'python') {
       i = j;
       continue;
     }
-    if (c === '"' || c === "'" || (js && c === '`')) {
+    if (c === '"' || c === "'" || (js && !cpp && c === '`')) {
       let j = i + 1;
       while (j < s.length && s[j] !== c && (c === '`' || s[j] !== '\n')) j += s[j] === '\\' ? 2 : 1;
       j = Math.min(s.length, j + 1);
@@ -121,11 +137,11 @@ export function highlightCode(src, lang = 'python') {
       i = j;
       continue;
     }
-    if ((m = /^\d[\d_]*(\.\d+)?([eE][+-]?\d+)?|^\.\d+/.exec(rest)) && !/[\w]/.test(s[i - 1] || '')) { push(m[0], 'num'); i += m[0].length; continue; }
+    if ((m = /^0[xX][0-9a-fA-F]+[uUlL]*|^0[bB][01]+|^\d[\d_]*(\.\d+)?([eE][+-]?\d+)?[uUlLfF]*|^\.\d+/.exec(rest)) && !/[\w]/.test(s[i - 1] || '')) { push(m[0], 'num'); i += m[0].length; continue; }
     if ((m = /^[A-Za-z_$][\w$]*/.exec(rest))) {
       const w = m[0];
       const call = /^\s*\(/.test(s.slice(i + w.length));
-      push(w, KW[js ? 'javascript' : 'python'].has(w) ? 'kw' : BUILTIN[js ? 'javascript' : 'python'].has(w) ? 'bi' : call ? 'fn' : null);
+      push(w, kwSet.has(w) ? 'kw' : biSet.has(w) ? 'bi' : call ? 'fn' : null);
       i += w.length;
       continue;
     }

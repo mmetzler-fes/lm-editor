@@ -198,8 +198,11 @@ export function mountPlant(host, ctx) {
   function setFull(on) {
     const el = ctx.fullEl;
     if (!el) return;
+    // In der Vorgabe (Dialog): Der Dialog wird bildschirmfüllend, das Labor bleibt darin – Übernehmen/Abbrechen sichtbar.
+    const dlg = el.closest('.lab-dialog');
+    if (dlg) dlg.classList.toggle('lab-dialog-full', on);
     // Verkleinertes Blatt (Stift-Editor: transform) hielte „position: fixed“ fest – darum an die Seite hängen
-    if (on && !placeholder && el.parentNode) {
+    else if (on && !placeholder && el.parentNode) {
       placeholder = document.createComment('sps-full');
       el.parentNode.insertBefore(placeholder, el);
       document.body.appendChild(el);
@@ -238,8 +241,9 @@ export function mountPlant(host, ctx) {
     }
     // Echter Vollbildmodus, wo es geht; sonst (iPad) füllt das Labor das Fenster
     setFull(true);
-    const req = el.requestFullscreen || el.webkitRequestFullscreen;
-    try { const r = req?.call(el); r?.catch?.(() => {}); } catch (_) { /* Fenster füllen reicht */ }
+    const fsEl = el.closest('.lab-overlay') || el; // im Vorgabe-Dialog: der ganze Dialog samt Knöpfen
+    const req = fsEl.requestFullscreen || fsEl.webkitRequestFullscreen;
+    try { const r = req?.call(fsEl); r?.catch?.(() => {}); } catch (_) { /* Fenster füllen reicht */ }
   }
   const onFsChange = () => {
     const fs = document.fullscreenElement || document.webkitFullscreenElement;

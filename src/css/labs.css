@@ -72,6 +72,10 @@
 .lab-dialog { background: #fff; border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); width: min(1000px, 100%); padding: 0.8em 1em; }
 .lab-dialog-head { display: flex; flex-direction: column; gap: 0.2em; margin-bottom: 0.5em; }
 .lab-dialog-foot { display: flex; justify-content: flex-end; gap: 0.5em; margin-top: 0.6em; }
+.lab-overlay:has(.lab-dialog-full) { padding: 0; }
+.lab-dialog.lab-dialog-full { width: 100%; max-width: none; min-height: 100%; border-radius: 0; }
+.lab-dialog-full .sps-full { position: static !important; inset: auto; z-index: auto; padding: 0; overflow: visible; }
+.lab-dialog-full .lab-dialog-foot { position: sticky; bottom: 0; background: #fff; padding: 0.5em 0; border-top: 1px solid #e2e8f0; z-index: 2; }
 
 @media (max-width: 640px) {
   .lab-table thead { display: none; }

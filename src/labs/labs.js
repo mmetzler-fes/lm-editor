@@ -484,7 +484,8 @@ export function openLabDialog(block, { extras = [] } = {}) {
       document.removeEventListener('keydown', onKey, true);
       resolve(result);
     };
-    const onKey = (e) => { if (e.key === 'Escape' && !e.target.closest?.('input, textarea, select')) { e.preventDefault(); close(null); } };
+    // Escape im Vollbild verlässt nur das Vollbild (das Labor selbst) – nicht den Dialog samt Änderungen.
+    const onKey = (e) => { if (e.key === 'Escape' && !box.classList.contains('lab-dialog-full') && !e.target.closest?.('input, textarea, select')) { e.preventDefault(); close(null); } };
     document.addEventListener('keydown', onKey, true);
     const host = h('div', { class: 'ds-lab' });
     const status = h('span', { class: 'lab-status', role: 'status' });
@@ -493,13 +494,13 @@ export function openLabDialog(block, { extras = [] } = {}) {
       h('div', { class: 'lab-dialog-head' },
         h('strong', { text: `${info.icon} ${info.label} – Vorgabe` }),
         h('span', { class: 'lab-row' }, ...clipButtons(block.lab, () => (api ? api.getState() : labMerge(block.lab, block.preset, null)), (st) => api?.setState(labPasted(block.lab, block.preset, st, true)), say), status),
-        h('span', { class: 'lab-hint', text: 'So sehen die Schüler das Labor zu Beginn. Mit 🔒 legst du einzelne Teile fest – Schüler können sie dann nicht ändern.' })),
+        h('span', { class: 'lab-hint', text: 'Hier stellst du ein, wie die Schüler das Labor zu Beginn sehen. Ausprobieren ist erlaubt. „Als Vorgabe übernehmen“ speichert den jetzigen Stand (z. B. Programm, Einstellungen) im Blatt, „Abbrechen“ verwirft alle Änderungen. Mit 🔒 legst du Teile fest, die Schüler nicht ändern können.' })),
       host,
       h('div', { class: 'lab-dialog-foot' },
         ...extras.map((x) => h('button', { type: 'button', class: `lab-btn${x.danger ? ' lab-btn-danger' : ''}`, title: x.title, onclick: () => close({ action: x.action, block: { ...block, preset: api ? api.getState() : block.preset } }) }, x.label)),
         h('span', { class: 'lab-dialog-gap' }),
         h('button', { type: 'button', class: 'lab-btn', onclick: () => close(null) }, 'Abbrechen'),
-        h('button', { type: 'button', class: 'lab-btn lab-btn-primary', onclick: () => close({ ...block, preset: api ? api.getState() : block.preset }) }, 'Übernehmen')));
+        h('button', { type: 'button', class: 'lab-btn lab-btn-primary', title: 'Diesen Stand als Anfang für die Schüler ins Blatt übernehmen', onclick: () => close({ ...block, preset: api ? api.getState() : block.preset }) }, 'Als Vorgabe übernehmen')));
     document.body.append(overlay);
     void mountLab(host, block, { mode: 'teacher', saved: null, tools: false }).then((a) => { api = a; });
   });

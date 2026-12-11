@@ -553,7 +553,10 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   // ---------- Vollbild ----------
   let placeholder = null;
   function setFull(on) {
-    if (on && !placeholder && root.parentNode) {
+    // In der Vorgabe (Dialog): Der Dialog wird bildschirmfüllend, das Labor bleibt darin – Übernehmen/Abbrechen sichtbar.
+    const dlg = root.closest('.lab-dialog');
+    if (dlg) dlg.classList.toggle('lab-dialog-full', on);
+    else if (on && !placeholder && root.parentNode) {
       placeholder = document.createComment('esp-full');
       root.parentNode.insertBefore(placeholder, root);
       document.body.appendChild(root);

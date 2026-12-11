@@ -13,9 +13,9 @@
 export const BOARD = {
   buttons: [{ id: 'S1', pin: 5 }, { id: 'S2', pin: 23 }, { id: 'S3', pin: 19 }, { id: 'S4', pin: 18 }],
   ledPins: [9, 10, 14, 4, 33, 15, 13, 32], // a b c d e f g h (dp) – LED-Leiste von unten nach oben
-  lcdAddr: 0x27, lm75Addr: 0x48, analogPin: 34, speakerPin: 27, ledBuiltin: 12, dacPins: [25, 26], sda: 21, scl: 22,
+  lcdAddr: 0x27, lm75Addr: 0x48, analogPin: 34, speakerPin: 27, backlightPin: 2, ledBuiltin: 12, dacPins: [25, 26], sda: 21, scl: 22,
 };
-export const BOARD_DEFAULT = { display: 'led', analog: 'poti', backlight: 'on', bounce: false };
+export const BOARD_DEFAULT = { display: 'led', analog: 'poti', backlight: 'on', speaker: 'on', bounce: false };
 
 const STEP_US = 0.2; // eine Anweisung
 const LOOP_US = 1; // ein Durchlauf von loop() außen herum
@@ -276,9 +276,13 @@ export class EspSim {
     else if (pwm && pwm.tone) freq = pwm.freq;
     else if (pwm && pwm.frac > 0 && pwm.frac < 1) freq = pwm.freq;
     else if (span > 0 && sp.toggles > 4) freq = Math.round(sp.toggles / 2 / (span / 1e6));
+    if (this.board.speaker === 'off') freq = 0; // Jumper Lautsprecher offen
+    // Jumper Hintergrundlicht auf pwm: Helligkeit = Anteil HIGH an GPIO 2
+    const bp = this.pins[BOARD.backlightPin];
+    const blPwm = bp.mode === 3 || bp.mode === 0x13 || this.pwmOf(BOARD.backlightPin) ? this.dutyHigh(BOARD.backlightPin, span) : 0;
     const out = {
       t: this.now, line: this.line, isr: this.lineIsr || null, paused: this.paused, error: this.error, halted: this.halted,
-      leds, speaker: freq, dac: { ...this.dac }, lcd: lcdView(this.lcd, this.board), lost: this.lost,
+      leds, speaker: freq, dac: { ...this.dac }, lcd: lcdView(this.lcd, this.board, blPwm), lost: this.lost,
       serial: this.serial.out, baud: this.serial.begun ? this.serial.baud : 0, hints: this.hints.splice(0),
     };
     this.serial.out = '';
@@ -787,8 +791,9 @@ function makeWire(sim) {
 function newLcdState() {
   return { ready: false, dd: new Uint8Array(128).fill(32), cg: new Uint8Array(64), ac: 0, cgMode: false, inc: 1, autoscroll: false, shift: 0, on: true, cursor: false, blink: false, light: false, level: 255 };
 }
-function lcdView(l, board) {
-  const bl = board.backlight === 'on' || board.backlight === 'pwm' ? 1 : l.light ? l.level / 255 : 0;
+function lcdView(l, board, blPwm = 0) {
+  // ON: immer an; pwm: GPIO 2 (z. B. ledcWrite) steuert die Helligkeit; prg/OFF: lcd.backlight()/noBacklight()
+  const bl = board.backlight === 'on' ? 1 : board.backlight === 'pwm' ? blPwm : l.light ? l.level / 255 : 0;
   const lines = [];
   for (let r = 0; r < 2; r++) {
     const row = [];

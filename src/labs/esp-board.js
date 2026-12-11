@@ -65,12 +65,14 @@ export function boardSvg() {
   p.push(`<g data-part="speaker"><circle cx="252" cy="140" r="21" fill="#151515" stroke="#000"/><circle cx="252" cy="140" r="13" fill="#202020" stroke="#333"/><circle cx="252" cy="140" r="3" fill="#0d0d0d"/>`);
   p.push(`<g data-id="sound" opacity="0"><path d="M276 128 q8 12 0 24 M282 122 q13 18 0 36" stroke="#ffd34d" stroke-width="2.2" fill="none"/></g>`);
   p.push(t(252, 174, 'Speaker 27', { size: 7, anchor: 'middle' }), t(252, 183, '', { size: 7, anchor: 'middle', id: 'freq', fill: '#ffd34d' }), `</g>`);
+  p.push(`<g data-jumper="speaker" class="esp-click" role="button" aria-label="Jumper Lautsprecher"><title>Jumper Lautsprecher: gesteckt = GPIO 27 am Lautsprecher, offen = stumm</title><rect x="284" y="116" width="12" height="26" rx="2" fill="#111"/><rect x="288" y="120" width="4" height="4" fill="#d6c27a"/><rect x="288" y="133" width="4" height="4" fill="#d6c27a"/><rect data-cap="speaker" x="284" y="117" width="12" height="22" rx="2" fill="#d22" stroke="#7a0b0b"/></g>`);
+  p.push(t(290, 152, '', { size: 6.5, anchor: 'middle', id: 'spkJ' }));
   p.push(`<g data-act="volume" class="esp-click" role="button" aria-label="Lautstärke"><title>Lautstärke des Lautsprechers (klicken)</title><rect x="288" y="160" width="20" height="20" rx="2" fill="#2c6fd6" stroke="#0e3d86"/><circle cx="298" cy="170" r="6.5" fill="#f1f1f1"/><line data-id="volKnob" x1="298" y1="170" x2="298" y2="164" stroke="#333" stroke-width="2"/></g>`);
   p.push(t(298, 190, 'Lautst.', { size: 6.5, anchor: 'middle' }));
   // Kontrast + Jumper Hintergrundlicht
   p.push(`<rect x="250" y="10" width="18" height="18" rx="2" fill="#2c6fd6" stroke="#0e3d86"/><circle cx="259" cy="19" r="5.5" fill="#f1f1f1"/>`);
   p.push(t(273, 18, 'LCD', { size: 6.5 }), t(273, 26, 'Kontrast', { size: 6.5 }));
-  p.push(jumperV('backlight', 268, 54, ['prg/OFF', 'pwm', 'ON'], 'Jumper Hintergrundlicht: prg/OFF = vom Programm (lcd.backlight()), pwm, ON = immer an'));
+  p.push(jumperV('backlight', 268, 54, ['prg/OFF', 'pwm', 'ON'], 'Jumper Hintergrundlicht: prg/OFF = vom Programm (lcd.backlight()), pwm = GPIO 2 (z. B. ledcWrite), ON = immer an'));
   p.push(t(268, 45, 'Backlight', { size: 6.5, anchor: 'middle' }));
   // LCD
   p.push(`<rect x="316" y="6" width="296" height="134" rx="4" fill="#1f7f3c" stroke="#145a29"/>`);
@@ -197,6 +199,10 @@ export function updateBoard(svg, snap, board, extra = {}) {
   cap('analog')?.setAttribute('x', board.analog === 'ldr' ? 481 : 469);
   const blPos = { prg: 0, pwm: 1, on: 2 }[board.backlight] ?? 2;
   cap('backlight')?.setAttribute('y', 54 - 3 + blPos * 15);
+  const spkOn = board.speaker !== 'off';
+  cap('speaker')?.setAttribute('y', spkOn ? 117 : 108);
+  cap('speaker')?.setAttribute('height', spkOn ? 22 : 13);
+  setText(q('[data-id="spkJ"]'), spkOn ? '' : 'stumm');
   // Taster
   for (const b of BOARD.buttons) {
     const c = q(`[data-cap="${b.id}"]`);

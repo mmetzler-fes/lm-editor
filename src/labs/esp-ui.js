@@ -5,7 +5,7 @@
 // Poti/LDR/Temperatur und der serielle Monitor. ▶ Start übersetzt und startet das Programm im Worker
 // (esp-worker.js); ⏸ hält an, ⏭ führt eine Anweisung aus, ⏹ beendet. Kern: esp-lang.js, esp-sim.js.
 //
-// Stand: { code, board: { display, analog, backlight, bounce }, inputs: { poti, ldr, temp } }
+// Stand: { code, board: { display, analog, backlight, speaker, bounce }, inputs: { poti, ldr, temp } }
 // Vorgabe der Lehrkraft: { code (Startcode), board, examples (Beispiele für Schüler, Vorgabe an) }.
 
 import { h } from './labs.js';
@@ -330,11 +330,12 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       const name = j.dataset.jumper;
       if (name === 'display') st.board.display = st.board.display === '7seg' ? 'led' : '7seg';
       if (name === 'analog') st.board.analog = st.board.analog === 'ldr' ? 'poti' : 'ldr';
+      if (name === 'speaker') st.board.speaker = st.board.speaker === 'off' ? 'on' : 'off';
       if (name === 'backlight') st.board.backlight = { prg: 'pwm', pwm: 'on', on: 'prg' }[st.board.backlight] || 'on';
       sendBoard();
       paintBoard();
       changed();
-      say({ display: `Jumper: ${st.board.display === '7seg' ? '7-Segment-Anzeige' : 'LED-Leiste'}`, analog: `Jumper: GPIO 34 an ${st.board.analog === 'ldr' ? 'LDR (Licht)' : 'Poti'}`, backlight: `Jumper Hintergrundlicht: ${{ prg: 'prg/OFF (vom Programm)', pwm: 'PWM', on: 'ON (immer an)' }[st.board.backlight]}` }[name]);
+      say({ display: `Jumper: ${st.board.display === '7seg' ? '7-Segment-Anzeige' : 'LED-Leiste'}`, analog: `Jumper: GPIO 34 an ${st.board.analog === 'ldr' ? 'LDR (Licht)' : 'Poti'}`, backlight: `Jumper Hintergrundlicht: ${{ prg: 'prg/OFF (vom Programm)', pwm: 'PWM an GPIO 2', on: 'ON (immer an)' }[st.board.backlight]}`, speaker: `Jumper Lautsprecher: ${st.board.speaker === 'off' ? 'offen (stumm)' : 'gesteckt'}` }[name]);
       return;
     }
     const act = e.target.closest('[data-act]')?.dataset.act;

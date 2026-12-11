@@ -366,6 +366,37 @@ void loop()
 `,
   },
   {
+    id: 'dimmen', title: 'LCD-Licht mit dem Poti dimmen (GPIO 2)', board: { analog: 'poti', backlight: 'pwm' },
+    code: `// Jumper Hintergrundlicht auf „pwm“: GPIO 2 steuert die Helligkeit des LCD.
+// Poti drehen → das Display wird heller oder dunkler.
+
+#include <LiquidCrystal_I2C.h>
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+const int LICHT = 2;
+const int KANAL = 1;
+
+void setup()
+{
+  lcd.init();
+  lcd.print("Helligkeit:");
+  ledcSetup(KANAL, 5000, 8);      // 5 kHz, 8 Bit
+  ledcAttachPin(LICHT, KANAL);
+}
+
+void loop()
+{
+  int wert = analogRead(34) >> 4;   // 0 … 255
+  ledcWrite(KANAL, wert);
+  lcd.setCursor(0, 1);
+  lcd.print(wert * 100 / 255);
+  lcd.print(" %   ");
+  delay(50);
+}
+`,
+  },
+  {
     id: 'ton', title: 'Lautsprecher: Tonleiter', board: {},
     code: `// Der Lautsprecher hängt an GPIO 27. Ton einschalten: 🔊 unter der Platine.
 

@@ -1885,7 +1885,7 @@ export function spsSvg(state, { active = [], vars = {}, edit = false } = {}) {
 // ==================== Vorgabe + Schülerstand, Prüfen, Zeichnen ====================
 
 const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }), sql: sqlDefault, code: codeDefault,
-  esp32: () => ({ code: ESP32_START, board: { display: 'led', analog: 'poti', backlight: 'on', bounce: false } }),
+  esp32: () => ({ code: ESP32_START, board: { display: 'led', analog: 'poti', backlight: 'on', speaker: 'on', bounce: false } }),
   antwort: () => ({ format: 'text', lines: 4, text: '' }), zeichnung: () => ({ template: null }) };
 /** Startcode des ESP32-Labors (ohne Vorgabe). */
 const ESP32_START = '// ESP32 auf dem Carrier-Board: die unterste LED blinkt.\n// LEDs der Leiste sind nullaktiv: LOW = an.\n\nconst int LED = 9;\n\nvoid setup()\n{\n  pinMode(LED, OUTPUT);\n}\n\nvoid loop()\n{\n  digitalWrite(LED, LOW);\n  delay(500);\n  digitalWrite(LED, HIGH);\n  delay(500);\n}\n';
@@ -2022,11 +2022,12 @@ export function labValidate(block) {
         if (p.code !== undefined && typeof p.code !== 'string') errors.push('preset.code: Arduino-Programm (C++) als Text – Startcode für die Schüler.');
         if (p.board !== undefined) {
           const b = p.board;
-          if (!b || typeof b !== 'object') errors.push('preset.board: { display: "led"|"7seg", analog: "poti"|"ldr", backlight: "prg"|"pwm"|"on", bounce: true|false }.');
+          if (!b || typeof b !== 'object') errors.push('preset.board: { display: "led"|"7seg", analog: "poti"|"ldr", backlight: "prg"|"pwm"|"on", speaker: "on"|"off", bounce: true|false }.');
           else {
             if (b.display !== undefined && !['led', '7seg'].includes(b.display)) errors.push('preset.board.display: "led" (LED-Leiste) oder "7seg" (7-Segment-Anzeige).');
             if (b.analog !== undefined && !['poti', 'ldr'].includes(b.analog)) errors.push('preset.board.analog: "poti" oder "ldr".');
             if (b.backlight !== undefined && !['prg', 'pwm', 'on'].includes(b.backlight)) errors.push('preset.board.backlight: "prg", "pwm" oder "on".');
+            if (b.speaker !== undefined && !['on', 'off'].includes(b.speaker)) errors.push('preset.board.speaker: "on" oder "off".');
           }
         }
         if (p.examples !== undefined && typeof p.examples !== 'boolean') errors.push('preset.examples: true oder false (Beispiele für Schüler zeigen).');

@@ -197,3 +197,18 @@ test('ESP32-Labor: Vorgabe/Stand, Prüfen, Druckbild, Farben', () => {
   assert.equal(parts.find((p) => p.text === '0x1F').cls, 'num');
   assert.equal(parts.find((p) => p.text === 'void').cls, 'kw');
 });
+
+test('ESP32: Jumper Hintergrundlicht (pwm = GPIO 2) und Lautsprecher', () => {
+  const src = '#include <LiquidCrystal_I2C.h>\nLiquidCrystal_I2C lcd(0x27, 16, 2);\nvoid setup() { lcd.init(); lcd.backlight(); ledcSetup(1, 5000, 8); ledcAttachPin(2, 1); ledcWrite(1, 64); tone(27, 440); }\nvoid loop() {}';
+  const light = (board) => { const s = sim(src, { board }); s.run(1e6, 1000); return s.snapshot(); };
+  assert.equal(light({ backlight: 'on' }).lcd.light, 1);
+  assert.equal(light({ backlight: 'prg' }).lcd.light, 1);
+  assert.equal(light({ backlight: 'pwm' }).lcd.light, 0.25);
+  assert.equal(light({ speaker: 'on' }).speaker, 440);
+  assert.equal(light({ speaker: 'off' }).speaker, 0);
+  const s = sim('#include <LiquidCrystal_I2C.h>\nLiquidCrystal_I2C lcd(0x27, 16, 2);\nvoid setup() { lcd.init(); lcd.backlight(); }\nvoid loop() {}', { board: { backlight: 'pwm' } });
+  s.run(1e6, 1000);
+  assert.equal(s.snapshot().lcd.light, 0, 'pwm ohne GPIO 2 = dunkel');
+  assert.deepEqual(labValidate({ type: 'lab', lab: 'esp32', preset: { board: { speaker: 'off' } } }), []);
+  assert.ok(labValidate({ type: 'lab', lab: 'esp32', preset: { board: { speaker: 'leise' } } }).length);
+});

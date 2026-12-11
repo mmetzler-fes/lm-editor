@@ -394,22 +394,29 @@ export function mountLabs(root, { moduleId = '', mode = 'student', exam = false 
     try { block = JSON.parse(decodeURIComponent(el.dataset.block)); } catch (_) { return; }
     const key = `${moduleId || 'doc'}:${el.closest('[data-bid]')?.dataset.bid || `n${i}`}`;
     el.dataset.labKey = key;
-    const presetHash = hash(block.preset);
+    let presetHash = hash(block.preset);
     // Vorgabe einstellen (Lehrkraft): Es gilt der Stand im Baustein, nichts wird auf dem Gerät gemerkt.
     const teacher = mode === 'teacher';
-    const rec = teacher ? null : load(key);
+    let rec = teacher ? null : load(key);
+    // Vorgabe inzwischen geändert und am gemerkten Stand nichts selbst verändert (nur ausprobiert):
+    // Dann gilt die neue Vorgabe. Eigene Arbeit (Stand weicht vom Anfang ab) bleibt erhalten.
+    // Bei Laboren mit Programmtext zählt nur der Text – Jumper, Poti u. Ä. sind keine eigene Arbeit.
+    const work = (s) => hash(typeof s?.code === 'string' ? s.code : s);
+    if (rec && rec.presetHash !== presetHash && rec.initHash && work(rec.state) === rec.initHash) { forget(key); rec = null; }
     const saved = rec?.state ?? null;
+    let initHash = rec?.initHash ?? null; // Stand zu Beginn (aus der Vorgabe), um eigene Änderungen zu erkennen
     let timer = null;
     const persist = (state) => {
       if (teacher) return;
       clearTimeout(timer);
       if (state === null) { forget(key); return; }
-      timer = setTimeout(() => save(key, { state, presetHash, at: Date.now() }), 400);
+      timer = setTimeout(() => save(key, { state, presetHash, initHash, at: Date.now() }), 400);
     };
     el.classList.add('lab-live');
     void mountLab(el, block, { mode, saved, exam, onChange: (s) => { persist(s); el.dispatchEvent(new CustomEvent('lm-lab-change', { bubbles: true })); } })
       .then((api) => {
         if (!api) return;
+        if (!saved && !teacher) initHash = work(api.getState());
         el._lab = {
           getState: () => api.getState(),
           // Bewertbare Antwort (SQL-Labor mit Musterlösung) für Durchlauf und Klassenarbeit – sonst null.
@@ -420,6 +427,8 @@ export function mountLabs(root, { moduleId = '', mode = 'student', exam = false 
           setPreset: (next) => {
             block = next || block;
             api.setState(labMerge(block.lab, block.preset, null));
+            presetHash = hash(block.preset);
+            initHash = work(api.getState());
             persist(api.getState());
             el.dispatchEvent(new CustomEvent('lm-lab-change', { bubbles: true }));
           },

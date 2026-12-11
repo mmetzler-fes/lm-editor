@@ -240,8 +240,8 @@ export class EspSim {
     this.pressed[pin] = down;
     this.inputChanged(pin);
   }
-  // LDR gegen GND, Widerstand nach +5 V (Schaltplan Carrier-Board): heller → kleinerer Widerstand → kleinerer Wert
-  analogFrac() { return this.board.analog === 'ldr' ? 1 - this.ldr : this.poti; }
+  // LDR: heller → größerer Wert (am Board geprüft 2026-12-11; der Schaltplan im Arbeitsblatt zeigt es andersherum)
+  analogFrac() { return this.board.analog === 'ldr' ? this.ldr : this.poti; }
 
   /** Anteil HIGH seit Bildanfang (0…1), danach neues Bild. */
   dutyHigh(pin, span) {

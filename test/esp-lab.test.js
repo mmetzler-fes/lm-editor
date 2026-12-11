@@ -213,9 +213,9 @@ test('ESP32: Jumper Hintergrundlicht (pwm = GPIO 2) und Lautsprecher', () => {
   assert.ok(labValidate({ type: 'lab', lab: 'esp32', preset: { board: { speaker: 'leise' } } }).length);
 });
 
-test('ESP32: LDR wie im Schaltplan (heller = kleiner), LED 12 und LED 2 aktiv HIGH', () => {
+test('ESP32: LDR wie am Board (heller = größer), LED 12 und LED 2 aktiv HIGH', () => {
   const read = (ldr) => { const s = sim('int v;\nvoid setup() { v = analogRead(34); }\nvoid loop() {}', { board: { analog: 'ldr' }, inputs: { ldr } }); s.run(1e5, 1000); return s.G.v; };
-  assert.ok(read(0.9) < read(0.1), `hell ${read(0.9)} < dunkel ${read(0.1)}`);
+  assert.ok(read(0.9) > read(0.1), `hell ${read(0.9)} > dunkel ${read(0.1)}`);
   const s = sim('#include <esp32CarrierBoard.h>\nvoid setup() { pinMode(LED_BUILDIN, OUTPUT); digitalWrite(LED_BUILDIN, HIGH); }\nvoid loop() {}');
   s.run(1e5, 1000);
   const sn = s.snapshot();

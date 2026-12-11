@@ -130,7 +130,7 @@ export function boardSvg() {
   p.push(jumper3('analog', 470, 296, ['Poti', '', 'LDR'], 'Jumper Analogeingang GPIO 34: Poti oder Fotowiderstand (LDR)'));
   p.push(`<g data-act="ldr" class="esp-click"><title>Fotowiderstand (LDR) – Helligkeit unten einstellen</title><circle cx="500" cy="345" r="11" fill="#d98a3a" stroke="#8a4d12"/><path d="M493 340 h4 v5 h4 v-5 h4 v5 h3" stroke="#5a2e06" stroke-width="1.4" fill="none"/></g>`);
   p.push(t(500, 368, 'LDR', { size: 7, anchor: 'middle' }));
-  p.push(`<g data-act="poti" class="esp-click esp-poti"><title>Poti – drehen: ziehen oder Mausrad</title><rect x="540" y="318" width="54" height="54" rx="4" fill="#2c6fd6" stroke="#0e3d86"/><circle cx="567" cy="345" r="20" fill="#f6f6f6" stroke="#bbb"/><line data-id="potiKnob" x1="567" y1="345" x2="567" y2="328" stroke="#333" stroke-width="3" stroke-linecap="round"/></g>`);
+  p.push(`<g data-act="poti" class="esp-click esp-poti" style="touch-action:none"><title>Poti – drehen: Knopf im Kreis ziehen oder Mausrad</title><rect x="540" y="318" width="54" height="54" rx="4" fill="#2c6fd6" stroke="#0e3d86"/><circle cx="567" cy="345" r="20" fill="#f6f6f6" stroke="#bbb"/><line data-id="potiKnob" x1="567" y1="345" x2="567" y2="328" stroke="#333" stroke-width="3" stroke-linecap="round"/></g>`);
   p.push(t(604, 330, '', { size: 7, anchor: 'end', id: 'adc', fill: '#ffd34d' }));
   p.push('</svg>');
   return p.join('');

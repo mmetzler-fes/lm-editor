@@ -308,8 +308,21 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const poti = e.target.closest('[data-act="poti"]');
     if (poti) {
       e.preventDefault();
-      const y0 = e.clientY; const v0 = st.inputs.poti;
-      const move = (ev) => setPoti(v0 + (y0 - ev.clientY) / 150);
+      // Drehen wie am echten Poti: Winkel vom Mittelpunkt (567|345) zum Zeiger, Anschläge bei ±135°.
+      // Im toten Bereich unten bleibt der Knopf am näheren Anschlag (kein Sprung von 0 auf 1).
+      const move = (ev, first = false) => {
+        const m = svg.getScreenCTM();
+        if (!m) return;
+        const pt = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(m.inverse());
+        const dx = pt.x - 567; const dy = pt.y - 345;
+        if (dx * dx + dy * dy < 9) return; // zu nah an der Mitte: Richtung unbestimmt
+        const a = Math.atan2(dx, -dy) * (180 / Math.PI);
+        const end = st.inputs.poti < 0.5 ? 0 : 1;
+        let v = Math.abs(a) <= 135 ? (a + 135) / 270 : end;
+        if (!first && Math.abs(v - st.inputs.poti) > 0.6) v = end; // schnell unten durch: am Anschlag bleiben
+        setPoti(v);
+      };
+      move(e, true);
       const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); changed(); };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);

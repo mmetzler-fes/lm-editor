@@ -222,3 +222,24 @@ test('ESP32: LDR wie am Board (heller = größer), LED 12 und LED 2 aktiv HIGH',
   assert.ok(sn.leds[12] > 0.99);
   assert.equal(sn.leds[2], 0);
 });
+
+test('ESP32: Tonwechsel kommen mit genauer Zeit (auch kürzer als ein Bild)', () => {
+  const s = sim('void setup() {\n  for (int i = 0; i < 3; i++) { tone(27, 440); delay(62); noTone(27); delay(18); }\n  ledcAttach(27, 1000, 8);\n  ledcWriteTone(27, 880);\n}\nvoid loop() {}');
+  const ev = [];
+  for (let t = 33e3; t < 5e5; t += 33e3) { s.run(t, 1000); ev.push(...s.snapshot().tones); }
+  assert.deepEqual(ev.map(([, f]) => f), [440, 0, 440, 0, 440, 0, 880]);
+  assert.ok(Math.abs(ev[1][0] - ev[0][0] - 62000) < 50 && Math.abs(ev[2][0] - ev[1][0] - 18000) < 50);
+  const off = sim('void setup() { tone(27, 440); }\nvoid loop() {}', { board: { speaker: 'off' } });
+  off.run(1e5, 1000);
+  assert.deepEqual(off.snapshot().tones, []);
+  const ex = ESP_EXAMPLES.find((e) => e.id === 'starwars');
+  const sw = sim(ex.code);
+  const all = [];
+  sw.run(1e5, 1000);
+  assert.equal(sw.snapshot().tones.length, 0, 'ohne S1 still');
+  sw.input({ what: 'button', id: 'S1', down: true });
+  sw.run(2e5, 1000);
+  sw.input({ what: 'button', id: 'S1', down: false });
+  for (let t = 33e3; t < 25e6; t += 33e3) { sw.run(2e5 + t, 1000); all.push(...sw.snapshot().tones); }
+  assert.equal(all.filter(([, f]) => f).length, 87);
+});

@@ -374,12 +374,42 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       audio = { ctx, gain, osc };
     } catch (_) { audio = null; }
   }
-  function playTone() {
+  // Ton: Wechsel aus tone()/ledc kommen mit genauer Simulationszeit (m.tones) und werden mit
+  // fester Verzögerung (LAT) taktgenau eingeplant – auch Noten und Pausen kürzer als ein Bild.
+  // Ohne solche Wechsel (Lautsprecher per digitalWrite) gilt die Frequenz des Bilds.
+  const LAT = 0.15;
+  let audioBase = null;
+  const audible = (f) => f > 20 && f < 20000;
+  function playTone(tones) {
     if (!audio) return;
-    const f = running && !paused ? (lastSnap?.speaker || 0) : 0;
-    const on = f > 20 && f < 20000 && volume > 0;
-    if (on) audio.osc.frequency.setTargetAtTime(f, audio.ctx.currentTime, 0.005);
-    audio.gain.gain.setTargetAtTime(on ? 0.06 * volume : 0, audio.ctx.currentTime, 0.01);
+    const now = audio.ctx.currentTime;
+    const fr = audio.osc.frequency;
+    const gn = audio.gain.gain;
+    if (!running || paused || volume <= 0) {
+      fr.cancelScheduledValues(now); gn.cancelScheduledValues(now);
+      gn.setTargetAtTime(0, now, 0.01);
+      audioBase = null;
+      return;
+    }
+    const g = 0.06 * volume;
+    if (lastSnap?.toneEv) {
+      if (tones?.length) {
+        for (const [t, f] of tones) {
+          let at = audioBase === null ? -1 : audioBase + t / 1e6 / speed;
+          if (at < now + 0.005 || at > now + 1) { audioBase = now + LAT - t / 1e6 / speed; at = now + LAT; }
+          if (audible(f)) fr.setValueAtTime(f, at);
+          gn.setTargetAtTime(audible(f) ? g : 0, at, 0.002);
+        }
+      } else if (audioBase === null) {
+        const f = lastSnap.speaker || 0;  // nach Weiter/Lautstärke: aktuellen Ton sofort
+        if (audible(f)) fr.setValueAtTime(f, now);
+        gn.setTargetAtTime(audible(f) ? g : 0, now, 0.01);
+      }
+      return;
+    }
+    const f = lastSnap?.speaker || 0;
+    if (audible(f)) fr.setTargetAtTime(f, now, 0.005);
+    gn.setTargetAtTime(audible(f) ? g : 0, now, 0.01);
   }
 
   // ---------- Worker ----------
@@ -469,7 +499,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     paintBoard();
     paintBar();
     paintVars();
-    playTone();
+    playTone(m.tones);
   }
   function appendSerial(bytes) {
     const arr = new Uint8Array(bytes.length);

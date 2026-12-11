@@ -67,6 +67,9 @@ export class EspSim {
     this.ledc = { mode: 0, ch: new Map() }; // Kanal (2.x) bzw. Pin (3.x) → { freq, bits, duty, pins:Set }
     this.analogWriteBits = 8;
     this.tone = null; // { pin, freq }
+    this.toneLog = []; // Tonwechsel am Lautsprecher [Zeit µs, Hz] – die Anzeige spielt sie taktgenau ab
+    this.toneLast = 0;
+    this.toneUsed = false;
     this.dac = { 25: null, 26: null };
     this.serial = { begun: false, baud: 0, out: '', rx: '', timeout: 1000, txEnd: 0 };
     this.wire = { begun: false, tx: null, rx: [], lm75Ptr: 0 };
@@ -240,6 +243,24 @@ export class EspSim {
     this.pressed[pin] = down;
     this.inputChanged(pin);
   }
+  /** Ton am Lautsprecher aus tone()/ledc (ohne Wechsel per digitalWrite). */
+  toneFreq() {
+    if (this.board.speaker === 'off') return 0;
+    if (this.tone && this.tone.pin === BOARD.speakerPin) return this.tone.freq;
+    const pwm = this.pwmOf(BOARD.speakerPin);
+    if (pwm && pwm.tone) return pwm.freq;
+    if (pwm && pwm.frac > 0 && pwm.frac < 1) return pwm.freq;
+    return 0;
+  }
+  /** Nach jeder Änderung an tone/ledc: Wechsel mit Zeitpunkt merken. */
+  spk() {
+    const f = this.toneFreq();
+    if (f === this.toneLast) return;
+    this.toneLast = f;
+    if (f) this.toneUsed = true;
+    this.toneLog.push([this.now, f]);
+    if (this.toneLog.length > 4000) this.toneLog.shift();
+  }
   // LDR: heller → größerer Wert (am Board geprüft 2026-12-11; der Schaltplan im Arbeitsblatt zeigt es andersherum)
   analogFrac() { return this.board.analog === 'ldr' ? this.ldr : this.poti; }
 
@@ -289,6 +310,7 @@ export class EspSim {
       t: this.now, line: this.line, isr: this.lineIsr || null, paused: this.paused, error: this.error, halted: this.halted,
       leds, speaker: freq, dac: { ...this.dac }, lcd: lcdView(this.lcd, this.board, blPwm), lost: this.lost,
       serial: this.serial.out, baud: this.serial.begun ? this.serial.baud : 0, hints: this.hints.splice(0),
+      tones: this.toneLog.splice(0), toneEv: this.toneUsed,
     };
     this.serial.out = '';
     for (const p of this.pins) { p.hi = 0; p.toggles = 0; p.since = Math.max(p.since, this.now); }
@@ -320,7 +342,7 @@ export class EspSim {
       case 'poti': this.poti = clamp01(m.v); break;
       case 'ldr': this.ldr = clamp01(m.v); break;
       case 'temp': this.temp = Math.max(-55, Math.min(125, Number(m.v) || 0)); break;
-      case 'board': this.board = { ...this.board, ...m.board }; break;
+      case 'board': this.board = { ...this.board, ...m.board }; this.spk(); break;
       case 'serial': this.serial.rx += utf8(String(m.text ?? '')); break;
       default: break;
     }
@@ -552,7 +574,7 @@ export class EspSim {
       tone(pin, freq, dur) {
         sim.checkPin(pin, 'tone');
         sim.tone = freq > 0 ? { pin, freq } : null;
-        if (dur > 0) { const tok = sim.tone; sim.schedule(sim.now + dur * 1000, () => { if (sim.tone === tok) sim.tone = null; }); }
+        if (dur > 0) { const tok = sim.tone; sim.schedule(sim.now + dur * 1000, () => { if (sim.tone === tok) { sim.tone = null; sim.spk(); } }); }
       },
       noTone() { sim.tone = null; },
       map(x, a, b, c, d) {
@@ -628,6 +650,11 @@ export class EspSim {
       eee895_readPressure() { return 0; },
       eee895_readTemp() { return 0; },
     };
+    // Tonwechsel mit genauer Zeit festhalten (kurze Noten und Pausen fallen sonst zwischen zwei Bilder)
+    for (const k of ['tone', 'noTone', 'ledcWriteTone', 'ledcWriteNote', 'ledcWrite', 'ledcSetup', 'ledcAttach', 'ledcAttachPin', 'ledcAttachChannel', 'ledcDetach', 'ledcDetachPin', 'ledcChangeFrequency']) {
+      const fn = RT.f[k];
+      if (typeof fn === 'function' && fn.constructor.name === 'Function') RT.f[k] = function (...a) { const r = fn.apply(this, a); sim.spk(); return r; };
+    }
     return RT;
   }
 }

@@ -422,6 +422,80 @@ void loop()
 `,
   },
   {
+    id: 'starwars', title: 'Lautsprecher: Star-Wars-Thema', board: { speaker: 'on' },
+    code: `// Star-Wars-Thema auf dem Lautsprecher (GPIO 27)
+// Übersetzt aus MicroPython: tone() statt PWM.freq(), delay() statt time.sleep_ms().
+// Ton einschalten: 🔊 unter der Platine. Taster S1 startet das Lied.
+
+// Frequenzen der Noten in Hz (AS = Ais/B, CS = Cis, DS = Dis, GS = Gis)
+#define NOTE_AS4  466
+#define NOTE_C5   523
+#define NOTE_D5   587
+#define NOTE_E5   659
+#define NOTE_F5   698
+#define NOTE_G5   784
+#define NOTE_GS5  831
+#define NOTE_A5   880
+#define NOTE_AS5  932
+#define NOTE_C6  1047
+#define NOTE_CS6 1109
+#define NOTE_DS6 1245
+#define NOTE_F6  1397
+#define REST        0   // Pause
+
+const int SPEAKER = 27;
+const int S1 = 5;         // Taster S1, nullaktiv
+
+// Je Note: Frequenz und Notenwert (2 = Halbe, 4 = Viertel, 8 = Achtel, 16 = Sechzehntel)
+const int melodie[][2] = {
+  {NOTE_AS4, 8}, {NOTE_AS4, 8}, {NOTE_AS4, 8}, {NOTE_F5, 2}, {NOTE_C6, 2},
+  {NOTE_AS5, 8}, {NOTE_A5, 8}, {NOTE_G5, 8}, {NOTE_F6, 2}, {NOTE_C6, 4},
+  {NOTE_AS5, 8}, {NOTE_A5, 8}, {NOTE_G5, 8}, {NOTE_F6, 2}, {NOTE_C6, 4},
+  {NOTE_AS5, 8}, {NOTE_A5, 8}, {NOTE_AS5, 8}, {NOTE_G5, 2}, {NOTE_C5, 8}, {NOTE_C5, 8}, {NOTE_C5, 8}, {NOTE_F5, 2}, {NOTE_C6, 2},
+  {NOTE_AS5, 8}, {NOTE_A5, 8}, {NOTE_G5, 8}, {NOTE_F6, 2}, {NOTE_C6, 4},
+  {NOTE_AS5, 8}, {NOTE_A5, 8}, {NOTE_G5, 8}, {NOTE_F6, 2}, {NOTE_C6, 4},
+  {NOTE_AS5, 8}, {NOTE_A5, 8}, {NOTE_AS5, 8}, {NOTE_G5, 2}, {NOTE_C5, 8}, {NOTE_C5, 16},
+  {NOTE_D5, 4}, {NOTE_D5, 8}, {NOTE_AS5, 8}, {NOTE_A5, 8}, {NOTE_G5, 8}, {NOTE_F5, 8},
+  {NOTE_F5, 8}, {NOTE_G5, 8}, {NOTE_A5, 8}, {NOTE_G5, 4}, {NOTE_D5, 8}, {NOTE_E5, 4}, {NOTE_C5, 8}, {NOTE_C5, 16},
+  {NOTE_D5, 4}, {NOTE_D5, 8}, {NOTE_AS5, 8}, {NOTE_A5, 8}, {NOTE_G5, 8}, {NOTE_F5, 8},
+  {NOTE_C6, 8}, {NOTE_G5, 16}, {NOTE_G5, 2}, {REST, 8}, {NOTE_C5, 8},
+  {NOTE_D5, 4}, {NOTE_D5, 8}, {NOTE_AS5, 8}, {NOTE_A5, 8}, {NOTE_G5, 8}, {NOTE_F5, 8},
+  {NOTE_F5, 8}, {NOTE_G5, 8}, {NOTE_A5, 8}, {NOTE_G5, 4}, {NOTE_D5, 8}, {NOTE_E5, 4}, {NOTE_C6, 8}, {NOTE_C6, 16},
+  {NOTE_F6, 4}, {NOTE_DS6, 8}, {NOTE_CS6, 4}, {NOTE_C6, 8}, {NOTE_AS5, 4}, {NOTE_GS5, 8}, {NOTE_G5, 4}, {NOTE_F5, 8}, {NOTE_C6, 1}
+};
+const int ANZAHL = sizeof(melodie) / sizeof(melodie[0]);
+
+void spieleLied()
+{
+  for (int i = 0; i < ANZAHL; i++)
+  {
+    int frequenz = melodie[i][0];
+    int dauer = 1000 / melodie[i][1];     // Notenlänge in ms
+
+    if (frequenz != REST)
+      tone(SPEAKER, frequenz);            // Ton an
+    delay(dauer);
+    noTone(SPEAKER);                      // Ton aus
+
+    delay(dauer * 3 / 10);                // kurze Pause zwischen den Noten
+  }
+}
+
+void setup()
+{
+  pinMode(S1, INPUT_PULLUP);
+}
+
+void loop()
+{
+  if (digitalRead(S1) == LOW)             // S1 gedrückt?
+  {
+    spieleLied();
+  }
+}
+`,
+  },
+  {
     id: 'zeichen', title: 'LCD: eigene Zeichen', board: {},
     code: `#include <LiquidCrystal_I2C.h>
 

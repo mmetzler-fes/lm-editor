@@ -427,6 +427,10 @@ void loop()
 // Übersetzt aus MicroPython: tone() statt PWM.freq(), delay() statt time.sleep_ms().
 // Ton einschalten: 🔊 unter der Platine. Taster S1 startet das Lied.
 
+#include <LiquidCrystal_I2C.h>
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);    // LC-Display 16 x 2 an I2C-Adresse 0x27
+
 // Frequenzen der Noten in Hz (AS = Ais/B, CS = Cis, DS = Dis, GS = Gis)
 #define NOTE_AS4  466
 #define NOTE_C5   523
@@ -481,16 +485,30 @@ void spieleLied()
   }
 }
 
+void zeigeStart()
+{
+  lcd.clear();
+  lcd.print("Press S1 to");
+  lcd.setCursor(0, 1);
+  lcd.print("start melody");
+}
+
 void setup()
 {
   pinMode(S1, INPUT_PULLUP);
+  lcd.init();
+  lcd.backlight();
+  zeigeStart();
 }
 
 void loop()
 {
   if (digitalRead(S1) == LOW)             // S1 gedrückt?
   {
+    lcd.setCursor(0, 1);
+    lcd.print("playing ...     ");
     spieleLied();
+    zeigeStart();
   }
 }
 `,

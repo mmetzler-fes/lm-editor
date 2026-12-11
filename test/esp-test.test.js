@@ -96,3 +96,14 @@ test('ESP32-Prüfung: Beschreibung für Lehrkraft und Ergebnis', () => {
   assert.match(espTestSummary(ZAEHLER_TESTS[1]), /0,2 s: S3 drücken/);
   assert.match(espTestSummary(ZAEHLER_TESTS[1]), /0,6 s: erwartet LCD 2 „Anzahl:     2“/);
 });
+
+test('ESP32-Prüfung: Helligkeit (PWM) einer LED mit Toleranz', () => {
+  const pwm = 'void setup() { ledcAttach(2, 1000, 12); }\nvoid loop() { ledcWrite(2, analogRead(34)); delay(50); }';
+  const onoff = 'void setup() { pinMode(2, OUTPUT); }\nvoid loop() { digitalWrite(2, analogRead(34) > 2048); delay(50); }';
+  const tests = [{ id: 'd', inputs: { poti: 0.4 }, steps: [{ t: 300, expect: { led2: 0.4 } }, { t: 400, set: { poti: 0.75 } }, { t: 400, expect: { led2: 0.75 } }] }];
+  assert.equal(runEspTests(pwm, { tests }).items[0].ok, true);
+  const r = runEspTests(onoff, { tests });
+  assert.equal(r.items[0].ok, false);
+  assert.match(r.items[0].msg, /LED 2 Helligkeit 40 % erwartet, war 0 %/);
+  assert.match(espTestSummary(tests[0]), /LED 2 40 %/);
+});

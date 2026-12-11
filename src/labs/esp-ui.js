@@ -757,8 +757,12 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const serialLines = recording.serial.split('\n').map((x) => x.trim()).filter(Boolean);
     const items = [
       { key: 'bar', label: `LED-Leiste ${o.bar}`, value: o.bar, on: /1/.test(o.bar || '') },
-      { key: 'led12', label: `LED 12 ${o.led12 ? 'an' : 'aus'}`, value: o.led12, on: !!o.led12 },
-      { key: 'led2', label: `LED 2 ${o.led2 ? 'an' : 'aus'}`, value: o.led2, on: !!o.led2 },
+      ...[12, 2].map((pin) => {
+        const d = o[`dim${pin}`] ?? o[`led${pin}`];
+        const dimmed = d > 0.03 && d < 0.97;
+        const v = dimmed ? Math.round(d * 100) / 100 : o[`led${pin}`];
+        return { key: `led${pin}`, label: dimmed ? `LED ${pin} gedimmt (${Math.round(d * 100)} %)` : `LED ${pin} ${v ? 'an' : 'aus'}`, value: v, on: !!v };
+      }),
       ...(o.lcd || []).map((line, r) => ({ key: `lcd${r}`, label: `LCD Zeile ${r + 1}: „${line}“`, value: line, on: !!line })),
       serialLines.length ? { key: 'serial', label: `Serial: „${serialLines[serialLines.length - 1]}“`, value: serialLines[serialLines.length - 1], on: true } : null,
       lastSnap?.toneEv ? { key: 'tone', label: o.tone ? `Ton ${Math.round(o.tone)} Hz` : 'Lautsprecher still', value: Math.round(o.tone || 0), on: true } : null,

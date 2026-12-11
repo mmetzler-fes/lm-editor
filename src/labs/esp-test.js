@@ -5,7 +5,7 @@
  *   { id, label, points (Vorgabe 1), hidden (Schüler sehen nur ✓/✗), board?: {…Jumper}, inputs?: { poti, ldr, temp } (Anfang),
  *     steps: [ { t: ms, set: { S1: true|false, …S4, poti: 0…1, ldr: 0…1, temp: °C, serial: "Text\n" } }
  *            | { t: ms, within: ms (Vorgabe 300), expect: { bar: "10100000" (LED-Leiste a…h, 1 = leuchtet, - = egal),
- *                led12: 0|1, led2: 0|1, lcd: ["Zeile 1", null = egal], serial: "Text" (kommt seit der letzten
+ *                led12: 0|1 (oder Helligkeit 0…1, ±8 %), led2: dito, lcd: ["Zeile 1", null = egal], serial: "Text" (kommt seit der letzten
  *                Erwartung in der seriellen Ausgabe vor), tone: Hz (0 = still, ±3 %) } } ] }
  * Eine Erwartung gilt, wenn sie zu irgendeinem Zeitpunkt in [t, t + within] stimmt – Programme mit etwas
  * anderem Zeitverhalten (Entprellen, delay) bestehen so trotzdem.
@@ -27,15 +27,16 @@ function lcdChar(b) {
 
 /** Ausgaben des Boards im Augenblick: LED-Leiste, LEDs 12/2, LCD-Text, Ton. */
 export function observe(sim) {
-  const lit = (pin, activeLow) => {
+  // Helligkeit 0…1 (PWM-Anteil bzw. Pegel); „an“ ab 50 %
+  const level = (pin, activeLow) => {
     const p = sim.pins[pin];
     const pwm = sim.pwmOf(pin);
     const isOut = p.mode === 3 || p.mode === 0x13 || !!pwm;
     if (!isOut) return 0;
-    const high = pwm ? pwm.frac : p.out;
-    const on = activeLow ? 1 - high : high;
-    return on >= 0.5 ? 1 : 0;
+    const high = Math.max(0, Math.min(1, pwm ? pwm.frac : p.out));
+    return activeLow ? 1 - high : high;
   };
+  const lit = (pin, activeLow) => (level(pin, activeLow) >= 0.5 ? 1 : 0);
   const bar = BOARD.ledPins.map((pin) => String(lit(pin, true))).join('');
   const l = sim.lcd;
   const lcd = [0, 1].map((r) => {
@@ -44,7 +45,7 @@ export function observe(sim) {
     for (let c = 0; c < 16; c++) s += lcdChar(l.dd[(r ? 0x40 : 0) + ((c + l.shift + 40) % 40)]);
     return s.replace(/\s+$/, '');
   });
-  return { bar, led12: lit(12, false), led2: lit(2, false), lcd, tone: sim.toneFreq() };
+  return { bar, led12: lit(12, false), led2: lit(2, false), dim12: level(12, false), dim2: level(2, false), lcd, tone: sim.toneFreq() };
 }
 
 function decode(bytes) {
@@ -63,8 +64,16 @@ function mismatches(exp, obs, serial) {
       if (want[i] !== '-' && want[i] !== obs.bar[i]) { out.push(`LED-Leiste ${want.replace(/-/g, '·')} erwartet, war ${obs.bar}`); break; }
     }
   }
-  if (exp.led12 != null && Number(exp.led12) !== obs.led12) out.push(`LED 12 ${exp.led12 ? 'an' : 'aus'} erwartet`);
-  if (exp.led2 != null && Number(exp.led2) !== obs.led2) out.push(`LED 2 ${exp.led2 ? 'an' : 'aus'} erwartet`);
+  // LED 12/2: 0 bzw. 1 = aus/an; ein Wert dazwischen = Helligkeit (PWM-Anteil) mit ±8 %
+  for (const pin of [12, 2]) {
+    const want = exp[`led${pin}`];
+    if (want == null) continue;
+    const w = Number(want);
+    if (w > 0 && w < 1) {
+      const got = obs[`dim${pin}`];
+      if (Math.abs(got - w) > 0.08) out.push(`LED ${pin} Helligkeit ${Math.round(w * 100)} % erwartet, war ${Math.round(got * 100)} %`);
+    } else if (w !== obs[`led${pin}`]) out.push(`LED ${pin} ${w ? 'an' : 'aus'} erwartet`);
+  }
   if (Array.isArray(exp.lcd)) {
     exp.lcd.forEach((want, r) => {
       if (want == null) return;
@@ -179,8 +188,11 @@ export function espTestSummary(test) {
       const e = s.expect;
       const w = [];
       if (typeof e.bar === 'string') w.push(`LEDs ${e.bar.replace(/-/g, '·')}`);
-      if (e.led12 != null) w.push(`LED 12 ${e.led12 ? 'an' : 'aus'}`);
-      if (e.led2 != null) w.push(`LED 2 ${e.led2 ? 'an' : 'aus'}`);
+      for (const pin of [12, 2]) {
+        const v = e[`led${pin}`];
+        if (v == null) continue;
+        w.push(Number(v) > 0 && Number(v) < 1 ? `LED ${pin} ${Math.round(v * 100)} %` : `LED ${pin} ${Number(v) ? 'an' : 'aus'}`);
+      }
       if (Array.isArray(e.lcd)) e.lcd.forEach((x, r) => { if (x != null) w.push(`LCD ${r + 1} ${show(x)}`); });
       if (e.serial) w.push(`Serial ${show(String(e.serial).replace(/\n/g, '↵'))}`);
       if (e.tone != null) w.push(Number(e.tone) ? `Ton ${e.tone} Hz` : 'still');

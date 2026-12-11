@@ -144,7 +144,7 @@ export class EspSim {
 
   fail(e) {
     if (e instanceof RtError) this.error = { line: this.line, msg: e.message };
-    else if (e instanceof RangeError) this.error = { line: this.line, msg: 'Stapelüberlauf – Rekursion ohne Ende?' };
+    else if (e instanceof RangeError || e?.name === 'RangeError') this.error = { line: this.line, msg: 'Stapelüberlauf – Rekursion ohne Ende?' };
     else this.error = { line: this.line, msg: `Interner Fehler im Labor: ${e?.message || e}` };
   }
 

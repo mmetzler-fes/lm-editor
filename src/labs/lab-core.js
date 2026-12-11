@@ -1915,6 +1915,8 @@ export function labMerge(name, preset, state) {
   if (name === 'esp32') {
     out.start = typeof base.code === 'string' ? base.code : '';
     if (base.examples === undefined) delete out.examples; else out.examples = base.examples;
+    // Prüfungen, Musterlösung und ob die Klassenarbeit Ergebnisse zeigt: immer aus der Vorgabe.
+    for (const k of ['tests', 'solution', 'examTests']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
     out.board = { ...(base.board || {}), ...(state.board || {}) };
   }
   for (const key of LOCKABLE[name] || []) {
@@ -2031,6 +2033,14 @@ export function labValidate(block) {
           }
         }
         if (p.examples !== undefined && typeof p.examples !== 'boolean') errors.push('preset.examples: true oder false (Beispiele für Schüler zeigen).');
+        if (p.solution !== undefined && typeof p.solution !== 'string') errors.push('preset.solution: Musterlösung (Arduino-Programm) als Text – Schüler sehen sie nur mit 💡.');
+        if (p.examTests !== undefined && typeof p.examTests !== 'boolean') errors.push('preset.examTests: true = Schüler sehen in der Klassenarbeit, welche Prüfungen bestanden sind.');
+        if (p.tests !== undefined) {
+          const ok = Array.isArray(p.tests) && p.tests.length <= 30 && p.tests.every((t) => t && typeof t === 'object' && typeof t.id === 'string' && t.id
+            && Array.isArray(t.steps) && t.steps.length <= 200 && t.steps.every((s) => s && typeof s === 'object' && Number.isFinite(Number(s.t)) && (s.set || s.expect)));
+          if (!ok) errors.push('preset.tests: [{ id: "t1", label, points, hidden, steps: [{ t: ms, set: { S1: true, poti: 0.5, serial: "…" } } | { t: ms, within: ms, expect: { bar: "10100000", led12: 1, lcd: ["Zeile 1", null], serial: "Text", tone: 440 } }] }] – höchstens 30 Prüfungen.');
+          else if (new Set(p.tests.map((t) => t.id)).size !== p.tests.length) errors.push('preset.tests: jede Prüfung braucht eine eigene id.');
+        }
       }
       if (block.lab === 'logik' && Array.isArray(p.parts)) {
         for (const part of p.parts) if (!LOGIK_TYPES[part?.type]) { errors.push(`preset.parts: unbekannter Typ „${part?.type}“ (${Object.keys(LOGIK_TYPES).join(', ')}).`); break; }

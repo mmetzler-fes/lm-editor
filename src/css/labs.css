@@ -541,3 +541,13 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .esp-lab .esp-setup { margin-top: 8px; font-size: 0.9em; }
 .esp-lab.sps-full .esp-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .esp-lab.sps-full .esp-serial-out { height: 14em; }
+/* ESP32-Labor: Prüfungen (Abläufe), Aufzeichnen, Musterlösung */
+.esp-checks:empty, .esp-solution:empty { display: none; }
+.esp-checks, .esp-solution { margin-top: 0.4em; }
+.esp-tests { margin-top: 0.5em; display: flex; flex-direction: column; gap: 0.3em; }
+.esp-lab .esp-test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4em; }
+.esp-test-label { flex: 1 1 14em; min-width: 10em; padding: 0.15em 0.3em; border: 1px solid #d1d5db; border-radius: 4px; }
+.esp-test-pts { width: 4.5em; padding: 0.15em 0.3em; border: 1px solid #d1d5db; border-radius: 4px; }
+.esp-test-sum { flex-basis: 100%; margin-left: 1.4em; font-size: 0.85em; }
+.esp-rec { border: 2px solid #dc2626; border-radius: 8px; padding: 0.5em; background: #fef2f2; display: flex; flex-direction: column; gap: 0.3em; }
+.esp-pick { background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; padding: 0.4em 0.6em; display: flex; flex-direction: column; gap: 0.2em; }

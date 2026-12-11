@@ -468,6 +468,37 @@ export function mountLabs(root, { moduleId = '', mode = 'student', exam = false 
 }
 
 /**
+ * Labor nur ansehen und ausprobieren (z. B. eine Abgabe in der Ergebnisübersicht): wie für Schüler, nichts wird
+ * gespeichert. Schließen mit ✕, Escape oder Klick daneben.
+ */
+export function openLabViewer(block, { title = '' } = {}) {
+  return new Promise((resolve) => {
+    const info = labInfo(block.lab);
+    const box = h('div', { class: 'lab-dialog' });
+    const overlay = h('div', { class: 'lab-overlay', role: 'dialog', 'aria-modal': 'true' }, box);
+    let api = null;
+    const close = () => {
+      api?.destroy?.();
+      overlay.remove();
+      document.removeEventListener('keydown', onKey, true);
+      resolve();
+    };
+    const onKey = (e) => { if (e.key === 'Escape' && !box.classList.contains('lab-dialog-full') && !e.target.closest?.('input, textarea, select')) { e.preventDefault(); close(); } };
+    document.addEventListener('keydown', onKey, true);
+    overlay.addEventListener('pointerdown', (e) => { if (e.target === overlay) close(); });
+    const host = h('div', { class: 'ds-lab' });
+    box.append(
+      h('div', { class: 'lab-dialog-head' },
+        h('strong', { text: `${info.icon} ${title || info.label}` }),
+        h('span', { class: 'lab-hint', text: 'Zum Ausprobieren – Änderungen hier werden nicht gespeichert.' })),
+      host,
+      h('div', { class: 'lab-dialog-foot' }, h('button', { type: 'button', class: 'lab-btn lab-btn-primary', onclick: close }, 'Schließen')));
+    document.body.append(overlay);
+    void mountLab(host, block, { mode: 'student', saved: null, tools: false }).then((a) => { api = a; });
+  });
+}
+
+/**
  * Vorgabe bearbeiten (Lehrkraft, Doppelklick im Editor): Labor im Dialog, „Übernehmen“ liefert den neuen
  * Baustein, „Abbrechen“ null. `extras`: weitere Knöpfe links [{ label, action, title, danger }] – sie
  * liefern { action, block } (block mit dem Stand im Dialog), z. B. „Entfernen“ oder „Als YAML“.

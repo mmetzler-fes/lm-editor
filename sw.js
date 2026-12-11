@@ -26,7 +26,7 @@ const CORE = [
   'src/labs/sps-ui.js',
   'src/labs/hardware.js', 'src/labs/esp-usb.js', 'src/vendor/esptool-js/esptool.mjs', 'src/labs/tia-export.js', 'src/labs/code-core.js', 'src/labs/code-ui.js', 'src/labs/code-run.js', 'src/labs/js-worker.js',
   'src/labs/hardware-files.js',
-  'src/labs/esp-ui.js', 'src/labs/esp-lang.js', 'src/labs/esp-sim.js', 'src/labs/esp-board.js', 'src/labs/esp-worker.js', 'src/labs/esp-examples.js',
+  'src/labs/esp-ui.js', 'src/labs/esp-lang.js', 'src/labs/esp-sim.js', 'src/labs/esp-board.js', 'src/labs/esp-worker.js', 'src/labs/esp-examples.js', 'src/labs/esp-test.js',
   'src/labs/mqtt-client.js',
   'src/labs/plc-core.js',
   'src/labs/plcpro-ui.js',

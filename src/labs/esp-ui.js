@@ -6,7 +6,11 @@
 // (esp-worker.js); ⏸ hält an, ⏭ führt eine Anweisung aus, ⏹ beendet. Kern: esp-lang.js, esp-sim.js.
 //
 // Stand: { code, board: { display, analog, backlight, speaker, bounce }, inputs: { poti, ldr, temp } }
-// Vorgabe der Lehrkraft: { code (Startcode), board, examples (Beispiele für Schüler, Vorgabe an) }.
+// Vorgabe der Lehrkraft: { code (Startcode), board, examples (Beispiele für Schüler, Vorgabe an),
+//   solution (Musterlösung, Schüler nur mit 💡), tests (Prüfungen = aufgezeichnete Abläufe, esp-test.js),
+//   examTests (Klassenarbeit: Schüler sehen, welche Prüfungen bestanden sind) }.
+// Bewertung (Durchlauf, Klassenarbeit): answer() – die Prüfungen laufen nach jeder Änderung still in einem eigenen
+// Worker; bei Abgaben über einen Link prüft der Server noch einmal (src/results/esp-check.ts).
 
 import { h } from './labs.js';
 import { highlightCode } from './code-core.js';
@@ -14,6 +18,7 @@ import { compileSketch } from './esp-lang.js';
 import { BOARD, BOARD_DEFAULT } from './esp-sim.js';
 import { boardSvg, updateBoard } from './esp-board.js';
 import { ESP_EXAMPLES, ESP_DEFAULT_CODE } from './esp-examples.js';
+import { espTestSummary } from './esp-test.js';
 
 const WORKER = new URL('./esp-worker.js', import.meta.url);
 const LINE_PX = 21;
@@ -22,7 +27,10 @@ const SPEEDS = [[1, '1×'], [0.5, '½×'], [0.25, '¼×'], [0.1, '1/10×'], [0.0
 const ENDINGS = [['\n', 'Neue Zeile'], ['', 'Kein Zeilenende'], ['\r', 'Wagenrücklauf (CR)'], ['\r\n', 'NL und CR']];
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
 const fmtT = (us) => `${(us / 1e6).toFixed(3).replace('.', ',')} s`;
-
+const fmtP = (n) => String(Math.round(n * 100) / 100).replace('.', ',');
+/** Kurzer Fingerabdruck eines Programms (Prüfergebnis gehört zu genau diesem Stand). */
+const fingerprint = (s) => { let x = 0; for (let i = 0; i < s.length; i++) x = (x * 31 + s.charCodeAt(i)) | 0; return `${s.length}:${x}`; };
+const pts = (t) => (typeof t?.points === 'number' && t.points >= 0 ? t.points : 1);
 export function mount(el, { state, mode, onChange, say = () => {}, exam = false }) {
   const teacher = mode === 'teacher';
   const st = clone(state) || {};
@@ -52,6 +60,17 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   let audio = null;
   let destroyed = false;
   const decoder = new TextDecoder('utf-8');
+  // Prüfungen
+  if (!Array.isArray(st.tests)) st.tests = [];
+  let editing = 'code'; // Lehrkraft: Editor zeigt Startcode ('code') oder Musterlösung ('solution')
+  let testRes = null; // { hash, ok, items, score, solution } – letztes Prüfergebnis
+  let testShown = false; // Schüler: Ergebnis sichtbar (nach ✓ Prüfen)
+  let testWorker = null;
+  let testSeq = 0;
+  let testTimer = 0;
+  let testBusy = false;
+  let recording = null; // Lehrkraft: { steps, board, inputs, serial, pick }
+  const examHidden = exam && !st.examTests; // Klassenarbeit: Ergebnis erst nach der Abgabe
 
   const changed = () => onChange(getState());
   const root = h('div', { class: 'lab-code esp-lab' });
@@ -84,7 +103,9 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   const editor = h('div', { class: 'code-editor esp-editor' }, h('div', { class: 'esp-gutter-wrap' }, gutter), h('div', { class: 'code-area' }, marks, hl, input));
   const msgs = h('div', { class: 'esp-msgs', 'aria-live': 'polite' });
   const varsBox = h('div', { class: 'esp-vars', hidden: true });
-  const left = h('div', { class: 'esp-left' }, editor, msgs, varsBox);
+  const checksBox = h('div', { class: 'esp-checks' });
+  const solBox = h('div', { class: 'esp-solution' });
+  const left = h('div', { class: 'esp-left' }, editor, msgs, varsBox, checksBox, solBox);
 
   // ---------- Platine ----------
   const boardBox = h('div', { class: 'esp-board', tabindex: '0', title: 'Tasten 1–4: Taster S1–S4' });
@@ -128,10 +149,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   const right = h('div', { class: 'esp-right' }, boardBox, controls, serialBox);
 
   // ---------- Lehrkraft ----------
-  const setup = teacher ? h('div', { class: 'esp-setup' },
-    h('label', { class: 'esp-ctl esp-chk', title: 'Schüler sehen 📂 Beispiele (in der Klassenarbeit nie)' },
-      h('input', { type: 'checkbox', checked: st.examples !== false, onchange: (e) => { st.examples = e.target.checked; changed(); } }), ' Beispiele für Schüler zeigen'),
-    h('span', { class: 'lab-hint', text: ' Das Programm im Editor ist der Startcode für die Schüler; Jumper und Regler gelten als Vorgabe.' })) : null;
+  const setup = teacher ? h('div', { class: 'esp-setup' }) : null;
 
   root.append(...[bar, h('div', { class: 'esp-main' }, left, right), setup].filter(Boolean));
 
@@ -182,10 +200,11 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
 
   let compileTimer = 0;
   function onEdit() {
-    st.code = input.value;
+    st[editing] = input.value;
     paint();
     clearTimeout(input._t);
     input._t = setTimeout(changed, 500);
+    scheduleTests();
     clearTimeout(compileTimer);
     compileTimer = setTimeout(checkCode, 600);
   }
@@ -481,6 +500,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   }
   function onWorker(m) {
     if (destroyed) return;
+    if (m.type === 'recIn') { recInput(m); return; }
+    if (m.type === 'observed') { if (recording) { recording.pick = pickOf(m); paintSetup(); } return; }
     if (m.type === 'compile') {
       compileMsgs = { errors: m.errors || [], warnings: m.warnings || [] };
       if (m.errors?.length) { running = false; errLine = m.errors[0].line; paintAll(); }
@@ -520,6 +541,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const txt = decoder.decode(arr, { stream: true }).replace(/\r\n?/g, '\n');
     const atEnd = serialOut.scrollTop + serialOut.clientHeight >= serialOut.scrollHeight - 4;
     serialOut.textContent = (serialOut.textContent + txt).slice(-20000);
+    if (recording) recording.serial = (recording.serial + txt).slice(-2000);
     if (atEnd) serialOut.scrollTop = serialOut.scrollHeight;
   }
   function paintAll() { paint(); paintMsgs(); paintBar(); paintBoard(); paintVars(); }
@@ -577,7 +599,12 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   // ---------- Schnittstelle ----------
   function getState() {
     const out = { code: st.code, board: { ...st.board }, inputs: { ...st.inputs } };
-    if (teacher) out.examples = st.examples !== false;
+    if (teacher) {
+      out.examples = st.examples !== false;
+      if (st.tests.length) out.tests = clone(st.tests);
+      if (typeof st.solution === 'string' && st.solution.trim()) out.solution = st.solution;
+      if (st.examTests) out.examTests = true;
+    }
     return out;
   }
   function setState(s) {
@@ -587,24 +614,268 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     st.board = { ...BOARD_DEFAULT, ...(n.board || {}) };
     st.inputs = { poti: 0.5, ldr: 0.6, temp: 22.5, ...(n.inputs || {}) };
     if (n.examples !== undefined) st.examples = n.examples;
+    st.tests = Array.isArray(n.tests) ? n.tests : [];
+    st.solution = typeof n.solution === 'string' ? n.solution : undefined;
+    st.examTests = !!n.examTests;
+    editing = 'code';
+    recording = null;
+    testRes = null;
     input.value = st.code;
     for (const c of [potiCtl, ldrCtl, tempCtl]) { c.inp.value = String(st.inputs[c === potiCtl ? 'poti' : c === ldrCtl ? 'ldr' : 'temp']); c.show(); }
     bounceBox.checked = !!st.board.bounce;
     checkCode();
     paintAll();
+    paintSetup();
+    paintChecks();
+    paintSolution();
+    scheduleTests(0);
   }
   function destroy() {
     destroyed = true;
     clearTimeout(compileTimer);
+    clearTimeout(testTimer);
     worker?.terminate();
     worker = null;
+    testWorker?.terminate();
+    testWorker = null;
     closePop();
     document.removeEventListener('keydown', onKey);
     if (placeholder) setFull(false);
     try { audio?.ctx.close(); } catch (_) { /* egal */ }
   }
 
+  // ---------- Prüfungen ----------
+  /** Prüfungen im eigenen Worker laufen lassen (still); das Ergebnis gehört zum Fingerabdruck des Programms. */
+  function runTests(code, { solution = false } = {}) {
+    if (!st.tests.length) { testRes = null; paintChecks(); return; }
+    if (!testWorker) {
+      testWorker = new Worker(WORKER, { type: 'module' });
+      testWorker.onmessage = (e) => {
+        const m = e.data || {};
+        if (destroyed || m.type !== 'tests' || m.seq !== testSeq) return;
+        testBusy = false;
+        testRes = { hash: fingerprint(m.code ?? pendingCode), ok: !!m.ok, items: m.items || [], score: m.score, solution: pendingSolution, error: m.error };
+        paintChecks();
+        if (teacher) paintSetup();
+      };
+      testWorker.onerror = () => { testBusy = false; testWorker?.terminate(); testWorker = null; };
+    }
+    testSeq++;
+    testBusy = true;
+    pendingCode = code;
+    pendingSolution = solution;
+    testWorker.postMessage({ type: 'test', seq: testSeq, code, preset: { tests: st.tests, board: BOARD_DEFAULT } });
+    paintChecks();
+  }
+  let pendingCode = '';
+  let pendingSolution = false;
+  function scheduleTests(ms = 1200) {
+    clearTimeout(testTimer);
+    if (!st.tests.length || teacher) return;
+    testTimer = setTimeout(() => runTests(st.code), ms);
+  }
+  const testName = (t, i, reveal) => (t.hidden && !reveal ? `Verdeckte Prüfung ${i + 1}` : t.label || `Ablauf ${i + 1}`);
+  function resultList(res, reveal) {
+    const by = new Map((res?.items || []).map((x) => [x.id, x]));
+    return h('ul', { class: 'code-tests' }, ...st.tests.map((t, i) => {
+      const r = by.get(t.id);
+      const hidden = t.hidden && !reveal;
+      return h('li', { class: `code-test ${r?.ok ? 'code-pass' : 'code-fail'}` },
+        h('span', { class: 'code-mark', text: r ? (r.ok ? '✓' : '✗') : '·' }),
+        h('span', { class: 'code-test-label', text: testName(t, i, reveal) }),
+        pts(t) !== 1 ? h('span', { class: 'code-test-pts', text: `${fmtP(pts(t))} P` }) : null,
+        r && !r.ok && r.msg && !hidden ? h('div', { class: 'code-test-msg', text: r.msg }) : null);
+    }));
+  }
+  const summaryText = (res) => {
+    const sc = res.score || { passed: 0, count: st.tests.length, earned: 0, total: 0 };
+    return `${sc.passed === sc.count ? `✓ Alle ${sc.count} Prüfungen bestanden` : `${sc.passed} von ${sc.count} Prüfungen bestanden`}${sc.total !== sc.count ? ` (${fmtP(sc.earned)} von ${fmtP(sc.total)} Punkten)` : ''}`;
+  };
+  /** Schüler: ✓ Prüfen und Ergebnis; in der Klassenarbeit ggf. nur der Hinweis. */
+  function paintChecks() {
+    if (teacher) { checksBox.replaceChildren(); return; }
+    if (!st.tests.length) { checksBox.replaceChildren(); return; }
+    if (examHidden) {
+      checksBox.replaceChildren(h('div', { class: 'lab-hint', text: `Dein Programm wird bei der Abgabe automatisch geprüft (${st.tests.length} ${st.tests.length === 1 ? 'Ablauf' : 'Abläufe'}).` }));
+      return;
+    }
+    const fresh = testRes && testRes.hash === fingerprint(st.code);
+    checksBox.replaceChildren(
+      h('div', { class: 'lab-row' },
+        h('button', { type: 'button', class: 'lab-btn', title: 'Das Programm mit den Abläufen der Lehrkraft prüfen', onclick: () => { testShown = true; runTests(st.code); } }, '✓ Prüfen'),
+        h('span', { class: 'lab-hint', text: testBusy ? 'prüft …' : testShown && fresh ? summaryText(testRes) : `${st.tests.length} ${st.tests.length === 1 ? 'Ablauf' : 'Abläufe'} der Lehrkraft` })),
+      testShown && fresh ? resultList(testRes, false) : null);
+  }
+  function paintSolution() {
+    solBox.replaceChildren();
+    if (teacher || exam || typeof st.solution !== 'string' || !st.solution.trim()) return;
+    const panel = h('div', { class: 'code-solution-panel', hidden: true },
+      h('pre', { class: 'code-view' }, ...highlightCode(st.solution, 'cpp').map((t) => (t.cls ? h('span', { class: `code-${t.cls}` }, t.text) : document.createTextNode(t.text)))));
+    solBox.append(h('button', { type: 'button', class: 'lab-btn', onclick: () => { panel.hidden = !panel.hidden; } }, '💡 Musterlösung'), panel);
+  }
+
+  // ---------- Lehrkraft: Startcode/Musterlösung, Prüfungen aufzeichnen ----------
+  function editField(which) {
+    if (which === editing) return;
+    if (recording) { say('Erst die Aufzeichnung beenden.'); return; }
+    st[editing] = input.value;
+    if (which === 'solution' && !(st.solution || '').trim()) st.solution = st.code;
+    editing = which;
+    stop(true);
+    input.value = st[which] || '';
+    checkCode();
+    paintAll();
+    paintSetup();
+    changed();
+  }
+  function recStart() {
+    stop(true);
+    recording = { steps: [], board: { ...st.board }, inputs: { ...st.inputs }, serial: '', pick: null };
+    start(false);
+    if (!running) { recording = null; paintSetup(); return; }
+    worker.postMessage({ type: 'rec', on: true });
+    paintSetup();
+  }
+  function recInput(m) {
+    if (!recording) return;
+    const x = m.m || {};
+    let set = null;
+    if (x.what === 'button') set = { [x.id]: !!x.down };
+    else if (x.what === 'poti' || x.what === 'ldr' || x.what === 'temp') set = { [x.what]: Math.round(Number(x.v) * 1000) / 1000 };
+    else if (x.what === 'serial') set = { serial: String(x.text ?? '') };
+    if (!set) return;
+    const key = Object.keys(set)[0];
+    const last = recording.steps[recording.steps.length - 1];
+    // Regler ziehen: viele Werte hintereinander – nur der letzte zählt
+    if (last?.set && ['poti', 'ldr', 'temp'].includes(key) && Object.keys(last.set).length === 1 && key in last.set) { last.t = m.t; last.set = set; }
+    else recording.steps.push({ t: m.t, set });
+    paintSetup();
+  }
+  /** Beobachtete Ausgaben → Auswahl, was erwartet wird (Vorgabe: was sich zeigt). */
+  function pickOf(m) {
+    const o = m.obs || {};
+    const serialLines = recording.serial.split('\n').map((x) => x.trim()).filter(Boolean);
+    const items = [
+      { key: 'bar', label: `LED-Leiste ${o.bar}`, value: o.bar, on: /1/.test(o.bar || '') },
+      { key: 'led12', label: `LED 12 ${o.led12 ? 'an' : 'aus'}`, value: o.led12, on: !!o.led12 },
+      { key: 'led2', label: `LED 2 ${o.led2 ? 'an' : 'aus'}`, value: o.led2, on: !!o.led2 },
+      ...(o.lcd || []).map((line, r) => ({ key: `lcd${r}`, label: `LCD Zeile ${r + 1}: „${line}“`, value: line, on: !!line })),
+      serialLines.length ? { key: 'serial', label: `Serial: „${serialLines[serialLines.length - 1]}“`, value: serialLines[serialLines.length - 1], on: true } : null,
+      lastSnap?.toneEv ? { key: 'tone', label: o.tone ? `Ton ${Math.round(o.tone)} Hz` : 'Lautsprecher still', value: Math.round(o.tone || 0), on: true } : null,
+    ].filter(Boolean);
+    return { t: m.t, items, within: 300 };
+  }
+  function recTakePick() {
+    const p = recording?.pick;
+    if (!p) return;
+    const expect = {};
+    for (const it of p.items) {
+      if (!it.on) continue;
+      if (it.key === 'lcd0' || it.key === 'lcd1') { expect.lcd ||= [null, null]; expect.lcd[it.key === 'lcd0' ? 0 : 1] = it.value; } else expect[it.key] = it.value;
+    }
+    if (!Object.keys(expect).length) { say('Nichts ausgewählt – mindestens eine Ausgabe ankreuzen.'); return; }
+    recording.steps.push({ t: p.t, within: Math.max(0, Number(p.within) || 0), expect });
+    recording.serial = '';
+    recording.pick = null;
+    paintSetup();
+  }
+  function recEnd(keep) {
+    if (!recording) return;
+    const r = recording;
+    recording = null;
+    worker?.postMessage({ type: 'rec', on: false });
+    stop();
+    if (keep) {
+      if (!r.steps.some((x) => x.expect)) { say('Die Aufzeichnung enthält keine erwartete Ausgabe – nicht übernommen.'); paintSetup(); return; }
+      let n = st.tests.length + 1;
+      while (st.tests.some((t) => t.id === `t${n}`)) n++;
+      st.tests.push({ id: `t${n}`, label: `Ablauf ${st.tests.length + 1}`, points: 1, board: r.board, inputs: r.inputs, steps: r.steps });
+      changed();
+      runTests(input.value, { solution: editing === 'solution' });
+    }
+    paintSetup();
+  }
+  function paintSetup() {
+    if (!setup) return;
+    const seg = (which, label, title) => h('button', { type: 'button', class: `lab-btn${editing === which ? ' lab-on' : ''}`, title, onclick: () => editField(which) }, label);
+    const solTag = editing === 'solution' ? 'Musterlösung' : 'Startcode';
+    const by = new Map((testRes?.items || []).map((x) => [x.id, x]));
+    const rows = st.tests.map((t, i) => {
+      const r = by.get(t.id);
+      const upd = (patch) => { Object.assign(t, patch); changed(); };
+      return h('li', { class: `code-test esp-test-row ${r ? (r.ok ? 'code-pass' : 'code-fail') : ''}` },
+        h('span', { class: 'code-mark', text: r ? (r.ok ? '✓' : '✗') : '·' }),
+        h('input', { type: 'text', class: 'esp-test-label', value: t.label || `Ablauf ${i + 1}`, 'aria-label': 'Name der Prüfung', onchange: (e) => upd({ label: e.target.value.trim() || `Ablauf ${i + 1}` }) }),
+        h('label', { class: 'esp-ctl', title: 'Punkte für diese Prüfung' }, h('input', { type: 'number', min: '0', step: '0.5', class: 'esp-test-pts', value: String(pts(t)), onchange: (e) => upd({ points: Math.max(0, Number(e.target.value) || 0) }) }), ' P'),
+        h('label', { class: 'esp-ctl esp-chk', title: 'Schüler sehen nur ✓/✗, nicht den Ablauf und die Meldung' }, h('input', { type: 'checkbox', checked: !!t.hidden, onchange: (e) => upd({ hidden: e.target.checked }) }), ' verdeckt'),
+        h('button', { type: 'button', class: 'lab-mini', title: 'Prüfung löschen', onclick: () => { if (!confirm(`„${t.label || `Ablauf ${i + 1}`}“ löschen?`)) return; st.tests.splice(i, 1); testRes = null; changed(); paintSetup(); } }, '✕'),
+        h('div', { class: 'lab-hint esp-test-sum', text: espTestSummary(t) }),
+        r && !r.ok && r.msg ? h('div', { class: 'code-test-msg', text: r.msg }) : null);
+    });
+    let recBox = null;
+    if (recording) {
+      const p = recording.pick;
+      recBox = h('div', { class: 'esp-rec' },
+        h('div', { class: 'lab-row' },
+          h('strong', { text: `⏺ Aufzeichnung (${solTag}) · ${recording.steps.filter((x) => x.set).length} Eingaben, ${recording.steps.filter((x) => x.expect).length} Erwartungen` }),
+          h('button', { type: 'button', class: 'lab-btn', title: 'Jetzt festhalten, was das Board zeigt (LEDs, LCD, Serial, Ton)', onclick: () => worker?.postMessage({ type: 'observe' }) }, '✓ Ausgaben jetzt festhalten'),
+          h('button', { type: 'button', class: 'lab-btn lab-btn-primary', onclick: () => recEnd(true) }, '⏹ Fertig'),
+          h('button', { type: 'button', class: 'lab-btn', onclick: () => recEnd(false) }, 'Verwerfen')),
+        h('div', { class: 'lab-hint', text: 'Bediene das Board wie ein Schüler (Taster, Regler, Serial). Wenn das Board zeigt, was es soll: „✓ Ausgaben jetzt festhalten“ und ankreuzen, was geprüft wird.' }),
+        p ? h('div', { class: 'esp-pick' },
+          h('div', { class: 'lab-label', text: `Bei ${fmtP(p.t / 1000)} s erwarten:` }),
+          ...p.items.map((it) => h('label', { class: 'esp-ctl esp-chk' }, h('input', { type: 'checkbox', checked: it.on, onchange: (e) => { it.on = e.target.checked; } }), ` ${it.label}`)),
+          h('label', { class: 'esp-ctl', title: 'So lange darf es dauern, bis das Programm so weit ist (Entprellen, delay)' }, 'spätestens nach ',
+            h('input', { type: 'number', min: '0', step: '50', class: 'esp-test-pts', value: String(p.within), onchange: (e) => { p.within = Number(e.target.value) || 0; } }), ' ms'),
+          h('div', { class: 'lab-row' },
+            h('button', { type: 'button', class: 'lab-btn lab-btn-primary', onclick: recTakePick }, 'Übernehmen'),
+            h('button', { type: 'button', class: 'lab-btn', onclick: () => { recording.pick = null; paintSetup(); } }, 'Abbrechen'))) : null);
+    }
+    setup.replaceChildren(
+      h('div', { class: 'lab-row' },
+        h('span', { class: 'lab-label', text: 'Im Editor:' }),
+        seg('code', 'Startcode', 'Das Programm, mit dem die Schüler beginnen'),
+        seg('solution', 'Musterlösung', 'Lösung der Aufgabe: Schüler sehen sie nur mit 💡; die Prüfungen nimmst du damit auf'),
+        h('label', { class: 'esp-ctl esp-chk', title: 'Schüler sehen 📂 Beispiele (in der Klassenarbeit nie)' },
+          h('input', { type: 'checkbox', checked: st.examples !== false, onchange: (e) => { st.examples = e.target.checked; changed(); } }), ' Beispiele für Schüler zeigen')),
+      h('div', { class: 'lab-hint', text: editing === 'solution'
+        ? 'Du bearbeitest die Musterlösung. Schüler sehen sie nur, wenn du Lösungen freigibst (💡).'
+        : 'Du bearbeitest den Startcode – damit beginnen die Schüler. Jumper und Regler gelten als Vorgabe.' }),
+      h('div', { class: 'esp-tests' },
+        h('div', { class: 'lab-label', text: 'Prüfungen – automatisch bewertet (Durchlauf, Klassenarbeit)' }),
+        st.tests.length ? h('ul', { class: 'code-tests' }, ...rows) : h('div', { class: 'lab-hint', text: 'Noch keine Prüfung: Ohne Prüfung bewertest du die Abgaben selbst.' }),
+        testRes?.solution && st.tests.length ? h('div', { class: `code-summary ${testRes.score?.passed === testRes.score?.count ? 'code-all' : ''}`, text: `Musterlösung: ${summaryText(testRes)}` }) : null,
+        recBox || h('div', { class: 'lab-row' },
+          h('button', { type: 'button', class: 'lab-btn', title: `Das Programm im Editor (${solTag}) starten und einen Ablauf aufzeichnen`, onclick: recStart }, '⏺ Neue Prüfung aufzeichnen'),
+          st.tests.length ? h('button', { type: 'button', class: 'lab-btn', title: 'Alle Prüfungen mit der Musterlösung laufen lassen', onclick: () => runTests(editing === 'solution' ? input.value : (st.solution || input.value), { solution: true }) }, testBusy ? 'prüft …' : '▶ Musterlösung prüfen') : null),
+        st.tests.length ? h('label', { class: 'esp-ctl esp-chk', title: 'Sonst sehen Schüler in der Klassenarbeit nur, dass bei der Abgabe geprüft wird' },
+          h('input', { type: 'checkbox', checked: !!st.examTests, onchange: (e) => { st.examTests = e.target.checked; changed(); } }), ' In der Klassenarbeit dürfen Schüler selbst prüfen') : null));
+  }
+
+  /** Antwort für Durchlauf und Klassenarbeit (views/quiz.js): Programm, Prüfungen, Punkte (Anteil 0–1). */
+  function answer(blockId) {
+    const code = st.code;
+    const base = {
+      moduleId: `lab:${blockId}`, moduleTitle: 'ESP32-Programm', moduleType: 'codeLab', codeLang: 'esp32',
+      userAnswer: code.trim() ? code : '(leer)', correctAnswer: '', board: { ...st.board },
+    };
+    if (!st.tests.length) return { ...base, pending: true, isCorrect: false, points: 0, score: 'wird von der Lehrkraft bewertet' };
+    if (!testRes || testRes.hash !== fingerprint(code)) return { ...base, pending: true, isCorrect: false, points: 0, score: 'Prüfungen nicht gelaufen – bewertet die Lehrkraft' };
+    const sc = testRes.score;
+    const by = new Map(testRes.items.map((x) => [x.id, x]));
+    return {
+      ...base,
+      isCorrect: sc.count > 0 && sc.passed === sc.count, points: code.trim() ? sc.fraction : 0,
+      score: `${sc.passed} von ${sc.count} Prüfungen bestanden`,
+      codeItems: st.tests.map((t, i) => ({ label: testName(t, i, true), ok: !!by.get(t.id)?.ok, msg: by.get(t.id)?.msg || '' })),
+    };
+  }
+
   checkCode();
   paintAll();
-  return { getState, setState, destroy };
+  paintSetup();
+  paintChecks();
+  paintSolution();
+  scheduleTests(300);
+  return { getState, setState, destroy, answer };
 }

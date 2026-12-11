@@ -100,7 +100,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     return { el: h('label', { class: 'esp-ctl' }, h('span', { text: label }), inp, out), inp, show };
   };
   const potiCtl = slider('Poti', 'poti', 0, 1, 0.001, (v) => `${Math.round(v * 4095)}`, 'Stellung des Potis (analogRead(34) bei Jumper „Poti“)');
-  const ldrCtl = slider('Licht (LDR)', 'ldr', 0, 1, 0.001, (v) => `${Math.round(v * 100)} %`, 'Helligkeit am Fotowiderstand (analogRead(34) bei Jumper „LDR“)');
+  const ldrCtl = slider('Licht (LDR)', 'ldr', 0, 1, 0.001, (v) => `${Math.round(v * 100)} %`, 'Helligkeit am Fotowiderstand – heller ergibt einen kleineren Wert bei analogRead(34) (Jumper „LDR“)');
   const tempCtl = slider('Temperatur', 'temp', -20, 60, 0.5, (v) => `${v.toFixed(1).replace('.', ',')} °C`, 'Temperatur am LM75');
   const bounceBox = h('input', { type: 'checkbox', checked: !!st.board.bounce, onchange: () => { st.board.bounce = bounceBox.checked; sendBoard(); changed(); } });
   const soundBox = h('input', { type: 'checkbox', checked: false, onchange: () => { volume = soundBox.checked ? Math.max(volume, 0.5) : 0; ensureAudio(); paintBoard(); playTone(); } });

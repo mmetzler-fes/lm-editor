@@ -13,7 +13,7 @@
 export const BOARD = {
   buttons: [{ id: 'S1', pin: 5 }, { id: 'S2', pin: 23 }, { id: 'S3', pin: 19 }, { id: 'S4', pin: 18 }],
   ledPins: [9, 10, 14, 4, 33, 15, 13, 32], // a b c d e f g h (dp) – LED-Leiste von unten nach oben
-  lcdAddr: 0x27, lm75Addr: 0x48, analogPin: 34, speakerPin: 27, backlightPin: 2, ledBuiltin: 12, dacPins: [25, 26], sda: 21, scl: 22,
+  lcdAddr: 0x27, lm75Addr: 0x48, analogPin: 34, speakerPin: 27, backlightPin: 2, ledBuiltin: 12 /* LED_BUILDIN aus der Bibliothek – auf dem Carrier-Board hängt dort keine LED */, dacPins: [25, 26], sda: 21, scl: 22,
 };
 export const BOARD_DEFAULT = { display: 'led', analog: 'poti', backlight: 'on', speaker: 'on', bounce: false };
 
@@ -240,7 +240,8 @@ export class EspSim {
     this.pressed[pin] = down;
     this.inputChanged(pin);
   }
-  analogFrac() { return this.board.analog === 'ldr' ? this.ldr : this.poti; }
+  // LDR gegen GND, Widerstand nach +5 V (Schaltplan Carrier-Board): heller → kleinerer Widerstand → kleinerer Wert
+  analogFrac() { return this.board.analog === 'ldr' ? 1 - this.ldr : this.poti; }
 
   /** Anteil HIGH seit Bildanfang (0…1), danach neues Bild. */
   dutyHigh(pin, span) {
@@ -262,11 +263,11 @@ export class EspSim {
   snapshot({ vars = false } = {}) {
     const span = this.now - this.frameStart;
     const leds = {};
-    for (const pin of [...BOARD.ledPins, BOARD.ledBuiltin]) {
+    for (const pin of BOARD.ledPins) {
       const p = this.pins[pin];
       const isOut = p.mode === 3 || p.mode === 0x13 || !!this.pwmOf(pin);
-      const hi = isOut ? this.dutyHigh(pin, span) : (pin === BOARD.ledBuiltin ? 0 : 1);
-      leds[pin] = pin === BOARD.ledBuiltin ? hi : 1 - hi; // Leiste/7-Segment nullaktiv
+      const hi = isOut ? this.dutyHigh(pin, span) : 1;
+      leds[pin] = 1 - hi; // Leiste/7-Segment nullaktiv
     }
     // Lautsprecher: Ton (ledc/tone) oder Wechsel per digitalWrite
     let freq = 0;
@@ -405,6 +406,7 @@ export class EspSim {
       sim.ledc.mode = m;
     };
     const isOutPin = (pin) => [3, 0x13].includes(sim.pins[pin].mode);
+    const noLed12 = (pin) => { if (pin === BOARD.ledBuiltin) sim.hint('led12', 'An GPIO 12 (LED_BUILDIN) hängt auf dem Carrier-Board keine LED – das ESP32-PICO-Kit V4 hat keine eigene. Für eine LED: die LED-Leiste (GPIO 9 … 32, nullaktiv).'); };
     RT.f = {
       pinMode(pin, mode) {
         sim.checkPin(pin, 'pinMode');
@@ -412,6 +414,7 @@ export class EspSim {
         if ((mode === 5 || mode === 9) && pin >= 34) sim.hint(`pu${pin}`, `GPIO ${pin} hat keinen internen Pull-up/Pull-down (34–39).`);
         if (![1, 3, 5, 9, 0x10, 0x13, 0xc0].includes(mode)) fail(`pinMode(${pin}, ${mode}): unbekannte Betriebsart – INPUT, OUTPUT, INPUT_PULLUP …`);
         sim.pins[pin].mode = mode;
+        if (mode === 3 || mode === 0x13) noLed12(pin);
         if (mode === 1 && BOARD.buttons.some((b) => b.pin === pin)) sim.hint(`fl${pin}`, `Taster an GPIO ${pin} mit INPUT: Ohne INPUT_PULLUP schwebt der Eingang am echten Board – hier gilt losgelassen = HIGH.`);
         sim.pins[pin].last = sim.level(pin);
       },
@@ -518,6 +521,7 @@ export class EspSim {
         ledcMode(2, 'ledcAttachPin');
         sim.checkPin(pin, 'ledcAttachPin');
         if (pin >= 34) fail(`ledcAttachPin(${pin}, …): GPIO 34 bis 39 sind nur Eingänge.`);
+        noLed12(pin);
         const c = ledcChan(ch, 'ledcAttachPin');
         for (const o of sim.ledc.ch.values()) o.pins.delete(pin);
         c.pins.add(pin);
@@ -527,6 +531,7 @@ export class EspSim {
         ledcMode(3, 'ledcAttach');
         sim.checkPin(pin, 'ledcAttach');
         if (pin >= 34) fail(`ledcAttach(${pin}, …): GPIO 34 bis 39 sind nur Eingänge.`);
+        noLed12(pin);
         sim.ledc.ch.set(pin, { freq, bits, duty: 0, pins: new Set([pin]) });
         return 1;
       },

@@ -656,7 +656,7 @@ const CONSTS = {
 };
 const FCONSTS = { PI: Math.PI, HALF_PI: Math.PI / 2, TWO_PI: Math.PI * 2, DEG_TO_RAD: Math.PI / 180, RAD_TO_DEG: 180 / Math.PI, EULER: Math.E, M_PI: Math.PI, M_E: Math.E };
 const HINT_NAMES = {
-  LED_BUILTIN: 'LED_BUILTIN gibt es auf dem Carrier-Board nicht – die eingebaute LED heißt dort LED_BUILDIN (GPIO 12, aus esp32CarrierBoard.h).',
+  LED_BUILTIN: 'LED_BUILTIN gibt es auf dem Carrier-Board nicht, und eine eingebaute LED hat das ESP32-PICO-Kit auch nicht. Für eine LED: die LED-Leiste (z. B. GPIO 9, nullaktiv).',
 };
 
 // Eingebaute Funktionen: ret ('common' = gemeinsamer Typ der Argumente), min/max Argumente, gen = braucht Zeit (Generator),

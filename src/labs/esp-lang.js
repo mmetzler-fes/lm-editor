@@ -393,7 +393,8 @@ function parse(toks) {
             if (pd.dims.length) { for (let i = pd.dims.length - 1; i >= 1; i--) pt = arrOf(pt, null); pt = ptrTo(pt); }
             let def = null;
             if (is('=')) { next(); def = assign(); }
-            params.push({ name: pd.name, t: pd.ref ? refTo(pt) : pt, isConst: ps.isConst, def, line: pd.line });
+            // int a[][2]: innere Größen sind Ausdrücke – der Prüfer rechnet sie aus (inner)
+            params.push({ name: pd.name, t: pd.ref ? refTo(pt) : pt, isConst: ps.isConst, def, line: pd.line, inner: pd.dims.length > 1 ? { base: pd.t, dims: pd.dims.slice(1) } : null });
             if (!is(')')) expect(',', 'zwischen den Parametern');
           }
           next();
@@ -801,6 +802,7 @@ class Gen {
         const prev = this.funcs.get(it.name);
         if (it.k === 'func' && prev?.node) this.err(`Die Funktion ${it.name}() gibt es schon (Zeile ${prev.node.line}).`, it);
         if (it.name === 'main') this.err('Ein Arduino-Programm hat kein main() – setup() und loop() stattdessen.', it);
+        for (const p of it.params) if (p.inner) { p.t = ptrTo(this.typeWithDims(p.inner.base, p.inner.dims, null, p)); p.inner = null; }
         this.funcs.set(it.name, { ret: it.ret, params: it.params, node: it.k === 'func' ? it : prev?.node || null, line: it.line });
       }
     }

@@ -243,3 +243,7 @@ test('ESP32: Tonwechsel kommen mit genauer Zeit (auch kürzer als ein Bild)', ()
   for (let t = 33e3; t < 25e6; t += 33e3) { sw.run(2e5 + t, 1000); all.push(...sw.snapshot().tones); }
   assert.equal(all.filter(([, f]) => f).length, 87);
 });
+
+test('ESP32: zweidimensionales Feld als Parameter (int a[][2])', () => {
+  assert.equal(out('Serial.println(summe(f, 3));', 'const int f[][2] = {{1, 2}, {3, 4}, {5, 6}};\nint summe(const int a[][2], int n) { int s = 0; for (int i = 0; i < n; i++) s += a[i][0] * a[i][1]; return s; }'), '44\n');
+});

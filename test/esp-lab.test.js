@@ -100,7 +100,7 @@ test('ESP32: Fehler beim Übersetzen sind verständlich', () => {
   assert.match(err('LiquidCrystal_I2C lcd(0x27, 16, 2);\nvoid setup() {}\nvoid loop() {}').msg, /#include <LiquidCrystal_I2C.h> fehlt/);
   assert.match(err('void setup() { pinToggle(19, 0); }\nvoid loop() {}').msg, /esp32CarrierBoard.h/);
   assert.match(err('void setup() { digitalWrit(9, LOW); }\nvoid loop() {}').msg, /gemeint: digitalWrite/);
-  assert.match(err('void setup() { pinMode(LED_BUILTIN, OUTPUT); }\nvoid loop() {}').msg, /LED-Leiste/);
+  assert.match(err('void setup() { pinMode(LED_BUILTIN, OUTPUT); }\nvoid loop() {}').msg, /LED_BUILDIN/);
   assert.match(err('void setup() {\n  int x = 3\n}\nvoid loop() {}').msg, /; fehlt/);
   assert.equal(err('void setup() {\n  int x = 3\n}\nvoid loop() {}').line, 2);
   assert.match(err('void setup() {}').msg, /loop\(\) fehlt/);
@@ -213,12 +213,12 @@ test('ESP32: Jumper Hintergrundlicht (pwm = GPIO 2) und Lautsprecher', () => {
   assert.ok(labValidate({ type: 'lab', lab: 'esp32', preset: { board: { speaker: 'leise' } } }).length);
 });
 
-test('ESP32: LDR wie im Schaltplan (heller = kleiner), keine LED an GPIO 12', () => {
+test('ESP32: LDR wie im Schaltplan (heller = kleiner), LED 12 und LED 2 aktiv HIGH', () => {
   const read = (ldr) => { const s = sim('int v;\nvoid setup() { v = analogRead(34); }\nvoid loop() {}', { board: { analog: 'ldr' }, inputs: { ldr } }); s.run(1e5, 1000); return s.G.v; };
   assert.ok(read(0.9) < read(0.1), `hell ${read(0.9)} < dunkel ${read(0.1)}`);
   const s = sim('#include <esp32CarrierBoard.h>\nvoid setup() { pinMode(LED_BUILDIN, OUTPUT); digitalWrite(LED_BUILDIN, HIGH); }\nvoid loop() {}');
   s.run(1e5, 1000);
   const sn = s.snapshot();
-  assert.equal(sn.leds[12], undefined);
-  assert.ok(sn.hints.some((h) => /GPIO 12.*keine LED/.test(h.msg)));
+  assert.ok(sn.leds[12] > 0.99);
+  assert.equal(sn.leds[2], 0);
 });

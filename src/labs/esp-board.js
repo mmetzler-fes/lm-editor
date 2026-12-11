@@ -100,6 +100,7 @@ export function boardSvg() {
   p.push(`<rect x="118" y="226" width="64" height="64" rx="2" fill="#2a2a2a" stroke="#444"/>`);
   p.push(t(150, 256, 'ESP32', { size: 10, anchor: 'middle', bold: true }), t(150, 268, 'PICO-D4', { size: 7, anchor: 'middle', fill: '#aab' }));
   for (let i = 0; i < 18; i++) p.push(`<rect x="${30 + i * 9.4}" y="208" width="5" height="5" fill="#c9a640"/><rect x="${30 + i * 9.4}" y="303" width="5" height="5" fill="#c9a640"/>`);
+  for (const [pin, x] of [[12, 34], [2, 56]]) p.push(`<circle data-led="${pin}" cx="${x}" cy="236" r="5" fill="#5a2a2a" stroke="#2a0d0d"><title>LED an GPIO ${pin} (leuchtet bei HIGH)</title></circle>`, t(x, 252, `LED ${pin}`, { size: 6.5, anchor: 'middle' }));
   p.push(`<circle cx="80" cy="236" r="3" fill="#ff3030" filter="url(#espGlow)"/>`);
   p.push(t(80, 252, 'PWR', { size: 6.5, anchor: 'middle' }));
   p.push(t(20, 324, 'ESP32 Carrier Board V1.51', { size: 7.5 }), t(20, 334, 'AS-Elektronik GmbH', { size: 7 }));
@@ -185,6 +186,13 @@ export function updateBoard(svg, snap, board, extra = {}) {
     el.setAttribute('fill', v > 0.02 ? mix('#4a4646', '#ff3a26', Math.min(1, v * 1.2)) : '#4a4646');
     if (v > 0.3) el.setAttribute('filter', 'url(#espGlow)'); else el.removeAttribute('filter');
   });
+  for (const pin of BOARD.boardLeds) {
+    const lb = q(`circle[data-led="${pin}"]`);
+    if (!lb) continue;
+    const v = leds[pin] || 0;
+    lb.setAttribute('fill', v > 0.02 ? mix('#5a2a2a', '#ff2a2a', v) : '#5a2a2a');
+    if (v > 0.3) lb.setAttribute('filter', 'url(#espGlow)'); else lb.removeAttribute('filter');
+  }
   // Jumper
   const cap = (name) => q(`[data-cap="${name}"]`);
   cap('display')?.setAttribute('x', display === 'led' ? 159 : 171);

@@ -159,6 +159,9 @@ test('Vorgabe + Schülerstand, Prüfen', () => {
   assert.match(rkDiagram(p2).svg, />l\/s</); assert.match(rkDiagram(p2, { leer: true }).svg, />l\/s</);
   const oz = rkExample('tank'); oz.glieder.find((g) => g.id === 'z').zeig = false;
   assert.doesNotMatch(rkDiagram(oz).svg, />l\/s</);
+  // Ein Signalname gehört dem festen Glied: gespeicherter Stand mit umbenanntem Summierglied
+  const m3 = labMerge('regelkreis', p2, { glieder: p2.glieder.map((g) => (g.id === 's2' ? { ...g, sig: undefined } : g.id === 'sum' ? { ...g, sig: 'x' } : g)), leitungen: p2.leitungen });
+  assert.equal(rkSig(m3, 'x').id, 's2'); assert.equal(m3.glieder.filter((g) => g.sig === 'x').length, 1);
   // Verdeckt: im Bild stehen keine Beiwerte; Text wird maskiert
   assert.doesNotMatch(labSvg({ lab: 'regelkreis', preset }), /K=125/);
   motor.name = '<script>';

@@ -167,7 +167,7 @@ export function mount(el, { state, mode, onChange, say: melde = () => {} }) {
       if (inWay && dir > 0) for (const q of st.glieder) if (q.x > after.x + 0.1) q.x += Math.ceil(push * 2) / 2;
       for (const w of outs) w.from = g.id;
       st.leitungen.push({ from: after.id, to: g.id, pin: 0 });
-      if (info.kind === 'strecke' && after.sig === 'x') { g.sig = 'x'; delete after.sig; }
+      if (info.kind === 'strecke' && after.sig === 'x' && !isFix(after)) { g.sig = 'x'; delete after.sig; }
     } else {
       const y = info.kind === 'quelle' && type !== 'soll' && st.glieder.length ? 1.25 : 4;
       g.x = 1.5;
@@ -227,6 +227,20 @@ export function mount(el, { state, mode, onChange, say: melde = () => {} }) {
     }
     return best;
   }
+  /** Pfeil und Buchstabe hinter einem Ausgang zählen beim Ansetzen mit (nicht nur der kleine grüne Kreis). */
+  const hitOut = (p) => {
+    const g = st.glieder.find((q) => { const [x, y, d] = rkPins(q).out; const u = (p[0] - x) * d; return u > 0 && u < 1.3 && p[1] - y > -0.6 && p[1] - y < 0.4; });
+    return g ? { g, kind: 'out', at: rkPins(g).out } : null;
+  };
+  /** Eingang, auf den eine Leitung bei p fällt: Glied oder Summierglied in der Nähe; freie Eingänge gehen vor. */
+  function dropIn(p, not) {
+    const near = (g) => Math.hypot(p[0] - g.x, p[1] - g.y);
+    const g = [hitPin(p)?.g, hitGlied(p), ...st.glieder.filter((q) => rkKind(q) === 'summe' && near(q) < 0.8).sort((a, b) => near(a) - near(b))].find((q) => q && q !== not && rkKind(q) !== 'quelle');
+    if (!g) return null;
+    const list = rkPins(g).ins.map((q, pin) => ({ pin, d: Math.hypot(p[0] - q[0], p[1] - q[1]), free: !st.leitungen.some((w) => w.to === g.id && w.pin === pin), on: rkKind(g) !== 'summe' || !!g.vz[pin] })).sort((a, b) => a.d - b.d);
+    const best = list[0].free && (list[0].on || list[0].d < 0.2) ? list[0] : list.find((q) => q.free && q.on) || list.find((q) => q.free) || list[0];
+    return { g, kind: 'in', pin: best.pin };
+  }
   const hitGlied = (p) => [...st.glieder].reverse().find((g) => { const s = rkShape(g); return Math.abs(p[0] - g.x) < s.w + 0.1 && Math.abs(p[1] - g.y) < s.h + 0.15; }) || null;
   function hitLine(p) {
     let best = null;
@@ -279,6 +293,13 @@ export function mount(el, { state, mode, onChange, say: melde = () => {} }) {
       return;
     }
     const l = hitLine(p);
+    const o = l || planFest() ? null : hitOut(p);
+    if (o) {
+      e.preventDefault();
+      plan.setPointerCapture(e.pointerId);
+      drag = { kind: 'line', pin: o };
+      return;
+    }
     sel = l ? `l${l.i}` : null;
     renderPlan();
     renderSel();
@@ -297,17 +318,14 @@ export function mount(el, { state, mode, onChange, say: melde = () => {} }) {
     const d = drag;
     if (d.kind === 'line' && e.type === 'pointerup') {
       const p = planPt(e);
-      let t = hitPin(p);
-      const g = hitGlied(p);
-      // Auf dem Glied losgelassen: freier Eingang (bzw. Ausgang)
-      if ((!t || t.kind === d.pin.kind) && g && g !== d.pin.g) {
-        if (d.pin.kind === 'in') t = { g, kind: 'out' };
-        else if (rkKind(g) !== 'quelle') { const pins = rkPins(g).ins.map((_q, i) => i); const free = pins.find((i) => !st.leitungen.some((w) => w.to === g.id && w.pin === i)); t = { g, kind: 'in', pin: free ?? 0 }; }
-      }
+      let t;
+      if (d.pin.kind === 'out') t = dropIn(p, d.pin.g);
+      else { const q = hitPin(p); const g = q?.kind === 'out' ? q.g : hitGlied(p) || hitOut(p)?.g; t = g && { g, kind: 'out' }; }
       drag = null;
       pending = null;
       if (t && t.g !== d.pin.g) { connect(d.pin, t); return; }
-      if (!t || t.g === d.pin.g) sel = d.pin.g.id; // nur angetippt
+      sel = d.pin.g.id;
+      if (Math.hypot(p[0] - d.pin.at[0], p[1] - d.pin.at[1]) > 0.8) say('Die Leitung endet im Leeren – auf ein Glied oder einen roten Eingang ziehen.');
     }
     drag = null;
     pending = null;
@@ -351,13 +369,23 @@ export function mount(el, { state, mode, onChange, say: melde = () => {} }) {
     ...Object.entries(RK_TYPES).filter(([, t]) => t.kind === kind).map(([type, t]) => h('button', { type: 'button', class: 'lab-btn lab-gate', title: `${t.name} einfügen – hinter das ausgewählte Glied`, onclick: () => add(type) }, type === 'summe' ? '⊗' : t.label)))));
 
   // ---------- ausgewähltes Glied ----------
+  /** Auswahl „von …“: woher kommt das Signal an diesem Eingang? Gleichwertig zum Ziehen der Leitung. */
+  function inputSel(g, pin) {
+    const l = st.leitungen.find((w) => w.to === g.id && w.pin === pin);
+    const fixed = planFest() || (isFix(g) && ((l && isFix(byId(l.from))) || (rkKind(g) === 'summe' && !g.vz[pin])));
+    const label = (q) => `${q.sig ? `${q.sig} – ` : ''}${q.name || (rkKind(q) === 'strecke' ? `${RK_TYPES[q.type].label}-Glied` : RK_TYPES[q.type].name)}`;
+    return select(l?.from || '', [['', '– offen –'], ...st.glieder.filter((q) => q !== g).map((q) => [q.id, label(q)])], (v) => {
+      if (v) connect({ kind: 'out', g: byId(v) }, { kind: 'in', g, pin });
+      else { st.leitungen = st.leitungen.filter((w) => w !== l); rebuilt(); }
+    }, { disabled: fixed, class: 'rk-von', title: 'Von welchem Glied kommt das Signal an diesem Eingang?' });
+  }
   function renderSel() {
     const g = sel && byId(sel);
     if (!g) {
       const l = sel && st.leitungen[Number(sel.slice(1))];
       if (l) { selBar.replaceChildren(h('div', { class: 'lab-row' }, h('strong', { text: 'Leitung' }), planFest() || (isFix(byId(l.from)) && isFix(byId(l.to))) ? null : h('button', { type: 'button', class: 'lab-btn', onclick: removeSel }, '✕ Löschen'))); return; }
       sel = null;
-      selBar.replaceChildren(h('p', { class: 'lab-hint', text: planFest() ? 'Symbol antippen: Werte ansehen und ändern.' : 'Symbol antippen = auswählen und Werte ändern · oben ein Symbol wählen = dahinter einfügen · vom Ausgang zum Eingang ziehen = Leitung · Entf = löschen' }));
+      selBar.replaceChildren(h('p', { class: 'lab-hint', text: planFest() ? 'Symbol antippen: Werte ansehen und ändern.' : 'Symbol antippen = auswählen und Werte ändern · oben ein Symbol wählen = dahinter einfügen · Leitung: vom Ausgang (grün) auf das nächste Glied ziehen oder beim Glied unter „von“ auswählen · Entf = löschen' }));
       return;
     }
     const fix = isFix(g);
@@ -373,18 +401,18 @@ export function mount(el, { state, mode, onChange, say: melde = () => {} }) {
       })),
     ];
     if (kind === 'summe') {
-      row1.push(...['links', 'unten', 'oben'].map((where, i) => h('label', { class: 'lab-setting' }, `${where} `, select(g.vz[i], [['+', '+'], ['-', '−'], ['', 'aus']], (v) => {
+      row1.push(...['links', 'unten', 'oben'].map((where, i) => h('span', { class: 'lab-setting rk-ein' }, `${where} `, select(g.vz[i], [['+', '+'], ['-', '−'], ['', 'aus']], (v) => {
         g.vz[i] = v;
         if (!v) st.leitungen = st.leitungen.filter((w) => !(w.to === g.id && w.pin === i));
         rebuilt();
-      }, { disabled: fix || planFest() }))));
-    }
+      }, { disabled: fix || planFest(), title: 'Vorzeichen dieses Eingangs' }), ...(g.vz[i] ? [' von ', inputSel(g, i)] : []))));
+    } else if (kind !== 'quelle') row1.splice(1, 0, h('span', { class: 'lab-setting rk-ein' }, 'Eingang von ', inputSel(g, 0)));
     const w = rkSig(st, 'w');
     if (!hiddenCurve() && g.type === 'R2P' && w?.type === 'soll') row1.push(h('span', { class: 'lab-other', text: `x_o = ${rkUnit(w.wert + g.xsd / 2, st.xu)}, x_u = ${rkUnit(w.wert - g.xsd / 2, st.xu)}` }));
     if (!hiddenCurve() && g.type === 'R3P' && w?.type === 'soll') row1.push(h('span', { class: 'lab-other', text: `Schaltpunkte ${[-g.xein, -g.xaus, g.xaus, g.xein].map((q) => rkFmt(w.wert + q)).join(' · ')} ${st.xu}` }));
     const row2 = [
-      h('label', { class: 'lab-setting', title: 'Name des Ausgangssignals. w, e, y, z und x kennt das Labor: Anlage, Diagramm und Auswertung richten sich danach.' }, 'Signal ',
-        select(g.sig || '', [['', '–'], ...['w', 'e', 'y', 'z', 'x', 'r'].map((s) => [s, s])], (v) => {
+      h('label', { class: 'lab-setting', title: 'Name des Ausgangssignals. w, e, y, z und x kennt das Labor: Anlage, Diagramm und Auswertung richten sich danach.' }, 'Ausgang heißt ',
+        select(g.sig || '', [['', '–'], ...['w', 'e', 'y', 'z', 'x', 'r'].filter((s) => !st.glieder.some((q) => q !== g && q.sig === s && isFix(q))).map((s) => [s, s])], (v) => {
           for (const q of st.glieder) if (v && q.sig === v) delete q.sig;
           if (v) g.sig = v; else delete g.sig;
           changed();

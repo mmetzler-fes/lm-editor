@@ -585,4 +585,6 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .rk-chr summary, .rk-werte summary { cursor: pointer; font-size: 0.9em; }
 .rk-wert { font-size: 0.9em; padding: 0.05em 0.5em; border-radius: 4px; background: #eef4fa; white-space: nowrap; }
 .rk-ziele { list-style: none; padding: 0; margin: 0.4em 0; font-size: 0.92em; }
+.rk-ein { white-space: nowrap; }
+.rk-von { max-width: 13em; }
 .rk-ok { color: #1b7a3a; font-weight: 600; }

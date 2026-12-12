@@ -719,6 +719,9 @@ export function rkMerge(base, out) {
     return rest;
   });
   for (const g of base.glieder) if (isFix(g) && !out.glieder.some((q) => q.id === g.id)) out.glieder.push(copy(g));
+  // Jeden Signalnamen gibt es einmal – der des festen Glieds gilt
+  const fixSig = new Set(base.glieder.filter((g) => isFix(g) && g.sig).map((g) => g.sig));
+  for (const g of out.glieder) if (fixSig.has(g.sig) && !isFix(known.get(g.id) || {})) delete g.sig;
   // Leitungen zwischen festen Gliedern gehören zur Vorgabe; an einem festen Glied führt sonst nichts auf denselben Eingang.
   const fixId = (id) => isFix(known.get(id) || {});
   const fixed = (base.leitungen || []).filter((w) => fixId(w.from) && fixId(w.to));
@@ -866,7 +869,7 @@ function drawGlied(st, g, { sel, v }) {
     const used = (p) => st.leitungen.some((l) => l.to === g.id && l.pin === p);
     const d = g.dreh ? -1 : 1;
     const at = [[g.x - d * 0.52, g.y + 0.42], [g.x + 0.24, g.y + 0.62], [g.x + 0.24, g.y - 0.38]];
-    at.forEach(([tx, ty], p) => { if (g.vz[p] && (used(p) || p === 0)) s += text(tx, ty, g.vz[p] === '-' ? '−' : '+', { size: 0.36, bold: true, anchor: p ? 'start' : 'middle' }); });
+    at.forEach(([tx, ty], p) => { if (g.vz[p] && (st._edit || used(p) || p === 0)) s += text(tx, ty, g.vz[p] === '-' ? '−' : '+', { size: 0.36, bold: true, anchor: p ? 'start' : 'middle' }); });
     return `${s}</g>`;
   }
   s += rect(x, y, 2 * w, 2 * h, fill, frame, sel ? 0.06 : 0.04);
@@ -930,7 +933,7 @@ export function rkPlanSvg(state, { sel = null, now = null, pending = null, edit 
     s += drawGlied(st, g, { sel: sel === g.id, v: now?.[g.id] });
     if (edit) {
       s += circle(x, y, 0.1, '#fff', '#1b7a3a', 0.035);
-      rkPins(g).ins.forEach(([px, py], pin) => { if ((rkKind(g) !== 'summe' || g.vz[pin]) && !st.leitungen.some((l) => l.to === g.id && l.pin === pin)) s += circle(px, py, 0.1, '#fff', '#c0392b', 0.035); });
+      rkPins(g).ins.forEach(([px, py], pin) => { if ((rkKind(g) !== 'summe' || g.vz[pin]) && !st.leitungen.some((l) => l.to === g.id && l.pin === pin)) s += pending ? circle(px, py, 0.17, '#ffd9d3', '#c0392b', 0.05) : circle(px, py, 0.1, '#fff', '#c0392b', 0.035); });
     }
   }
   if (pending) s += line(...pending[0], ...pending[1], '#c90', 0.05, ' stroke-dasharray="0.12,0.08"');
@@ -1138,7 +1141,7 @@ export function rkDiagram(state, { data = null, live = null, cursor = null, leer
     return g + rect(L, y0, pw, h, 'none', '#556', 0.022) + text(0.12, y0 + 0.28, name, { size: 0.4, fill: color, bold: true }) + (unit ? text(0.12, y0 + 0.66, unit, { size: 0.26, fill: '#556' }) : '');
   };
   const nameOf = (list, dflt) => (list.some((g) => g.sig === dflt) ? dflt : list.length === 1 ? rkSigInfo(st, list[0]).name.slice(0, 6) : '');
-  s += panel(top, H1, A, ay, up.length ? st.xu : st.yu, up.length ? nameOf(up, 'x') : 'y', up.length ? C.x : C.y);
+  s += panel(top, H1, A, ay, up.length ? st.xu : st.yu, up.length ? nameOf(up, 'x') : 'y', up.length ? SIG_COLOR[nameOf(up, 'x')] || C.x : C.y);
   const legend = [];
   for (const [lab, dv] of bands) s += line(L, ay(wNow + dv), L + pw, ay(wNow + dv), '#8a6', 0.018, ' stroke-dasharray="0.08,0.1"') + (lab ? text(L + pw - 0.06, ay(wNow + dv) + (dv > 0 ? -0.08 : 0.28), lab, { size: 0.28, anchor: 'end', fill: '#683' }) : '');
   if (xEnd !== null && !leer && (st.hilfe === 'tangente' || st.hilfe === 't63')) {

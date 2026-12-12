@@ -155,6 +155,10 @@ test('Vorgabe + Schülerstand, Prüfen', () => {
   assert.deepEqual(l2.filter((q) => q.to === 's2'), [{ from: 'sz', to: 's2', pin: 0 }]); assert.equal(l2.length, 4);
   // Leeres Diagramm verrät die Schaltpunkte nicht
   assert.doesNotMatch(rkDiagram(p2, { leer: true }).svg, />xo</); assert.match(rkDiagram(p2).svg, />xo</);
+  // Störgröße: eigenes Feld mit Einheit, auch im leeren Diagramm (gegeben); abwählbar
+  assert.match(rkDiagram(p2).svg, />l\/s</); assert.match(rkDiagram(p2, { leer: true }).svg, />l\/s</);
+  const oz = rkExample('tank'); oz.glieder.find((g) => g.id === 'z').zeig = false;
+  assert.doesNotMatch(rkDiagram(oz).svg, />l\/s</);
   // Verdeckt: im Bild stehen keine Beiwerte; Text wird maskiert
   assert.doesNotMatch(labSvg({ lab: 'regelkreis', preset }), /K=125/);
   motor.name = '<script>';

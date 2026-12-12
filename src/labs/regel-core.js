@@ -64,7 +64,7 @@ export const RK_CHR = {
 
 /**
  * Anlagen rechts im Labor: Bezeichnungen der Größen und eine stimmige Grundeinstellung (`set`).
- * xr: Bereich von x für die Darstellung der Anlage.
+ * xr: Bereich von x für die Darstellung der Anlage; zu: Einheit der Störgröße z, wenn sie nicht die von y oder x ist.
  */
 export const RK_ANLAGEN = {
   ofen: {
@@ -84,7 +84,7 @@ export const RK_ANLAGEN = {
     },
   },
   tank: {
-    label: 'Behälter (Füllstand)', xr: [0, 10], x: 'Füllstand (Sensor 0–10 V)', y: 'Zulaufventil', z: 'Ablauf offen',
+    label: 'Behälter (Füllstand)', xr: [0, 10], zu: 'l/s', x: 'Füllstand (Sensor 0–10 V)', y: 'Zulaufventil', z: 'Ablauf offen',
     // Grundfläche 1000 cm²: 1 l = 1 cm; Sensor 0,1 V/cm; Ventil bei 24 V: 0,6 l/s
     set: {
       xu: 'V', yu: 'V', tu: 's', x0: 0, w: 5, wr: [0, 10], dy: 24, z: -0.3, zAt: 1, tz: 120, tEnd: 300,
@@ -998,7 +998,8 @@ export function rkAnlageSvg(state, now = {}) {
     s += poly([[1.7, top - 0.2], [1.7, top + th], [5.1, top + th], [5.1, top - 0.2]], C.ink, 0.06);
     s += rect(0.2, 0.45, 2.3, 0.3, '#c9d2da') + area([[1, 0.3], [1, 0.9], [1.6, 0.3], [1.6, 0.9]], mix('#ffffff', C.y, yn), C.ink, 0.03);
     s += rect(5.1, 3.75, 1.5, 0.25, '#c9d2da') + area([[5.6, 3.6], [5.6, 4.15], [6.1, 3.6], [6.1, 4.15]], z ? C.z : '#fff', C.ink, 0.03);
-    if (z) s += rect(6.5, 3.95, 0.12, 0.7, '#5aa7dc', 'none', 0) + text(5.3, 3.4, a.z, { size: 0.3, fill: C.z });
+    if (z) s += rect(6.5, 3.95, 0.12, 0.7, '#5aa7dc', 'none', 0);
+    s += text(5.3, 3.4, z ? a.z : 'Ablauf zu', { size: 0.3, fill: z ? C.z : '#667' });
     if (w !== null) s += line(1.5, top + th * (1 - frac(w)), 5.3, top + th * (1 - frac(w)), C.w, 0.04, ' stroke-dasharray="0.15,0.1"') + text(5.38, top + th * (1 - frac(w)) + 0.11, 'w', { size: 0.34, fill: C.w, bold: true });
     if (x > a.xr[1]) s += text(3.4, top - 0.35, 'läuft über!', { size: 0.34, fill: C.x, anchor: 'middle', bold: true });
   } else if (st.anlage === 'licht') {
@@ -1064,8 +1065,12 @@ function curve(t, v, tx, vy, span, lo, hi, n = v.length) {
   return pts;
 }
 
+/** Steht das Ausgangssignal im Diagramm? Ohne Wahl der Lehrkraft (👁): x, w, y und eine angeschlossene Störgröße z. */
+export const rkZeigt = (st, g) => g.zeig ?? (['x', 'w', 'y'].includes(g.sig) || (g.sig === 'z' && st.leitungen.some((l) => l.from === g.id)));
+
 /**
- * Zeitdiagramm: oben x, w und gezeigte Signale, unten y (Ausgänge der Regler bzw. Signal y); ohne x nur ein Feld.
+ * Zeitdiagramm: oben x, w und gezeigte Signale, darunter y (Ausgänge der Regler bzw. Signal y); ohne x nur ein Feld.
+ * Ganz unten in einem eigenen Feld die Störgröße z.
  * opts: { data, live, cursor, leer, W }. `live` = laufender Verlauf (dann nur dieser).
  * Liefert { svg, geom: { tOf(px), tx(t), ay(v), top, bottom, xEnd, t0 } }.
  */
@@ -1079,7 +1084,9 @@ export function rkDiagram(state, { data = null, live = null, cursor = null, leer
   const top = 0.95;
   const aufbau = rkAufbau(st);
   const isY = (g) => rkKind(g) === 'regler' || g.sig === 'y';
-  const shown = st.glieder.filter((g) => (g.zeig ?? ['x', 'w', 'y'].includes(g.sig)) && d.o[g.id]);
+  const all = st.glieder.filter((g) => rkZeigt(st, g) && d.o[g.id]);
+  const zs = all.length > 1 ? all.filter((g) => g.sig === 'z' && !isY(g)) : []; // eigenes Feld, sonst geht z neben x unter
+  const shown = all.filter((g) => !zs.includes(g));
   const up = shown.filter((g) => !isY(g));
   const low = shown.filter(isY);
   const solo = !up.length || !low.length; // nur ein Feld
@@ -1114,7 +1121,9 @@ export function rkDiagram(state, { data = null, live = null, cursor = null, leer
   const tx = (t) => L + (t / st.tEnd) * pw;
   const ay = (v) => top + ((A.hi - v) / (A.hi - A.lo)) * H1;
   const p2 = top + H1 + 0.5;
-  const bottom = solo ? top + H1 : p2 + H2;
+  const p3 = (solo ? top + H1 : p2 + H2) + 0.5;
+  const H3 = 1.2;
+  const bottom = zs.length ? p3 + H3 : p3 - 0.5;
   const H = bottom + 0.95;
   let s = svgOpen(W, H);
   const tst = nice(st.tEnd, 10);
@@ -1154,6 +1163,12 @@ export function rkDiagram(state, { data = null, live = null, cursor = null, leer
     s += panel(p2, H2, B, by, st.yu, nameOf(low, 'y'), C.y);
     pinLines('y', by, B);
     low.forEach((g) => draw(g, by, B));
+  }
+  if (zs.length) {
+    const Z = range([0, ...valsOf(zs), ...zs.map((g) => (g.type === 'sprung' ? g.hoehe : 0))], 2);
+    const zy = (v) => p3 + ((Z.hi - v) / (Z.hi - Z.lo)) * H3;
+    s += panel(p3, H3, Z, zy, RK_ANLAGEN[st.anlage].zu || '', 'z', C.z);
+    zs.forEach((g) => draw(g, zy, Z));
   }
   pins.forEach((p) => legend.push([p.label || 'Vergleich', p.color]));
   // Störgröße: senkrechte Linie, wo sie sich ändert

@@ -7,7 +7,7 @@
 
 import {
   RK_TYPES, RK_PARAM, RK_ANLAGEN, RK_SCHALTUNGEN, RK_N, rkKind, rkSwitching, rkFull, rkExample, rkSig, rkSim, rkCompile, rkInit, rkStep,
-  rkAufbau, rkStreckenwerte, rkKreiswerte, rkZiele, rkChr, rkPruefeKennwerte, rkPins, rkPath, rkShape, rkPlanSvg, rkAnlageSvg, rkDiagram, rkFmt, rkUnit, rkDiffUnit,
+  rkAufbau, rkStreckenwerte, rkKreiswerte, rkZiele, rkChr, rkPruefeKennwerte, rkPins, rkPath, rkShape, rkPlanSvg, rkAnlageSvg, rkZeigt, rkDiagram, rkFmt, rkUnit, rkDiffUnit,
 } from './regel-core.js';
 import { evalExpr } from './lab-core.js';
 import { h, svgPoint, field } from './labs.js';
@@ -17,7 +17,10 @@ const GROUPS = [['quelle', 'Quellen'], ['summe', 'Summe'], ['regler', 'Regler'],
 const DAUER = [5, 10, 20, 60]; // Sekunden für das ganze Diagramm
 const num = (v) => String(v).replace('.', ',');
 
-export function mount(el, { state, mode, onChange, say = () => {} }) {
+export function mount(el, { state, mode, onChange, say: melde = () => {} }) {
+  const msg = h('span', { class: 'lab-hint rk-msg', role: 'status' });
+  /** Meldung in der Kopfzeile des Labors – im Vollbild ist die verdeckt, darum auch neben dem Knopf. */
+  const say = (t) => { melde(t); msg.textContent = t; clearTimeout(say.timer); say.timer = setTimeout(() => { msg.textContent = ''; }, 5000); };
   const teacher = mode === 'teacher';
   let st = rkFull(state);
   let sel = null; // Glied-id oder 'l<Index>'
@@ -50,7 +53,67 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   const werte = h('div', { class: 'rk-werte' });
   const kopf = h('div', { class: 'lab-row' });
   const tools = h('div', { class: 'lab-row' });
-  el.append(kopf, palette, h('div', { class: 'rk-top' }, h('div', { class: 'rk-left' }, plan, selBar), h('div', { class: 'rk-right' }, anlage, bedien)), tools, diagram, read, werte);
+  const fullBtn = h('button', { type: 'button', class: 'lab-btn', onclick: () => toggleFull() });
+  el.classList.add('rk-root');
+  // Zwei Hälften: im Blatt untereinander, im Vollbild nebeneinander
+  el.append(
+    h('div', { class: 'rk-half' }, h('div', { class: 'rk-kopf' }, kopf, msg, fullBtn), palette, h('div', { class: 'rk-top' }, h('div', { class: 'rk-left' }, plan, selBar), h('div', { class: 'rk-right' }, anlage, bedien))),
+    h('div', { class: 'rk-half' }, tools, diagram, read, werte));
+
+  // ---------- Vollbild (Tafel, Beamer) – wie im SPS-Labor ----------
+  const isFull = () => el.classList.contains('sps-full');
+  let placeholder = null; // Platz im Blatt, solange das Labor direkt an der Seite hängt
+  let fullWatch = 0;
+  function setFull(on) {
+    // In der Vorgabe (Dialog) wird der Dialog bildschirmfüllend: Übernehmen/Abbrechen bleiben sichtbar.
+    const dlg = el.closest('.lab-dialog');
+    if (dlg) dlg.classList.toggle('lab-dialog-full', on);
+    // Verkleinertes Blatt (Stift-Editor: transform) hielte „position: fixed“ fest – darum an die Seite hängen
+    else if (on && !placeholder && el.parentNode) {
+      placeholder = document.createComment('rk-full');
+      el.parentNode.insertBefore(placeholder, el);
+      document.body.appendChild(el);
+    } else if (!on && placeholder) {
+      if (placeholder.isConnected) placeholder.parentNode.insertBefore(el, placeholder); else el.remove();
+      placeholder.remove();
+      placeholder = null;
+    }
+    el.classList.toggle('sps-full', on);
+    if (!on) el.classList.remove('sps-fs-touch');
+    document.documentElement.classList.toggle('sps-full-open', on);
+    // Blatt inzwischen geschlossen (Tab-Leiste): das Labor darf nicht über allem hängen bleiben
+    clearInterval(fullWatch);
+    if (on) fullWatch = setInterval(() => { if (placeholder && !placeholder.isConnected) leaveFull(); }, 500);
+    renderFullBtn();
+  }
+  function leaveFull() {
+    if (!isFull()) return;
+    setFull(false);
+    if (document.fullscreenElement || document.webkitFullscreenElement) { try { (document.exitFullscreen || document.webkitExitFullscreen)?.call(document)?.catch?.(() => {}); } catch (_) { /* schon zu */ } }
+  }
+  function toggleFull() {
+    if (isFull()) { leaveFull(); return; }
+    setFull(true);
+    // Echter Vollbildmodus, wo es geht; sonst (iPad) füllt das Labor das Fenster
+    const fsEl = el.closest('.lab-overlay') || el;
+    try { (fsEl.requestFullscreen || fsEl.webkitRequestFullscreen)?.call(fsEl)?.catch?.(() => {}); } catch (_) { /* Fenster füllen reicht */ }
+  }
+  function renderFullBtn() {
+    fullBtn.textContent = isFull() ? '✕ Vollbild' : '⛶ Vollbild';
+    fullBtn.title = isFull() ? 'Vollbild beenden (Esc)' : 'Vollbild – Labor über den ganzen Bildschirm (Tafel, Beamer)';
+    fullBtn.classList.toggle('lab-on', isFull());
+  }
+  const onFsChange = () => {
+    const fs = document.fullscreenElement || document.webkitFullscreenElement;
+    // iPad: Safari legt im Vollbild sein ✕ oben links über die Seite – dort Platz lassen
+    el.classList.toggle('sps-fs-touch', !!fs && fs === el && navigator.maxTouchPoints > 1);
+    if (!fs && isFull()) setFull(false);
+  };
+  const onFsKey = (e) => { if (e.key === 'Escape') leaveFull(); };
+  document.addEventListener('fullscreenchange', onFsChange);
+  document.addEventListener('webkitfullscreenchange', onFsChange);
+  document.addEventListener('keydown', onFsKey);
+  renderFullBtn();
 
   // ---------- Werte ----------
   const numField = (val, set, { label = '', title = '', unit = '', disabled = false, leer = false, size = 5 } = {}) => h('label', { class: 'lab-setting', title }, label ? `${label} ` : '',
@@ -327,7 +390,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
           changed();
         }, { disabled: fix || planFest() })),
       h('label', { class: 'lab-setting' }, 'Name ', field(g.name ?? '', (v) => { if (v.trim()) g.name = v.trim().slice(0, 30); else delete g.name; changed(); }, { size: 12, disabled: fix || planFest(), placeholder: info.label })),
-      h('label', { class: 'lab-check', title: 'Ausgangssignal dieses Glieds im Diagramm zeigen' }, h('input', { type: 'checkbox', checked: g.zeig ?? ['x', 'w', 'y'].includes(g.sig), onchange: (e) => { g.zeig = e.target.checked; changed(); } }), ' 👁 im Diagramm'),
+      h('label', { class: 'lab-check', title: 'Ausgangssignal dieses Glieds im Diagramm zeigen' }, h('input', { type: 'checkbox', checked: rkZeigt(st, g), onchange: (e) => { g.zeig = e.target.checked; changed(); } }), ' 👁 im Diagramm'),
       planFest() || fix ? null : h('button', { type: 'button', class: 'lab-btn', title: 'Eingang rechts, Ausgang links (z. B. Messeinrichtung in der Rückführung)', onclick: () => { g.dreh = !g.dreh; if (!g.dreh) delete g.dreh; changed(); } }, '⇄ Umdrehen'),
       teacher ? h('button', { type: 'button', class: `lab-mini${g.locked ? ' lab-on' : ''}`, title: g.locked ? 'Für Schüler fest – zum Freigeben klicken' : 'Für Schüler festlegen', onclick: () => { g.locked = !g.locked; if (!g.locked) delete g.locked; changed(); } }, g.locked ? '🔒' : '🔓') : fix ? h('span', { title: 'vorgegeben', text: '🔒' }) : null,
       teacher && kind === 'strecke' ? h('label', { class: 'lab-check', title: 'Schüler sehen nur „?“ und bestimmen die Kennwerte selbst' }, h('input', { type: 'checkbox', checked: !!g.verdeckt, onchange: (e) => { if (e.target.checked) g.verdeckt = true; else delete g.verdeckt; changed(); } }), ' unbekannt') : null,
@@ -585,6 +648,16 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   return {
     getState: () => { const s = clone(st); delete s._edit; return s; },
     setState: (s) => { stopLive(); st = rkFull(s); sel = null; cursor = null; pruef = null; renderAll(); },
-    destroy: () => { dead = true; stopLive(); el.replaceChildren(); },
+    destroy: () => {
+      dead = true;
+      stopLive();
+      leaveFull();
+      clearInterval(fullWatch);
+      clearTimeout(say.timer);
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+      document.removeEventListener('keydown', onFsKey);
+      el.replaceChildren();
+    },
   };
 }

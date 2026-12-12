@@ -553,6 +553,21 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .esp-pick { background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; padding: 0.4em 0.6em; display: flex; flex-direction: column; gap: 0.2em; }
 
 /* Regelungstechnik-Labor (regel-ui.js): links Wirkungsplan, rechts Anlage, darunter Diagramm */
+.rk-kopf { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4em; }
+.rk-kopf > .lab-row { flex: 0 1 auto; }
+.rk-kopf > .lab-btn { margin-left: auto; }
+.rk-root:not(.sps-full) .rk-msg { display: none; }
+/* Vollbild: links Wirkungsplan und darunter die Anlage, rechts das Diagramm */
+.rk-root.sps-full { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 1em; align-items: start; align-content: start; }
+.rk-root.sps-full .rk-left, .rk-root.sps-full .rk-right { flex: 1 1 100%; max-width: none; }
+.rk-root.sps-full .rk-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8em; }
+.rk-root.sps-full .rk-anlage { flex: 1 1 16em; }
+.rk-root.sps-full .rk-anlage svg { max-height: 42vh; }
+.rk-root.sps-full .rk-bedien { flex: 1 1 14em; }
+.rk-root.sps-full .rk-diagram { max-width: none; }
+.rk-root.sps-full .rk-diagram svg { max-height: calc(100vh - 130px); }
+.rk-root.sps-fs-touch .rk-kopf { padding-left: 64px; }
+@media (max-width: 900px) { .rk-root.sps-full { grid-template-columns: minmax(0, 1fr); } }
 .rk-palette { display: flex; flex-wrap: wrap; gap: 0.3em 0.9em; margin: 0.2em 0 0.4em; }
 .rk-palette[hidden] { display: none; }
 .rk-pal-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25em; }

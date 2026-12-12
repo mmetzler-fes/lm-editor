@@ -13,12 +13,14 @@
 import { plantSvgParts, plantUpgrade, plantExample } from './plant-core.js';
 import { plcDefault, plcOverviewSvg, hmiSvg, plcHmiDb, plcVars } from './plc-core.js';
 import { codeDefault, codeValidate, codeLangLabel, codeScore, checkRules, parsonsPieces, parsonsShuffled, parsonsCode } from './code-core.js';
+import { rkDefault, rkMerge, rkSvg, rkValidate } from './regel-core.js';
 
 export const LABS = [
   { name: 'zeiger', label: 'Zeigerlabor', icon: '↗', what: 'Zeiger als komplexe Zahlen zeichnen, verschieben und berechnen' },
   { name: 'bode', label: 'Bode-Diagramm', icon: '〽', what: 'Amplituden- und Phasengang einer Übertragungsfunktion H(jω)' },
   { name: 'ortskurve', label: 'Ortskurve', icon: '⤿', what: 'Ortskurve Z(f) oder H(ω) in der komplexen Ebene' },
   { name: 'logik', label: 'Logikschaltung', icon: '&', what: 'Gatter verbinden, Eingänge schalten, Wahrheitstabelle' },
+  { name: 'regelkreis', label: 'Regelungstechnik-Labor', icon: '🎛', what: 'Regelkreis aus Regler und hintereinandergeschalteten Streckengliedern mit Anlage: Sprungantworten, Reglereinstellung, Zwei- und Dreipunktregler' },
   { name: 'sps', label: 'SPS-Labor', icon: '⏭', what: 'Ablaufkette (IEC 61131-3) mit Zuordnungstabelle erstellen und simulieren' },
   { name: 'spspro', label: 'SPS-Labor Pro', icon: '🧩', what: 'Bausteine OB1, FB, FC, DB in SCL und FUP mit Anlage und HMI simulieren' },
   { name: 'sql', label: 'SQL-Labor', icon: '🗄', what: 'SQL-Abfragen an einer vorgegebenen Datenbank üben (MySQL-nah)', group: 'it' },
@@ -1884,7 +1886,7 @@ export function spsSvg(state, { active = [], vars = {}, edit = false } = {}) {
 
 // ==================== Vorgabe + Schülerstand, Prüfen, Zeichnen ====================
 
-const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }), sql: sqlDefault, code: codeDefault,
+const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, regelkreis: rkDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }), sql: sqlDefault, code: codeDefault,
   esp32: () => ({ code: ESP32_START, board: { display: 'led', analog: 'poti', backlight: 'on', speaker: 'on', bounce: false } }),
   antwort: () => ({ format: 'text', lines: 4, text: '' }), zeichnung: () => ({ template: null }) };
 /** Startcode des ESP32-Labors (ohne Vorgabe). */
@@ -1919,6 +1921,7 @@ export function labMerge(name, preset, state) {
     for (const k of ['tests', 'solution', 'examTests']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
     out.board = { ...(base.board || {}), ...(state.board || {}) };
   }
+  if (name === 'regelkreis') rkMerge(base, out);
   for (const key of LOCKABLE[name] || []) {
     const fixed = (Array.isArray(base[key]) ? base[key] : []).filter((x) => x && x.locked);
     if (name === 'logik' && key === 'wires' && base.lockAll) {
@@ -2020,6 +2023,7 @@ export function labValidate(block) {
         if (p.check !== undefined && (!p.check || typeof p.check !== 'object' || !Number.isInteger(p.check.cols) || !Number.isInteger(p.check.rows))) errors.push('preset.check: Fingerabdruck der Musterlösung – trägt das Labor selbst ein (Musterlösung im Labor festlegen).');
       }
       if (block.lab === 'code') errors.push(...codeValidate(p));
+      if (block.lab === 'regelkreis') errors.push(...rkValidate(p));
       if (block.lab === 'esp32') {
         if (p.code !== undefined && typeof p.code !== 'string') errors.push('preset.code: Arduino-Programm (C++) als Text – Startcode für die Schüler.');
         if (p.board !== undefined) {
@@ -2084,6 +2088,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'bode': return bodeSvg(st, opts);
       case 'ortskurve': return ortskurveSvg(st, opts);
       case 'logik': return logikSvg(st, opts);
+      case 'regelkreis': return rkSvg(st);
       case 'sps': return st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts);
       case 'spspro': return proSvg(st, opts);
       case 'sql': return sqlSvg(st, opts);

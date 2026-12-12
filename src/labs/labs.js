@@ -174,6 +174,7 @@ const LOADERS = {
   bode: () => import('./curves-ui.js').then((m) => ({ mount: m.mountBode })),
   ortskurve: () => import('./curves-ui.js').then((m) => ({ mount: m.mountOrtskurve })),
   logik: () => import('./logik-ui.js'),
+  regelkreis: () => import('./regel-ui.js'),
   sps: () => import('./sps-ui.js'),
   spspro: () => import('./plcpro-ui.js'),
   sql: () => import('./sql-ui.js'),

@@ -78,6 +78,89 @@ function utf8Bytes(s) {
   return out;
 }
 
+// ---------- Datei für die Arduino IDE ----------
+const INO_HEAD = '// Aus dem ESP32-Labor (LearningModules)';
+const INO_END = '// ---------- ab hier dein Programm ----------';
+/** Bibliotheken, die in der Arduino IDE eigens installiert sein müssen. */
+const INO_LIBS = { 'LiquidCrystal_I2C.h': 'LiquidCrystal_I2C (Bibliotheksverwalter)', 'esp32CarrierBoard.h': 'ESP32_Carrier_Board (github.com/feslehrer/ESP32_Carrier_Board als .ZIP hinzufügen)' };
+// Das Labor versteht die Befehle des ESP32-Cores 2 und 3; in der IDE gibt es ab Core 3 nur noch die neuen. Für Sketche
+// mit den alten Befehlen kommt die Umsetzung mit in die Datei (Core 2: #if lässt sie weg).
+const INO_PWM = `// PWM-Befehle mit Kanal (ledcSetup, ledcAttachPin ...) auch für ESP32-Core 3
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+struct LmPwm { uint32_t freq = 1000; uint8_t bits = 8; int pin = -1; uint32_t duty = 0; };
+LmPwm lmPwm[16];
+uint32_t ledcSetup(uint8_t ch, uint32_t freq, uint8_t bits) {
+  LmPwm &p = lmPwm[ch & 15];
+  p.freq = freq;
+  p.bits = bits;
+  if (p.pin >= 0) ledcChangeFrequency(p.pin, freq, bits);
+  return freq;
+}
+void ledcAttachPin(uint8_t pin, uint8_t ch) {
+  LmPwm &p = lmPwm[ch & 15];
+  p.pin = pin;
+  ledcAttachChannel(pin, p.freq, p.bits, ch);
+  ledcWriteChannel(ch, p.duty);
+}
+void ledcDetachPin(uint8_t pin) {
+  for (LmPwm &p : lmPwm) if (p.pin == pin) p.pin = -1;
+  ledcDetach(pin);
+}
+void lmWrite(uint8_t ch, uint32_t duty) {
+  lmPwm[ch & 15].duty = duty;
+  if (lmPwm[ch & 15].pin >= 0) ledcWriteChannel(ch, duty);
+}
+uint32_t lmTone(uint8_t ch, uint32_t freq) { return lmPwm[ch & 15].pin < 0 ? 0 : ledcWriteTone(lmPwm[ch & 15].pin, freq); }
+uint32_t lmRead(uint8_t ch) { return lmPwm[ch & 15].pin < 0 ? 0 : ledcRead(lmPwm[ch & 15].pin); }
+uint32_t lmReadFreq(uint8_t ch) { return lmPwm[ch & 15].pin < 0 ? 0 : ledcReadFreq(lmPwm[ch & 15].pin); }
+#define ledcWrite lmWrite
+#define ledcWriteTone lmTone
+#define ledcRead lmRead
+#define ledcReadFreq lmReadFreq
+#endif`;
+const INO_TIMER = `// Timer-Befehle mit Nummer und Teiler (timerBegin(0, 80, true), timerAlarmWrite ...) auch für ESP32-Core 3
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+struct LmTimer { hw_timer_t *t = NULL; uint64_t wert = 0; bool neu = false; };
+LmTimer lmTimer[4];
+hw_timer_t *timerBegin(uint8_t nr, uint16_t teiler, bool) {
+  lmTimer[nr & 3].t = timerBegin((uint32_t)(80000000UL / teiler));
+  return lmTimer[nr & 3].t;
+}
+void timerAttachInterrupt(hw_timer_t *t, void (*isr)(), bool) { timerAttachInterrupt(t, isr); }
+void timerAlarmWrite(hw_timer_t *t, uint64_t wert, bool neu) {
+  for (LmTimer &q : lmTimer) if (q.t == t) { q.wert = wert; q.neu = neu; }
+}
+void timerAlarmEnable(hw_timer_t *t) {
+  for (LmTimer &q : lmTimer) if (q.t == t) timerAlarm(t, q.wert, q.neu, 0);
+}
+void timerAlarmDisable(hw_timer_t *t) { timerAlarm(t, UINT64_MAX, false, 0); }
+#endif`;
+/** Programm ohne den Vorspann einer früher gespeicherten Datei. */
+const inoBody = (src) => {
+  const e = src.startsWith(INO_HEAD) ? src.indexOf(INO_END) : -1;
+  return e < 0 ? src : src.slice(e + INO_END.length).replace(/^\n+/, '');
+};
+/**
+ * Sketch als .ino: { name, text }. Davor steht, welches Board und welche Bibliotheken die IDE braucht, und bei alten
+ * PWM-/Timer-Befehlen die Umsetzung für Core 3. Der Name enthält Datum und Uhrzeit: zwei Dateien heißen nie gleich –
+ * „sketch (1).ino“ ist für die IDE kein gültiger Name.
+ */
+export function sketchFile(code, now = new Date()) {
+  const p2 = (n) => String(n).padStart(2, '0');
+  const name = `Sketch_${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}_${p2(now.getHours())}${p2(now.getMinutes())}${p2(now.getSeconds())}.ino`;
+  let src = inoBody(String(code ?? '').replace(/\r\n?/g, '\n'));
+  if (!src.endsWith('\n')) src += '\n';
+  const bare = src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, '');
+  const libs = Object.entries(INO_LIBS).filter(([inc]) => new RegExp(`^\\s*#\\s*include\\s*[<"]${inc.replace('.', '\\.')}[>"]`, 'm').test(bare)).map(([, t]) => t);
+  const head = [INO_HEAD, '// Arduino IDE: Werkzeuge > Board > esp32 > ESP32 PICO-D4 (Carrier-Board), Port wählen, hochladen', ...libs.map((t) => `// Bibliothek: ${t}`)];
+  const pwm = /\bledc(Setup|AttachPin|DetachPin)\s*\(/.test(bare);
+  const timer = /\btimerAlarm(Write|Enable|Disable)\s*\(|\btimerBegin\s*\([^;]*,/.test(bare);
+  if (/\bledcAttach(Channel)?\s*\(|\btimerAlarm\s*\(/.test(bare)) head.push('// Braucht das Board-Paket esp32 ab Version 3');
+  if (pwm) head.push('', INO_PWM);
+  if (timer) head.push('', INO_TIMER);
+  return { name, text: `${head.join('\n')}\n\n${INO_END}\n\n${src}` };
+}
+
 // ---------- Lexer mit Präprozessor ----------
 const OPS = ['>>=', '<<=', '...', '->', '++', '--', '<<', '>>', '<=', '>=', '==', '!=', '&&', '||', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '::',
   '+', '-', '*', '/', '%', '<', '>', '=', '!', '~', '&', '|', '^', '?', ':', ';', ',', '.', '(', ')', '[', ']', '{', '}'];
@@ -104,6 +187,9 @@ function lex(src) {
   const includes = [];
   const warnings = [];
   const lines = String(src ?? '').replace(/\r\n?/g, '\n').split('\n');
+  // Wieder eingefügte .ino (sketchFile): Vorspann überlesen, die Zeilennummern bleiben
+  const inoEnd = lines[0] === INO_HEAD ? lines.indexOf(INO_END) : -1;
+  for (let i = 0; i < inoEnd; i++) lines[i] = '';
   // Zeilen mit \ am Ende zusammenfügen (Zeilennummer der ersten Zeile)
   let inComment = false;
   const raw = []; // { text, line }

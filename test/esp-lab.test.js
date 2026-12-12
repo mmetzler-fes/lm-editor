@@ -1,7 +1,7 @@
 // ESP32-Labor: Arduino-C++ übersetzen (esp-lang.js), simulieren (esp-sim.js), Beispiele, Vorgabe/Stand, Druckbild.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compileSketch } from '../src/labs/esp-lang.js';
+import { compileSketch, sketchFile } from '../src/labs/esp-lang.js';
 import { EspSim } from '../src/labs/esp-sim.js';
 import { ESP_EXAMPLES } from '../src/labs/esp-examples.js';
 import { lcdGlyph } from '../src/labs/esp-board.js';
@@ -246,4 +246,27 @@ test('ESP32: Tonwechsel kommen mit genauer Zeit (auch kürzer als ein Bild)', ()
 
 test('ESP32: zweidimensionales Feld als Parameter (int a[][2])', () => {
   assert.equal(out('Serial.println(summe(f, 3));', 'const int f[][2] = {{1, 2}, {3, 4}, {5, 6}};\nint summe(const int a[][2], int n) { int s = 0; for (int i = 0; i < n; i++) s += a[i][0] * a[i][1]; return s; }'), '44\n');
+});
+
+test('ESP32: Sketch als .ino – Hinweise oben, einmalig, gültiger Name, weiter übersetzbar', () => {
+  const now = new Date(2026, 11, 12, 9, 5, 7);
+  const src = '#include <LiquidCrystal_I2C.h>\r\nLiquidCrystal_I2C lcd(0x27, 16, 2);\r\nvoid setup() {}\r\nvoid loop() {}';
+  const f = sketchFile(src, now);
+  assert.equal(f.name, 'Sketch_2026-12-12_090507.ino');
+  assert.match(f.text, /Bibliothek: LiquidCrystal_I2C/);
+  assert.doesNotMatch(f.text, /ESP32_Carrier_Board \(|\r/);
+  assert.ok(f.text.endsWith('void loop() {}\n'));
+  assert.equal(sketchFile(f.text, now).text, f.text);
+  for (const ex of ESP_EXAMPLES) {
+    const c = compileSketch(sketchFile(ex.code).text);
+    assert.ok(c.ok && !c.warnings?.length, ex.id);
+  }
+  // Alte PWM-/Timer-Befehle: Umsetzung für Core 3 nur, wo sie gebraucht wird (nicht wegen eines Kommentars)
+  const t = (b) => sketchFile(`void setup() { ${b} }\nvoid loop() {}`, now).text;
+  assert.match(t('ledcSetup(0, 5000, 8);'), /#define ledcWrite lmWrite/);
+  assert.match(t('hw_timer_t *t = timerBegin(0, 80, true);'), /LmTimer/);
+  assert.doesNotMatch(t('ledcAttach(2, 5000, 8); /* ledcSetup(0) */ timerBegin(1000000);'), /LmPwm|LmTimer/);
+  // Nachträglich geändertes Programm: Vorspann wird neu gebildet, nicht verdoppelt
+  const again = sketchFile(t('ledcSetup(0, 5000, 8);').replace('ledcSetup(0, 5000, 8);', ''), now).text;
+  assert.doesNotMatch(again, /LmPwm/);
 });

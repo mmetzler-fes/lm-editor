@@ -14,7 +14,7 @@
 
 import { h } from './labs.js';
 import { highlightCode } from './code-core.js';
-import { compileSketch } from './esp-lang.js';
+import { compileSketch, sketchFile } from './esp-lang.js';
 import { BOARD, BOARD_DEFAULT } from './esp-sim.js';
 import { boardSvg, updateBoard } from './esp-board.js';
 import { ESP_EXAMPLES, ESP_DEFAULT_CODE } from './esp-examples.js';
@@ -90,9 +90,20 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     if (!confirm('Dein Programm durch den Startcode ersetzen?')) return;
     setCode(st.start);
   }) : null;
+  // Für das echte Board: als Datei für die Arduino IDE (nicht in der Klassenarbeit)
+  const inoBtn = exam ? null : btn('⬇ .ino', 'Sketch speichern – in der Arduino IDE öffnen und auf den ESP32 laden', () => {
+    const f = sketchFile(input.value);
+    const url = URL.createObjectURL(new Blob([f.text], { type: 'application/octet-stream' }));
+    const a = h('a', { href: url, download: f.name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    status.textContent = `⬇ ${f.name} gespeichert – in der Arduino IDE öffnen, Board „ESP32 PICO-D4“ wählen.`;
+  });
   const fullBtn = btn('⛶ Vollbild', 'Labor über den ganzen Bildschirm (Tafel, Beamer)', () => setFull(!root.classList.contains('sps-full')));
   const status = h('span', { class: 'lab-hint esp-status', 'aria-live': 'polite' });
-  const bar = h('div', { class: 'lab-row esp-bar' }, startBtn, pauseBtn, stepBtn, stopBtn, speedSel, watchBtn, exBtn, resetBtn, fullBtn, status);
+  const bar = h('div', { class: 'lab-row esp-bar' }, startBtn, pauseBtn, stepBtn, stopBtn, speedSel, watchBtn, exBtn, resetBtn, inoBtn, fullBtn, status);
 
   // ---------- Editor ----------
   const gutter = h('div', { class: 'code-gutter esp-gutter', title: 'Klick auf eine Zeilennummer: Haltepunkt setzen/entfernen' });

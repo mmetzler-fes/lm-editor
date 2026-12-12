@@ -23,7 +23,7 @@ const CONTACTS = [['NO', 'Schließer'], ['NC', 'Öffner'], ['latch', 'rastend']]
 const Q_HELP = {
   N: 'nicht speichernd – solange der Schritt aktiv ist', S: 'speichernd setzen', R: 'vorrangig rücksetzen',
   L: 'zeitbegrenzt (höchstens T)', D: 'zeitverzögert (nach T)', P: 'Impuls (ein Zyklus)',
-  DS: 'verzögert gespeichert (nach T, wenn noch aktiv)', SD: 'gespeichert verzögert (nach T, auch wenn nicht mehr aktiv)', SL: 'gespeichert zeitbegrenzt (für T)',
+  DS: 'verzögert gespeichert (nach T, wenn noch aktiv)', DR: 'verzögert rücksetzen (nach T, wenn noch aktiv)', SD: 'gespeichert verzögert (nach T, auch wenn nicht mehr aktiv)', SL: 'gespeichert zeitbegrenzt (für T)',
 };
 
 export function mount(el, { state, mode, onChange, say = () => {}, exam = false }) {

@@ -1099,10 +1099,10 @@ export function logikSvg(state, { selected = null, pending = null } = {}) {
 //   st.chain (Name der ersten Kette), st.chainId, st.chains: [{ id, name, steps, back, init? }] – alle laufen
 //   im selben Zyklus, teilen Zuordnungstabelle und Variablen (Ausgänge: ODER über die Ketten; jede Kette
 //   liest die Variablen des vorigen Zyklus). Schritte einer anderen Kette: „Transport.S_1.X“.
-// Bestimmungszeichen: N, S, R, L, D, P, DS, SD, SL.
+// Bestimmungszeichen: N, S, R, L, D, P, DS, DR, SD, SL.
 
-export const SPS_QUALIFIERS = ['N', 'S', 'R', 'L', 'D', 'P', 'DS', 'SD', 'SL'];
-export const SPS_TIMED = ['L', 'D', 'DS', 'SD', 'SL'];
+export const SPS_QUALIFIERS = ['N', 'S', 'R', 'L', 'D', 'P', 'DS', 'DR', 'SD', 'SL'];
+export const SPS_TIMED = ['L', 'D', 'DS', 'DR', 'SD', 'SL'];
 
 export function spsDefault() {
   return {
@@ -1541,6 +1541,12 @@ function cycleOne(st, rt, inputs, dt, qual = null) {
   // 2. Aktionen
   const on = {};
   const reset = {};
+  // Vorrangig rücksetzen: löscht den Speicher und laufende SD/SL der Variablen.
+  const doReset = (v) => {
+    reset[v] = 1;
+    rt.stored[v] = 0;
+    for (const [tk, tm] of Object.entries(rt.timers)) if (tm.var === v) delete rt.timers[tk];
+  };
   for (const step of steps) {
     const act = rt.active.includes(step.id);
     const el = act ? rt.t - (rt.since[step.id] ?? rt.t) : 0;
@@ -1555,11 +1561,12 @@ function cycleOne(st, rt, inputs, dt, qual = null) {
       switch (a.q) {
         case 'N': if (act && ok()) on[v] = 1; break;
         case 'S': if (act && ok()) rt.stored[v] = 1; break;
-        case 'R': if (act && ok()) { reset[v] = 1; rt.stored[v] = 0; for (const [tk, tm] of Object.entries(rt.timers)) if (tm.var === v) delete rt.timers[tk]; } break;
+        case 'R': if (act && ok()) doReset(v); break;
         case 'L': if (act && el < T && ok()) on[v] = 1; break;
         case 'D': if (act && el >= T && ok()) on[v] = 1; break;
         case 'P': if (act && entered && ok()) on[v] = 1; break;
         case 'DS': if (act && el >= T && ok()) rt.stored[v] = 1; break;
+        case 'DR': if (act && el >= T && ok()) doReset(v); break;
         case 'SD': if (entered && ok()) rt.timers[key] = { var: v, start: rt.t, kind: 'SD', T }; break;
         case 'SL': if (entered && ok()) rt.timers[key] = { var: v, start: rt.t, kind: 'SL', T }; break;
         default: break;

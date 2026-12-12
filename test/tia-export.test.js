@@ -63,7 +63,7 @@ test('TIA-Export: Standardkette läuft im SCL-Interpreter wie in der Simulation 
   compare(st, [[{ S1: 0, B1: 0, B0: 1 }, 3], [{ S1: 1, B1: 0, B0: 1 }, 2], [{ S1: 0, B1: 0, B0: 1 }, 3], [{ S1: 0, B1: 1, B0: 0 }, 90], [{ S1: 1, B1: 0, B0: 1 }, 5]]);
 });
 
-test('TIA-Export: Alternativ- und Parallelzweige, Sprung, S/R/P/DS/SD/SL, INIT', () => {
+test('TIA-Export: Alternativ- und Parallelzweige, Sprung, S/R/P/DS/DR/SD/SL, INIT', () => {
   const st = {
     io: [
       { id: 'i1', kind: 'in', name: 'START', addr: '%I0.0' }, { id: 'i2', kind: 'in', name: 'LINKS', addr: '%I0.1' },
@@ -88,7 +88,7 @@ test('TIA-Export: Alternativ- und Parallelzweige, Sprung, S/R/P/DS/SD/SL, INIT',
         { id: 'c1', steps: [{ id: 's5', name: 'S_5', trans: '', actions: [{ id: 'a6', q: 'L', time: 'T#200ms', var: 'H1' }, { id: 'a7', q: 'SL', time: 'T#150ms', var: 'BLINK' }] }] },
         { id: 'c2', steps: [{ id: 's6', name: 'S_6', trans: '', actions: [{ id: 'a8', q: 'D', time: 'T#100ms', var: 'H2' }, { id: 'a9', q: 'DS', time: 'T#250ms', var: 'SPEICHER' }] }] },
       ] },
-      { id: 's7', name: 'S_7', trans: 'NOT START', actions: [{ id: 'b0', q: 'N', var: 'Y1', cond: 'xIntern' }, { id: 'b1x', q: 'N', var: 'xFertig' }, { id: 'b2x', q: 'R', var: 'xIntern' }] },
+      { id: 's7', name: 'S_7', trans: 'NOT START', actions: [{ id: 'b0', q: 'N', var: 'Y1', cond: 'xIntern' }, { id: 'b1x', q: 'N', var: 'xFertig' }, { id: 'b2x', q: 'R', var: 'xIntern' }, { id: 'b3x', q: 'DR', time: 'T#200ms', var: 'SPEICHER' }] },
     ],
   };
   const z = { START: 0, LINKS: 0, B1: 0, B2: 0, xINIT: 0 };

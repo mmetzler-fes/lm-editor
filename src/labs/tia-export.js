@@ -201,7 +201,7 @@ export function sclLines(st, { prefix = '' } = {}) {
   // 3. Aktionen sammeln (Variablen gelten wie in der Simulation für alle Ketten gemeinsam)
   const on = new Map();      // Variable → [Term]
   const stored = new Set();  // Variablen mit S/DS/SD
-  const resets = new Set();  // Variablen mit R
+  const resets = new Set();  // Variablen mit R/DR
   const timed = [];          // SD/SL: { kind, run, ton, v, T, k }
   const actCode = [];
   for (const k of cs) {
@@ -230,6 +230,7 @@ export function sclLines(st, { prefix = '' } = {}) {
           case 'S': stored.add(vn); actCode.push(`IF ${and(X, cond)} THEN ${stv} := TRUE; END_IF;   // ${info.s.name}: S ${vn}`); break;
           case 'DS': stored.add(vn); actCode.push(`IF ${and(X, `${et()} >= ${timeLit(T)}`, cond)} THEN ${stv} := TRUE; END_IF;   // ${info.s.name}: DS ${vn}`); break;
           case 'R': resets.add(vn); stored.add(vn); actCode.push(`IF ${and(X, cond)} THEN ${loc(`rs_${ident(vn)}`)} := TRUE; ${stv} := FALSE; END_IF;   // ${info.s.name}: R ${vn}`); break;
+          case 'DR': resets.add(vn); stored.add(vn); actCode.push(`IF ${and(X, `${et()} >= ${timeLit(T)}`, cond)} THEN ${loc(`rs_${ident(vn)}`)} := TRUE; ${stv} := FALSE; END_IF;   // ${info.s.name}: DR ${vn}`); break;
           case 'SD': case 'SL': {
             if (a.q === 'SD') stored.add(vn);
             const tr = { kind: a.q, run: uniq(`x${a.q}_${info.x}_${ident(vn)}`), ton: uniq(`ton${a.q}_${info.x}_${ident(vn)}`), v: vn, T, k };

@@ -3,13 +3,15 @@
 // Wie im Stift-Editor: Fährt die Maus über einen Baustein, erscheinen links daneben
 // ⠿ (ziehen = verschieben) und (+) (einfügen). Obere Hälfte des Bausteins: davor,
 // untere Hälfte: danach – eine Linie zeigt die Stelle, solange (+) unter der Maus ist.
-// Nur die Bausteine der obersten Ebene; in Kästen, Spalten und Tabellen bleibt die
-// Schreibmarke mit ➕ in der Leiste.
+// Bausteine der obersten Ebene, dazu die in Lösungen und Bereichen hoch/quer (sonst käme man
+// z. B. nicht vor einen Zeichenrahmen, der allein in einer Lösung steht); in Kästen, Spalten und
+// Tabellen bleibt die Schreibmarke mit ➕ in der Leiste.
 
 import { NodeSelection } from '../vendor/tiptap/tiptap.mjs';
 import { BlockSelection, toggleBlock, extendBlocks } from './pm-block-marks.js';
 
 const GUTTER_PX = 46; // Abstand der Leiste links vom Text
+const INNER = ['orientation', 'solution']; // Behälter, deren Bausteine eine eigene Leiste bekommen
 
 /**
  * Am Rand der Fläche `scroller` (scrollt, enthält die ProseMirror-Fläche von `pm`).
@@ -75,18 +77,14 @@ export function mountBlockGutter(scroller, pm, openMenu) {
 
   const blocks = () => {
     const out = [];
-    view.state.doc.forEach((node, pos) => {
+    const add = (node, pos) => {
       const dom = view.nodeDOM(pos);
       if (dom?.getBoundingClientRect) out.push({ pos, node, dom });
-      // Bereich hoch/quer: auch seine Bausteine (sie liegen dahinter in der Liste und gehen bei Gleichstand vor).
-      if (node.type.name === 'orientation') {
-        node.forEach((child, off) => {
-          const at = pos + 1 + off;
-          const cdom = view.nodeDOM(at);
-          if (cdom?.getBoundingClientRect) out.push({ pos: at, node: child, dom: cdom });
-        });
-      }
-    });
+      // Bereich hoch/quer und Lösung: auch ihre Bausteine (sie liegen dahinter in der Liste und gehen bei
+      // Gleichstand vor). Der Behälter selbst bleibt an seinem Rand erreichbar, die Lösung an „Lösung:“.
+      if (INNER.includes(node.type.name)) node.forEach((child, off) => add(child, pos + 1 + off));
+    };
+    view.state.doc.forEach(add);
     return out;
   };
   /** Baustein auf Höhe `y` (Bildschirm) – auch knapp daneben, z. B. im Abstand zwischen zweien. */
@@ -116,6 +114,9 @@ export function mountBlockGutter(scroller, pm, openMenu) {
     const y = (cy) => (cy - sr.top - layer.clientTop * k) / k + layer.scrollTop;
     const r = cur.dom.getBoundingClientRect();
     const left = x(contentLeft());
+    // In einer Lösung beginnt die Linie eingerückt: So ist zu sehen, dass das Neue in die Lösung kommt.
+    const $p = view.state.doc.resolve(cur.pos);
+    const from = $p.parent.type.name === 'solution' ? x(r.left) : left;
     const pr = (parseFloat(getComputedStyle(view.dom).paddingRight) || 0) * k;
     // Außen: ⠿ und (+) (42 px) plus 6 px Polsterung reichen genau bis an den Text – die Maus verliert sie nicht.
     bar.style.left = out ? `${left - 48}px` : `${Math.max(0, left - GUTTER_PX)}px`;
@@ -123,11 +124,10 @@ export function mountBlockGutter(scroller, pm, openMenu) {
     bar.hidden = false;
     plus.title = cur.before ? 'Davor einfügen' : 'Danach einfügen';
     moves.hidden = cur.node.type.name === 'paragraph';
-    const $p = view.state.doc.resolve(cur.pos);
     up.disabled = $p.index() === 0;
     down.disabled = $p.index() >= $p.parent.childCount - 1;
-    line.style.left = `${left}px`;
-    line.style.width = `${Math.max(40, x(view.dom.getBoundingClientRect().right - pr) - left)}px`;
+    line.style.left = `${from}px`;
+    line.style.width = `${Math.max(40, x(view.dom.getBoundingClientRect().right - pr) - from)}px`;
     line.style.top = `${y(cur.before ? r.top : r.bottom)}px`;
   };
   const hide = () => { bar.hidden = true; line.hidden = true; cur = null; };

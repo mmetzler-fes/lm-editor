@@ -343,7 +343,8 @@ function moveBlock(editor, dir) {
 
 /**
  * Lösung (Behälter mit Text): eigene Leiste beim Darüberfahren – nach oben/unten, verdoppeln, entfernen und
- * „danach weiterschreiben“ (ein leerer Absatz dahinter). „Lösung:“ antippen wählt sie als Ganzes
+ * „danach weiterschreiben“ (ein leerer Absatz dahinter). Beginnt bzw. endet sie mit einem Baustein ohne
+ * Schreibmarke (Zeichenrahmen, Bild …), legt „↵ Text oben/unten“ dort einen Absatz in der Lösung an. „Lösung:“ antippen wählt sie als Ganzes
  * (dann gehen auch Strg+X/C/V und Ziehen). Feedback: Hinter einer Lösung kam man schlecht weiter.
  */
 function solutionView({ node, getPos, editor }) {
@@ -366,7 +367,11 @@ function solutionView({ node, getPos, editor }) {
     let tr = state.tr;
     if (what === 'del') tr = tr.delete(pos, end);
     else if (what === 'dup') tr = tr.insert(end, cur.copy(cur.content)).setSelection(TextSelection.near(tr.doc.resolve(end + 1)));
-    else if (what === 'after') {
+    else if (what === 'first' || what === 'last') {
+      const at = what === 'first' ? pos + 1 : end - 1;
+      tr = tr.insert(at, state.schema.nodes.paragraph.create());
+      tr.setSelection(TextSelection.create(tr.doc, at + 1));
+    } else if (what === 'after') {
       const para = state.schema.nodes.paragraph.create();
       tr = tr.insert(end, para);
       tr.setSelection(TextSelection.create(tr.doc, end + 1));
@@ -381,7 +386,9 @@ function solutionView({ node, getPos, editor }) {
     editor.view.dispatch(tr.scrollIntoView());
     editor.view.focus();
   };
+  const buttons = {};
   for (const [what, label, title] of [['up', '↑', 'Lösung nach oben'], ['down', '↓', 'Lösung nach unten'], ['dup', '⧉', 'Lösung verdoppeln'],
+    ['first', '↵ Text oben', 'Text am Anfang der Lösung schreiben (neuer Absatz)'], ['last', '↵ Text unten', 'Text am Ende der Lösung schreiben (neuer Absatz)'],
     ['after', '↵ danach', 'Hinter der Lösung weiterschreiben (neuer Absatz)'], ['del', '✕', 'Lösung entfernen']]) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -390,7 +397,14 @@ function solutionView({ node, getPos, editor }) {
     b.addEventListener('mousedown', (e) => e.preventDefault());
     b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); act(what); });
     bar.appendChild(b);
+    buttons[what] = b;
   }
+  // Wo schon Text steht, reicht die Schreibmarke: Knöpfe nur neben Bausteinen (und in einer leeren Lösung nur oben).
+  const paint = (cur) => {
+    buttons.first.hidden = !!cur.firstChild?.isTextblock;
+    buttons.last.hidden = !cur.lastChild || cur.lastChild.isTextblock;
+  };
+  paint(node);
   dom.append(bar, contentDOM);
   // „Lösung:“ (oberhalb des Textes) wählt den ganzen Baustein.
   dom.addEventListener('mousedown', (e) => {
@@ -402,7 +416,7 @@ function solutionView({ node, getPos, editor }) {
   return {
     dom,
     contentDOM,
-    update: (next) => next.type === node.type,
+    update: (next) => { if (next.type !== node.type) return false; paint(next); return true; },
     stopEvent: (e) => !!e.target.closest?.('.ds-pm-cbar'),
     ignoreMutation: (m) => !contentDOM.contains(m.target) && m.type !== 'selection',
   };

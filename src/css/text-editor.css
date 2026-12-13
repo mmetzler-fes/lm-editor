@@ -194,6 +194,7 @@
 .ds-pm-surface .ds-pm-solution::before { cursor: pointer; }
 .ds-pm-surface .ds-pm-solution > .ds-pm-cbar { display: none; top: 0; left: 5.5em; }
 .ds-pm-surface .ds-pm-solution:hover > .ds-pm-cbar, .ds-pm-surface .ds-pm-solution.ProseMirror-selectednode > .ds-pm-cbar { display: flex; }
+.ds-pm-cbar button[hidden] { display: none; }
 .ds-pm-surface .ds-pm-solution.ProseMirror-selectednode { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; }
 /* Bild „neben dem Text“ (QR-Code eines Kurzlinks …): auch beim Bearbeiten neben den Absätzen danach. */
 .ds-pm-surface .ds-widget.ds-widget-float-left { float: left; clear: left; max-width: 50%; margin: 6px 0.4cm 6px 0; }

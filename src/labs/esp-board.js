@@ -33,14 +33,20 @@ function segPolys(x, y) {
   };
 }
 
+let boards = 0;
 /** Das ganze Bild als SVG-Text. */
 export function boardSvg() {
+  // Eigene Kennungen je Platine: Steht das Labor zweimal in der Seite und ist das erste ausgeblendet, zeichnet der
+  // Browser Muster und Filter mit gleicher Kennung gar nicht – Steckbrett und leuchtende LEDs verschwanden.
+  boards += 1;
+  const uid = `-${boards}`;
+  // Löcher des Steckbretts als gestrichelte Linien (ohne Muster, also ohne Kennung)
+  const holes = Array.from({ length: 18 }, (_, i) => `M219.2 ${(199.5 + i * 7).toFixed(1)}H404`).join('');
   const p = [];
-  p.push(`<svg xmlns="${NS}" viewBox="0 0 ${BOARD_W} ${BOARD_H}" class="esp-board-svg" role="img" aria-label="ESP32-Carrier-Board">`);
-  p.push(`<defs><filter id="espGlow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-    <filter id="espLcdInk" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="1.1" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-    <radialGradient id="espLcdLight" cx="50%" cy="50%" r="65%"><stop offset="0" stop-color="#bcd0ff" stop-opacity="0.55"/><stop offset="0.7" stop-color="#7f9cff" stop-opacity="0.2"/><stop offset="1" stop-color="#5a78ff" stop-opacity="0"/></radialGradient>
-    <pattern id="espHoles" width="7" height="7" patternUnits="userSpaceOnUse"><rect width="7" height="7" fill="#f4cf12"/><rect x="2.2" y="2.2" width="2.6" height="2.6" fill="#6b5a08"/></pattern></defs>`);
+  p.push(`<svg xmlns="${NS}" viewBox="0 0 ${BOARD_W} ${BOARD_H}" class="esp-board-svg" data-uid="${uid}" role="img" aria-label="ESP32-Carrier-Board">`);
+  p.push(`<defs><filter id="espGlow${uid}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="espLcdInk${uid}" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="1.1" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <radialGradient id="espLcdLight${uid}" cx="50%" cy="50%" r="65%"><stop offset="0" stop-color="#bcd0ff" stop-opacity="0.55"/><stop offset="0.7" stop-color="#7f9cff" stop-opacity="0.2"/><stop offset="1" stop-color="#5a78ff" stop-opacity="0"/></radialGradient></defs>`);
   // Platine
   p.push(`<rect x="1" y="1" width="${BOARD_W - 2}" height="${BOARD_H - 2}" rx="10" fill="#1c4d9c" stroke="#123a78" stroke-width="2"/>`);
   for (const [cx, cy] of [[12, 12], [BOARD_W - 12, 12], [12, BOARD_H - 12], [BOARD_W - 12, BOARD_H - 12]]) p.push(`<circle cx="${cx}" cy="${cy}" r="5.5" fill="#d9dde3" stroke="#9aa3ad"/>`);
@@ -82,7 +88,7 @@ export function boardSvg() {
   p.push(`<rect x="328" y="24" width="270" height="92" rx="3" fill="#1b1b1b"/>`);
   p.push(`<rect data-id="lcdScreen" x="${LCD.x - 4}" y="${LCD.y - 4}" width="${LCD.w + 8}" height="${LCD.h + 8}" rx="2" fill="#141c5a"/>`);
   // Lichtschein des Hintergrundlichts (Deckkraft = empfundene Helligkeit)
-  p.push(`<rect data-id="lcdHalo" x="${LCD.x - 4}" y="${LCD.y - 4}" width="${LCD.w + 8}" height="${LCD.h + 8}" rx="2" fill="url(#espLcdLight)" opacity="0" pointer-events="none"/>`);
+  p.push(`<rect data-id="lcdHalo" x="${LCD.x - 4}" y="${LCD.y - 4}" width="${LCD.w + 8}" height="${LCD.h + 8}" rx="2" fill="url(#espLcdLight${uid})" opacity="0" pointer-events="none"/>`);
   p.push(`<g data-id="lcdCells" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace">`);
   for (let r = 0; r < 2; r++) {
     for (let c = 0; c < 16; c++) {
@@ -96,7 +102,7 @@ export function boardSvg() {
   p.push(`<rect data-id="lcdCursor" x="0" y="0" width="${(CELL_W - 1.2).toFixed(2)}" height="3" fill="#eef2ff" opacity="0"/>`);
   p.push(`</g>`);
   // Steckbrett (noch nicht im Labor)
-  p.push(`<g><title>Steckbrett – im Labor noch nicht nutzbar</title><rect x="212" y="196" width="196" height="124" rx="4" fill="url(#espHoles)" stroke="#c9a800"/><rect x="214" y="252" width="192" height="10" fill="#f4cf12"/></g>`);
+  p.push(`<g><title>Steckbrett – im Labor noch nicht nutzbar</title><rect x="212" y="196" width="196" height="124" rx="4" fill="#f4cf12" stroke="#c9a800"/><path d="${holes}" stroke="#6b5a08" stroke-width="2.6" stroke-dasharray="2.6 4.4"/><rect x="214" y="252" width="192" height="10" fill="#f4cf12"/></g>`);
   p.push(`<rect x="206" y="182" width="208" height="8" rx="2" fill="#111"/><rect x="206" y="326" width="208" height="8" rx="2" fill="#111"/>`);
   // ESP32-Modul
   p.push(`<rect x="14" y="206" width="186" height="104" rx="4" fill="#161616" stroke="#000"/>`);
@@ -105,7 +111,7 @@ export function boardSvg() {
   p.push(t(150, 256, 'ESP32', { size: 10, anchor: 'middle', bold: true }), t(150, 268, 'PICO-D4', { size: 7, anchor: 'middle', fill: '#aab' }));
   for (let i = 0; i < 18; i++) p.push(`<rect x="${30 + i * 9.4}" y="208" width="5" height="5" fill="#c9a640"/><rect x="${30 + i * 9.4}" y="303" width="5" height="5" fill="#c9a640"/>`);
   for (const [pin, x] of [[12, 34], [2, 56]]) p.push(`<circle data-led="${pin}" cx="${x}" cy="236" r="5" fill="#5a2a2a" stroke="#2a0d0d"><title>LED an GPIO ${pin} (leuchtet bei HIGH)</title></circle>`, t(x, 252, `LED ${pin}`, { size: 6.5, anchor: 'middle' }));
-  p.push(`<circle cx="80" cy="236" r="3" fill="#ff3030" filter="url(#espGlow)"/>`);
+  p.push(`<circle cx="80" cy="236" r="3" fill="#ff3030" filter="url(#espGlow${uid})"/>`);
   p.push(t(80, 252, 'PWR', { size: 6.5, anchor: 'middle' }));
   p.push(t(20, 324, 'ESP32 Carrier Board V1.51', { size: 7.5 }), t(20, 334, 'AS-Elektronik GmbH', { size: 7 }));
   // DAC, Reset
@@ -177,25 +183,26 @@ export function lcdGlyph(code) {
 /** Zustand der Platine ins Bild übernehmen (snap: Bild der Simulation oder null = aus). */
 export function updateBoard(svg, snap, board, extra = {}) {
   const q = (sel) => svg.querySelector(sel);
+  const uid = svg.dataset?.uid || '';
   const leds = snap?.leds || {};
   const display = board.display === '7seg' ? '7seg' : 'led';
   // LED-Leiste
   svg.querySelectorAll('[data-part="leds"] [data-led]').forEach((el) => {
     const v = display === 'led' ? (leds[el.dataset.led] || 0) : 0;
     el.setAttribute('fill', v > 0.02 ? mix('#d8dccf', '#a8ff2a', Math.min(1, v * 1.2)) : '#d8dccf');
-    if (v > 0.3) el.setAttribute('filter', 'url(#espGlow)'); else el.removeAttribute('filter');
+    if (v > 0.3) el.setAttribute('filter', `url(#espGlow${uid})`); else el.removeAttribute('filter');
   });
   svg.querySelectorAll('[data-seg]').forEach((el) => {
     const v = display === '7seg' ? (leds[el.dataset.seg] || 0) : 0;
     el.setAttribute('fill', v > 0.02 ? mix('#4a4646', '#ff3a26', Math.min(1, v * 1.2)) : '#4a4646');
-    if (v > 0.3) el.setAttribute('filter', 'url(#espGlow)'); else el.removeAttribute('filter');
+    if (v > 0.3) el.setAttribute('filter', `url(#espGlow${uid})`); else el.removeAttribute('filter');
   });
   for (const pin of BOARD.boardLeds) {
     const lb = q(`circle[data-led="${pin}"]`);
     if (!lb) continue;
     const v = leds[pin] || 0;
     lb.setAttribute('fill', v > 0.02 ? mix('#5a2a2a', '#ff2a2a', v) : '#5a2a2a');
-    if (v > 0.3) lb.setAttribute('filter', 'url(#espGlow)'); else lb.removeAttribute('filter');
+    if (v > 0.3) lb.setAttribute('filter', `url(#espGlow${uid})`); else lb.removeAttribute('filter');
   }
   // Jumper
   const cap = (name) => q(`[data-cap="${name}"]`);
@@ -242,7 +249,7 @@ export function updateBoard(svg, snap, board, extra = {}) {
   // ohne Licht sind die Zeichen nur schwach zu erahnen
   const ink = mix('#1d2766', '#ffffff', seen);
   const cells = q('[data-id="lcdCells"]');
-  if (cells) { if (seen > 0.55) cells.setAttribute('filter', 'url(#espLcdInk)'); else cells.removeAttribute('filter'); }
+  if (cells) { if (seen > 0.55) cells.setAttribute('filter', `url(#espLcdInk${uid})`); else cells.removeAttribute('filter'); }
   const showText = lcd && lcd.ready && lcd.on;
   for (let i = 0; i < 32; i++) {
     const r = i >> 4; const c = i & 15;

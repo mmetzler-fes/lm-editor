@@ -200,6 +200,10 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .sps-io tr.sps-drop-after td { box-shadow: inset 0 -3px 0 #2563eb; }
 /* Bibliothek der Anlagen */
 .plant-lib-item { border-top: 1px solid var(--border, #e2e8f0); padding: 4px 0; display: flex; flex-direction: column; gap: 2px; }
+.sps-pop input.plant-dial-input { font-size: 30px; line-height: 1.2; height: auto; text-align: center; width: 100%; box-sizing: border-box; padding: 4px; letter-spacing: .15em; font-variant-numeric: tabular-nums; }
+.plant-dial-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.plant-dial-keys .lab-btn { min-height: 48px; font-size: 22px; justify-content: center; }
+.sps-pop:has(.plant-dial-keys) { width: 220px; }
 .sps-pop:has(.plant-lib) { width: 440px; max-height: 75vh; overflow: auto; }
 .plant-lib-folder { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 3px 0; border-top: 1px solid var(--border, #e2e8f0); border-radius: 4px; }
 .plant-lib-root { margin-top: 6px; }

@@ -82,6 +82,9 @@
 // Temperatursensor (Anzeige, wie der LM75 am Board): { type: 'temp', x, y, h: 5, in: 'rTemp', ambient: 22, finger: 34,
 //   min: 0, max: 50, label? } – liefert °C (0,1 genau). Im Lauf: gedrückt halten = Finger drauf (wird langsam
 //   wärmer), loslassen = kühlt auf ambient ab. Mit 🔌 Hardware zeigt er den Wert vom Board.
+// Zahlensteller (BCD-Steller, z. B. Werkstückträgernummer statt RFID-Chip): { type: 'dial', x, y, w?, h?, in: 'iWstNr',
+//   digits: 2 (1 … 4), value: 0, label? } – liefert die eingestellte Zahl (INT). Antippen oben/unten an der Ziffer: +1/−1,
+//   ⌨ öffnet die Zifferntasten. Bleibt wie ein echter Steller auch bei ⏹ Stopp und neuem ▶ Start stehen (world.dial).
 // LED-Leiste / 7-Segment (wie am Board, umschaltbar mit dem DIP-Schalter): { type: 'leds', x, y, byte: 'QB0',
 //   mode: 'bar'|'seg7', label? } – zeigt die Ausgänge Q0.0 … Q0.7 (Adressen aus der Zuordnungstabelle):
 //   als 8 LEDs (Q0.7 links … Q0.0 rechts) bzw. als Ziffer mit Segment a = Q0.0 … g = Q0.6, Punkt = Q0.7.
@@ -92,7 +95,7 @@
 
 import { IMG_FLANGING_TOOL } from './plant-images.js';
 
-export const PLANT_TYPES = ['button', 'lamp', 'conveyor', 'cylinder', 'object', 'sensor', 'creator', 'destroyer', 'gate', 'tank', 'lcd', 'poti', 'temp', 'leds'];
+export const PLANT_TYPES = ['button', 'lamp', 'conveyor', 'cylinder', 'object', 'sensor', 'creator', 'destroyer', 'gate', 'tank', 'lcd', 'poti', 'dial', 'temp', 'leds'];
 /** Vollausschlag eines Analogwerts (S7: 0 … 27648 = 0 … 100 %). */
 export const ANALOG_MAX = 27648;
 export const PLANT_MATERIALS = [['metal', 'Metall'], ['plastic', 'Kunststoff'], ['wood', 'Holz']];
@@ -156,6 +159,7 @@ export function plantSize(it) {
     case 'creator': return { w: num(it.object?.w, 1.5) + 0.6, h: 0.6 };
     case 'gate': return { w: num(it.w, 6), h: num(it.h, 3) };
     case 'poti': return { w: Math.max(2, num(it.w, 5)), h: 1.2 };
+    case 'dial': return { w: Math.max(1, num(it.w, dialDigits(it) * 1.1 + 1.1)), h: Math.max(0.8, num(it.h, 2.2)) };
     case 'temp': return { w: 2.2, h: Math.max(3, num(it.h, 5)) };
     case 'leds': return { w: 7.6, h: 4.2 };
     case 'lcd': { const [c, r] = lcdDims(it); return { w: r3(2 * LCD.frame + c * LCD.cw - LCD.gap), h: r3(2 * LCD.frame + r * LCD.ch - LCD.gap) }; }
@@ -727,6 +731,9 @@ function sensorInputs(plant, world) {
     } else if (it.type === 'poti') {
       const n = String(it.in ?? '').trim();
       if (n) inp[n] = potiValue(it, world);
+    } else if (it.type === 'dial') {
+      const n = String(it.in ?? '').trim();
+      if (n) inp[n] = dialValue(it, world?.dial);
     } else if (it.type === 'temp') {
       const n = String(it.in ?? '').trim();
       if (n) inp[n] = tempValue(it, world);
@@ -748,7 +755,7 @@ export function plantInputNames(plant) {
     if (it.type === 'cylinder') { for (const k of ['home', 'ext', 'press']) if (it[k]) names.add(String(it[k]).trim()); }
     if (it.type === 'gate') { if (it.isOpen) names.add(String(it.isOpen).trim()); if (it.isClosed) names.add(String(it.isClosed).trim()); }
     if (it.type === 'tank') { for (const k of ['empty', 'mid', 'full', 'temp', 'level']) if (it[k]) names.add(String(it[k]).trim()); }
-    if ((it.type === 'poti' || it.type === 'temp') && it.in) names.add(String(it.in).trim());
+    if ((it.type === 'poti' || it.type === 'dial' || it.type === 'temp') && it.in) names.add(String(it.in).trim());
   }
   for (const n of logicOutputs(plant)) names.add(n);
   return names;
@@ -843,7 +850,7 @@ export function plantAnalogNames(plant) {
   const names = new Set();
   for (const it of plant?.items || []) {
     if (it.type === 'tank' && it.level) names.add(String(it.level).trim());
-    if ((it.type === 'poti' || it.type === 'temp') && it.in) names.add(String(it.in).trim());
+    if ((it.type === 'poti' || it.type === 'dial' || it.type === 'temp') && it.in) names.add(String(it.in).trim());
   }
   return names;
 }
@@ -881,6 +888,21 @@ export function potiValue(it, world) {
 export function plantSetPoti(world, id, f, max = ANALOG_MAX) {
   if (!world) return;
   (world.poti ||= {})[id] = Math.max(0, Math.min(1, Number(f) || 0)) * max;
+}
+
+// ---------- Zahlensteller ----------
+/** Stellen eines Zahlenstellers: 1 … 4 (höchstens 9999, passt in INT). */
+export const dialDigits = (it) => Math.max(1, Math.min(4, Math.round(num(it?.digits, 2))));
+/** Eingestellte Zahl; dial: { id: Wert } aus der Bedienung, sonst der Startwert. */
+export function dialValue(it, dial) {
+  return Math.max(0, Math.min(10 ** dialDigits(it) - 1, Math.round(num(dial?.[it.id], num(it.value, 0)))));
+}
+/** Eine Ziffer weiterdrehen (k = 0: Einer): 9 → 0 ohne Übertrag wie am echten Steller. */
+export function dialTurn(it, dial, k, d) {
+  const v = dialValue(it, dial);
+  const p = 10 ** k;
+  const z = Math.floor(v / p) % 10;
+  return v + (((z + d + 10) % 10) - z) * p;
 }
 
 /**
@@ -1085,6 +1107,7 @@ export const PLANT_SIGNALS = {
   gate: [['open', 'out'], ['close', 'out'], ['isOpen', 'in'], ['isClosed', 'in'], ['bar', 'in']],
   tank: [['in1', 'out'], ['in2', 'out'], ['drain', 'out'], ['heat', 'out'], ['stir', 'out'], ['empty', 'in'], ['mid', 'in'], ['full', 'in'], ['temp', 'in'], ['level', 'in']],
   poti: [['in', 'in']],
+  dial: [['in', 'in']],
   temp: [['in', 'in']],
   leds: [], // Ausgänge über ihre Adressen (Q0.0 … Q0.7)
   lcd: [], // Namen stecken in den Platzhaltern der Zeilen (lcdNames)
@@ -1169,7 +1192,7 @@ const LAMP_COLOR = { yellow: '#facc15', red: '#ef4444', green: '#22c55e', blue: 
  * opts: world (Lauf) oder null (Stand), vars (Ausgänge), io (Zuordnungstabelle), pressed (Taster je io.id),
  * edit (Aufbauen: Auswahl), sel, print (ohne Raster, Schraffur und gestrichelte Endlagen).
  */
-export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {}, edit = false, sel = null, print = false, hw = null } = {}) {
+export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {}, edit = false, sel = null, print = false, hw = null, dial = world?.dial } = {}) {
   const fromHw = (n) => !!(n && hw && hw.has(String(n).trim())); // Wert kommt von der Hardware (🔌)
   /** Zahl vom Board (hw: Map Name → Wert) – sonst der Wert der Steuerung; auch im Stopp. undefined = keiner. */
   const hwNum = (n) => {
@@ -1192,7 +1215,7 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
   const txt = (x, y, s, size = 0.4, fill = '#334155', anchor = 'middle') => `<text x="${r3(x)}" y="${r3(y)}" font-size="${size}" ${FONT} fill="${fill}" text-anchor="${anchor}">${esc(s)}</text>`;
   const items = plantPlaced(p, world);
   // Zuerst Flächen und Geräte, dann Werkstücke, dann Sensoren (Strahl über allem)
-  const order = { destroyer: 0, creator: 1, gate: 1.5, tank: 1.8, object: 2, conveyor: 3, cylinder: 4, lamp: 5, lcd: 5, leds: 5, temp: 5, poti: 6, button: 6, sensor: 8 };
+  const order = { destroyer: 0, creator: 1, gate: 1.5, tank: 1.8, object: 2, conveyor: 3, cylinder: 4, lamp: 5, lcd: 5, leds: 5, temp: 5, poti: 6, dial: 6, button: 6, sensor: 8 };
   const rank = (it) => (it.type === 'object' && it.mount ? 4.5 : it.type === 'object' && it.deco ? -1 : it.type === 'conveyor' && it.dir ? -0.5 : order[it.type] ?? 5);
   const parts = []; // [Ebene, Reihenfolge, SVG]
   const clampNotes = []; // Zylinder, die gegen ihre Klemmung fahren sollen
@@ -1418,6 +1441,9 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
       case 'lcd':
         g += lcdSvg(it, env, x, y, w, hh, txt);
         break;
+      case 'dial':
+        g += dialSvg(it, dialValue(it, dial), x, y, w, hh, txt, print);
+        break;
       case 'poti': {
         // Wert: was die Steuerung sieht (mit 🔌 Hardware das echte Poti), sonst die eigene Stellung
         const n = String(it.in ?? '').trim();
@@ -1528,6 +1554,41 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
       + `${txt(x + 0.68, y + 0.48, 'Klemmung zu', 0.38, '#b91c1c', 'start')}</g>`;
   }
   return { w: W, h: H, defs, body: o };
+}
+
+/** Zahlensteller: je Ziffer ein Rad mit ▲ oben und ▼ unten (Trefferflächen: halbe Höhe), rechts ⌨. */
+function dialSvg(it, value, x, y, w, h, txt, print) {
+  const n = dialDigits(it);
+  const key = Math.min(1.1, w * 0.25); // Breite der Taste ⌨
+  const cw = (w - key - 0.1) / n;
+  const arrow = Math.min(0.5, h * 0.24);
+  const s = String(value).padStart(n, '0');
+  let g = `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.15" fill="#334155" stroke="#0f172a" stroke-width="0.05"/>`;
+  const tri = (cx, cy, up) => { const a = arrow * 0.36; return `<path d="M${r3(cx - a * 1.4)} ${r3(cy + (up ? a : -a))}h${r3(a * 2.8)}l${r3(-a * 1.4)} ${r3(up ? -2 * a : 2 * a)}z" fill="#e2e8f0"/>`; };
+  for (let i = 0; i < n; i++) {
+    const cx0 = x + 0.1 + i * cw;
+    const cw1 = cw - 0.1;
+    const mid = cx0 + cw1 / 2;
+    const fs = Math.min((h - 2 * arrow) * 0.95, cw1 * 1.35);
+    g += `<rect x="${r3(cx0)}" y="${r3(y + arrow)}" width="${r3(cw1)}" height="${r3(h - 2 * arrow)}" rx="0.08" fill="#f8fafc"/>`;
+    g += tri(mid, y + arrow / 2, true) + tri(mid, y + h - arrow / 2, false);
+    g += txt(mid, y + h / 2 + fs * 0.36, s[i], r3(fs), '#0f172a');
+    if (!print) {
+      for (const [d, yy, t] of [[1, y, 'größer'], [-1, y + h / 2, 'kleiner']]) {
+        g += `<rect data-pdial="${esc(it.id)}" data-k="${n - 1 - i}" data-d="${d}" x="${r3(cx0 - 0.05)}" y="${r3(yy)}" width="${r3(cw)}" height="${r3(h / 2)}" fill="transparent" style="cursor:pointer;touch-action:manipulation"><title>Ziffer ${t}</title></rect>`;
+      }
+    }
+  }
+  // Taste ⌨: Ziffernblock (gezeichnet, damit es überall gleich aussieht)
+  const kx = x + w - key;
+  const b = key * 0.17;
+  let pad = '';
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) pad += `<rect x="${r3(kx + key / 2 - b * 2.3 + c * b * 1.7)}" y="${r3(y + h / 2 - b * 2.3 + r * b * 1.7)}" width="${r3(b * 1.2)}" height="${r3(b * 1.2)}" rx="0.03" fill="#93c5fd"/>`;
+  if (!print) pad += `<rect data-pdial="${esc(it.id)}" data-key="1" x="${r3(kx)}" y="${r3(y)}" width="${r3(key)}" height="${r3(h)}" fill="transparent" style="cursor:pointer;touch-action:manipulation"><title>Nummer eingeben</title></rect>`;
+  g += pad;
+  const name = it.label ?? it.in;
+  if (name) g += txt(x + w / 2, y - 0.15, name, 0.34);
+  return g;
 }
 
 /** LED-Leiste (8 LEDs, Q0.7 links) bzw. 7-Segment-Ziffer (a = Bit 0 … g = Bit 6, Punkt = Bit 7) mit DIP-Schalter. */

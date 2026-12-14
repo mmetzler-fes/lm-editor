@@ -7,7 +7,7 @@
 import { folderOptions } from './plant-library.js';
 import { hmiVarsOf, hmiAddVars } from './hmi-core.js';
 import { mountPlantLibrary, plantStore, builtinEntries, pickPlcFiles, plcEntry, readAs, loadImg, toPng } from './plant-library-ui.js';
-import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize, lcdDims, lcdNames, plantSetPoti, potiMax, ANALOG_MAX, plantHoldTemp } from './plant-core.js';
+import { dialDigits, dialValue, dialTurn, PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize, lcdDims, lcdNames, plantSetPoti, potiMax, ANALOG_MAX, plantHoldTemp } from './plant-core.js';
 import { spsWalk, spsIsStep, spsInsertIo, spsNextAddr } from './lab-core.js';
 import { h, field, svgPoint, zoomScrollOffset } from './labs.js';
 
@@ -23,6 +23,7 @@ const PALETTE = [
   ['gate', '⇤ Tor', 'Schiebetor mit Motor (auf/zu), Endlagen und Druckleiste'],
   ['tank', '🛢 Behälter', 'Behälter mit Zuläufen, Ablass, Heizung, Rührwerk, Füllstandsmeldern und Füllstand als Analogwert'],
   ['poti', '🎚 Poti', 'Poti / Schieberegler: Analogwert 0 … 27648 (wie %IW4) – im Lauf ziehen; mit 🔌 Hardware das echte Poti am Board'],
+  ['dial', '🔢 Zahlensteller', 'Zahl einstellen wie am BCD-Steller, z. B. die Nummer des Werkstückträgers (statt RFID-Chip): Ziffer oben/unten antippen oder ⌨'],
   ['temp', '🌡 Temperatur', 'Temperatursensor (Anzeige, wie der LM75 am Board): im Lauf gedrückt halten = Finger drauf; mit 🔌 Hardware der echte Wert'],
   ['leds', '▮ LEDs / 7-Seg', '8 LEDs Q0.0 … Q0.7 wie am Board – mit dem DIP-Schalter als 7-Segment-Ziffer (a = Q0.0 … g = Q0.6, Punkt = Q0.7)'],
   ['lcd', '📟 LCD', 'LC-Display 16 × 2 wie am ESP32-Board: Text mit Werten aus der Steuerung, z. B. Besucher: {iAnzahl}'],
@@ -71,6 +72,7 @@ const NEW = {
   destroyer: () => ({ w: 2, h: 2 }),
   tank: () => ({ w: 11, h: 14, in1: '', in2: '', drain: '', heat: '', stir: '', empty: '', mid: '', full: '', temp: '', level: '', levelMax: 27648, rate: 0.05, drainRate: 0.1 }),
   poti: () => ({ w: 5, in: '', value: 0 }),
+  dial: () => ({ in: '', digits: 2, value: 1 }),
   temp: () => ({ in: '', ambient: 22, h: 5 }),
   leds: () => ({ byte: 'QB0', mode: 'bar' }),
   lcd: () => ({ cols: 16, rows: 2, lines: ['Hallo!', ''], color: 'green' }),
@@ -90,6 +92,8 @@ export function mountPlant(host, ctx) {
   const operateOnly = () => !!(placeholder?.parentNode || host).closest?.('.ink-overlay');
   const canEdit = () => !ctx.running() && (teacher || !plant()?.locked) && !operateOnly();
   let world = null;
+  // Zahlensteller: eingestellte Werte – bleiben über ⏹/▶ stehen (nur auf diesem Gerät, nicht im Dokument)
+  const dial = {};
   let vars = {};
   let sel = null;       // gewähltes Element (id) – oder mehrere (Array) bei Strg-Klick bzw. Gruppe
   const selList = () => (Array.isArray(sel) ? sel : sel ? [sel] : []);
@@ -109,7 +113,7 @@ export function mountPlant(host, ctx) {
 
   // ---------- Zeichnen (plantSvg in plant-core.js – dasselbe Bild wie im Druck) ----------
   function svg() {
-    return plantSvg(plant(), { world, vars, io: getSt().io || [], pressed, edit: canEdit(), sel, cls: true, hw: ctx.hwInputs?.() || null });
+    return plantSvg(plant(), { world, vars, io: getSt().io || [], pressed, edit: canEdit(), sel, cls: true, dial, hw: ctx.hwInputs?.() || null });
   }
 
   // ---------- Zoom (nur Ansicht: nicht im Dokument, nicht im Druck) ----------
@@ -472,6 +476,21 @@ export function mountPlant(host, ctx) {
     ...(all ? [h('option', { value: '', selected: !value }, all)] : []),
     ...PLANT_MATERIALS.map(([k, l]) => h('option', { value: k, selected: value === k }, l)));
 
+  /** Nummer eintippen: große Zifferntasten (Stift, Finger, Maus) und ein Feld für die Tastatur. */
+  function popDial(e, it) {
+    const n = dialDigits(it);
+    let fresh = true; // die erste Ziffer ersetzt die alte Zahl
+    const inp = h('input', { type: 'text', inputmode: 'none', autocomplete: 'off', maxlength: String(n), value: String(dialValue(it, dial)), class: 'plant-dial-input', 'aria-label': it.label || it.in || 'Nummer' });
+    const ok = () => { const v = parseInt(inp.value, 10); if (Number.isFinite(v)) dial[it.id] = dialValue({ ...it, value: v }); closePop(); render(); };
+    const key = (c) => { inp.value = c === '⌫' ? (fresh ? '' : inp.value.slice(0, -1)) : ((fresh ? '' : inp.value) + c).slice(0, n); fresh = false; };
+    inp.addEventListener('input', () => { inp.value = inp.value.replace(/\D/g, '').slice(0, n); fresh = false; });
+    inp.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') ok(); });
+    openPop(e, it.label || it.in || 'Nummer', inp, h('div', { class: 'plant-dial-keys' },
+      ...['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0'].map((c) => h('button', { type: 'button', class: 'lab-btn', title: c === '⌫' ? 'Ziffer löschen' : c, onclick: () => key(c) }, c)),
+      h('button', { type: 'button', class: 'lab-btn lab-btn-primary', onclick: ok }, 'OK')));
+    inp.select();
+  }
+
   /**
    * Bild-Zeile: wählen, Weiß durchsichtig, Seitenverhältnis, entfernen. key: 'img' bzw. 'plateImg';
    * fit(ratio): Kasten an das Bild anpassen (Höhe/Breite).
@@ -619,6 +638,14 @@ export function mountPlant(host, ctx) {
           row('Anzeige', h('select', { onchange: (ev) => set(it, 'mode')(ev.target.value) }, h('option', { value: 'bar', selected: it.mode !== 'seg7' }, '8 LEDs'), h('option', { value: 'seg7', selected: it.mode === 'seg7' }, '7-Segment-Ziffer'))),
           row('Beschriftung', field(it.label ?? '', set(it, 'label'), { size: 12 })),
           h('div', { class: 'lab-hint', text: 'Wie am Board: 8 LEDs (Q0.7 links … Q0.0 rechts) oder – DIP-Schalter, auch im Lauf antippen – eine Ziffer mit a = Q0.0, b = Q0.1 … g = Q0.6, Punkt = Q0.7. Die Ausgänge brauchen diese Adressen in der Zuordnungstabelle.' }));
+        break;
+      case 'dial':
+        rows.push(row('Eingang', pick(it.in, ['in'], set(it, 'in'))),
+          row('Stellen', h('select', { onchange: (ev) => { it.digits = Number(ev.target.value); delete it.w; changed(); } }, ...[1, 2, 3, 4].map((k) => h('option', { value: String(k), selected: dialDigits(it) === k }, `${k} (0 … ${10 ** k - 1})`)))),
+          row('Start', numF(it.value ?? 0, (v) => { delete dial[it.id]; set(it, 'value')(dialValue({ ...it, value: v })); })),
+          row('Größe', numF(plantSize(it).w, set(it, 'w')), ' × ', numF(plantSize(it).h, set(it, 'h'))),
+          row('Beschriftung', field(it.label ?? '', set(it, 'label'), { size: 14, placeholder: it.in || '' })),
+          h('div', { class: 'lab-hint', text: 'Liefert die eingestellte Zahl (Datentyp INT, z. B. %IW20 oder %MW32) – etwa die Nummer des Werkstückträgers, die in der echten Anlage der RFID-Leser liest. Bedienen: Ziffer oben antippen = größer, unten = kleiner, Tastenfeld rechts = Nummer eintippen. Die Zahl bleibt bei ⏹ Stopp stehen.' }));
         break;
       case 'poti':
         rows.push(row('Eingang', pick(it.in, ['in'], set(it, 'in'))),
@@ -960,6 +987,17 @@ export function mountPlant(host, ctx) {
       window.addEventListener('pointercancel', up);
       return;
     }
+    // Zahlensteller: Ziffer oben/unten antippen bzw. Zifferntasten – auch bei stehender Steuerung
+    const dl = !canEdit() && e.button !== 2 ? e.target.closest?.('[data-pdial]') : null;
+    if (dl) {
+      const it = (plant().items || []).find((x) => x.id === dl.dataset.pdial);
+      if (!it) return;
+      e.preventDefault();
+      if (dl.dataset.key) { popDial(e, it); return; }
+      dial[it.id] = dialTurn(it, dial, Number(dl.dataset.k), Number(dl.dataset.d));
+      render();
+      return;
+    }
     // Poti: im Lauf ziehen – mit 🔌 Hardware zeigt es nur das echte Poti
     const pot = !canEdit() && e.button !== 2 ? e.target.closest?.('[data-ppoti]') : null;
     if (pot) {
@@ -1087,5 +1125,7 @@ export function mountPlant(host, ctx) {
   stage.addEventListener('pointerup', end);
   stage.addEventListener('pointercancel', () => { if (drag?.moved) changed(); drag = null; });
 
-  return { render, fullButton, operateOnly };
+  /** Neue Anlage beim Start: übernimmt die Stellung der Zahlensteller. */
+  const attach = (w) => { if (w) w.dial = dial; return w; };
+  return { render, fullButton, operateOnly, attach };
 }

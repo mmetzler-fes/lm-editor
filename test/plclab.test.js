@@ -257,3 +257,15 @@ test('PLC-Lab: ganze Zeichnung als Gruppe – nur die gekennzeichnete Untergrupp
   const r2 = plclabToSps(model([calc('IM.klemmung', '0', 'IM.auf')]));
   assert.ok(!r2.plant.items.some((x) => x.clamp));
 });
+
+test('PLC-Lab: Digital-Anzeige mit Stellrädern → Zahlensteller (INT), ohne Stellräder nur Anzeige', () => {
+  const dig = (name, wheel) => obj(24, 'Digital-Anzeige', 400, 40, 120, 80, { BcdGaugeOperandStr: `Advanced.${name}`, IsBcdGaugeWithPushWheelSwitch: wheel, CharacterCountBcdGauge: 4 });
+  const syms = [...symbols, { device: 'Advanced', name: 'Identnr', area: 'M', byte: 32, bit: 0, bits: 16, type: 'Int16', comment: 'Identnummer des WST' }];
+  const r = plclabToSps({ symbols: syms, objects: [dig('Identnr', true), dig('Anzeige', false)] });
+  const dials = r.plant.items.filter((x) => x.type === 'dial');
+  assert.deepEqual(dials.map((x) => [x.in, x.digits]), [['Identnr', 4]]);
+  const row = r.io.find((x) => x.name === 'Identnr');
+  assert.deepEqual([row.kind, row.type, row.addr], ['in', 'INT', '%MW32']);
+  assert.equal(r.io.find((x) => x.name === 'Anzeige').kind, 'out');
+  assert.ok(r.notes.some((x) => /Digital-Anzeige/.test(x)));
+});

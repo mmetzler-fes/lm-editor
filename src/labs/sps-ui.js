@@ -39,7 +39,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   // Rastende Eingänge mit start: true sind zu Beginn betätigt (z. B. Endlage „eingefahren“ ohne Anlage).
   for (const x of st.io || []) if (x.kind === 'in' && x.contact === 'latch' && x.start) pressed[x.id] = true;
   const hmiIm = hmiInternals(() => st); // Testtaster am HMI → Merker der Anlage
-  const newWorld = () => (st.plant ? hmiIm.apply(plantInit(st.plant)) : null);
+  const newWorld = () => (st.plant ? plant.attach(hmiIm.apply(plantInit(st.plant))) : null);
   let selStep = null;
   let listOpen = false; // Liste der Schritte unter der Grafik: zugeklappt
   // Lineare Nummerierung (S_1, S_2, …), solange alle Schritte so heißen – nach jeder Änderung.

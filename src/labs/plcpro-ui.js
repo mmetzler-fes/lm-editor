@@ -42,7 +42,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   const hmiPress = {};   // HMI-Variable → gedrückt/eingeschaltet
   const hmiValue = {};   // HMI-Variable → eingegebene Zahl
   const hmiIm = hmiInternals(() => st); // Testtaster am HMI → Merker der Anlage
-  const newWorld = () => (st.plant ? hmiIm.apply(plantInit(st.plant)) : null);
+  const newWorld = () => (st.plant ? plant.attach(hmiIm.apply(plantInit(st.plant))) : null);
   for (const x of st.io || []) if (x.kind === 'in' && x.contact === 'latch' && x.start) pressed[x.id] = true;
   // HMI der ersten Fassung (Spalte HMI im Datenbaustein) → HMI-Bild
   const upgradeHmi = () => { const db = plcHmiDb(st); if (!st.hmi && db && plcVars(db, 'static').some((v) => v.hmi)) st.hmi = hmiFromDb(db); };

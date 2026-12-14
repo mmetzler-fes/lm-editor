@@ -438,3 +438,22 @@ test('Zylinder mit Klemmung: fährt nur, solange sie gelöst ist; Anzeige „Kle
   run({ MB5: true }, 0.1); // schon oben: kein Hinweis
   assert.equal(w.clamped.z, false);
 });
+
+test('Zahlensteller: Ziffern drehen ohne Übertrag, liefert INT, bleibt über einen Neustart stehen', async () => {
+  const { plantInit, plantInputs, plantInputNames, plantAnalogNames, plantSvg, plantSymbols, dialTurn, dialValue } = await import('../src/labs/plant-core.js');
+  const it = { id: 'z', type: 'dial', x: 1, y: 1, in: 'iWstNr', digits: 2, value: 19 };
+  const p = { w: 10, h: 5, items: [it] };
+  assert.equal(plantInputs(p, plantInit(p)).iWstNr, 19);
+  assert.ok(plantInputNames(p).has('iWstNr') && plantAnalogNames(p).has('iWstNr'));
+  assert.equal(plantSymbols(p).get('iWstNr').kind, 'in');
+  const dial = {};
+  assert.equal(dialTurn(it, dial, 0, 1), 10); // 9 → 0, Zehner bleibt
+  assert.equal(dialTurn(it, dial, 1, 1), 29);
+  assert.equal(dialTurn(it, { z: 5 }, 1, -1), 95);
+  assert.equal(dialValue(it, { z: 12345 }), 99);
+  dial.z = 42;
+  for (let k = 0; k < 2; k++) { const w = plantInit(p); w.dial = dial; assert.equal(plantInputs(p, w).iWstNr, 42); }
+  assert.match(plantSvg(p, { dial }), />4<[\s\S]*>2</);
+  assert.equal((plantSvg(p, {}).match(/data-pdial/g) || []).length, 5); // 2 × ▲▼ und Tastenfeld
+  assert.doesNotMatch(plantSvg(p, { print: true }), /data-pdial/);
+});

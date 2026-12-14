@@ -171,6 +171,7 @@ export function plclabToSps(model, opts = {}) {
   const bySym = new Map(); // "Gerät.Name" und "Name" → Symbol
   for (const s of model.symbols) { bySym.set(`${s.device}.${s.name}`, s); if (!bySym.has(s.name)) bySym.set(s.name, s); }
   const used = new Map(); // Name → { kind, sym } (Zuordnungstabelle)
+  const words = new Set(); // Signale mit Zahl (Zahlensteller): Datentyp INT
   const internals = new Map(); // Merker der Anlage: Name → Kommentar
   const clocks = new Map(); // Taktmerker: Name → Hz
   const isConst = (s) => /^-?[\d.,]+$/.test(s);
@@ -696,7 +697,16 @@ export function plclabToSps(model, opts = {}) {
       case 15: skip('Schieberegler'); break;
       case 20: skip('Rohrleitung'); break;
       case 21: skip('Flüssigkeit (Behälter: im SPS-Labor als 🛢 Behälter neu anlegen)'); break;
-      case 24: skip('Digital-Anzeige'); break;
+      case 24: { // Digital-Anzeige: mit Stellrädern → Zahlensteller, sonst reine Anzeige
+        if (!o.IsBcdGaugeWithPushWheelSwitch) { skip('Digital-Anzeige'); break; }
+        const name = sym(o.BcdGaugeOperandStr, 'in');
+        if (!name) { skip('Zahlensteller ohne Signal'); break; }
+        const n = Number(o.CharacterCountBcdGauge) || 2;
+        if (n > 4) notes.push(`Zahlensteller ${name}: höchstens 4 Stellen (in PLC-Lab ${n})`);
+        words.add(name);
+        items.push({ id: id('zs'), type: 'dial', ...u, in: name, digits: Math.min(4, n), value: 0, label: '', z });
+        break;
+      }
       case 25: skip('Mehrfachschalter'); break;
       default: skip(`Objekttyp ${t}`);
     }
@@ -720,7 +730,7 @@ export function plclabToSps(model, opts = {}) {
     const kind = nameKind(name, u);
     io.push({
       id: `io${++k}`, kind, name, desc: u.sym?.comment || '', addr: u.sym ? addrOf(u.sym) : '',
-      ...(kind === 'in' ? { contact: u.contact || 'NO' } : {}),
+      ...(kind === 'in' ? { contact: u.contact || 'NO' } : {}), ...(words.has(name) ? { type: 'INT' } : {}),
     });
   }
   // Symbole der Tabelle, die keine Anlage braucht (z. B. Schrittanzeige), mitnehmen

@@ -86,25 +86,25 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   // Vollbild: oben Kette und Anlage, unten Statuszeile und Tabelle (scrollt); die waagrechte Trennlinie lässt
   // sich ziehen – st.vsplit = Anteil oben (gespeichert, Doppelklick = Standard). Wie im SPS-Labor Pro.
   const VSPLIT0 = 0.62;
-  // Kette | Anlage: im Vollbild senkrechte Trennlinie zum Ziehen – st.hsplit = Anteil der Kette (gespeichert, Doppelklick = Standard).
+  // Kette | Anlage: senkrechte Trennlinie zum Ziehen, wo beide nebeneinander stehen (Vollbild, Blatt quer, Dialog) – st.hsplit = Anteil der Kette (gespeichert, Doppelklick = Standard).
   const HSPLIT0 = 0.34;
   const hsplit = h('div', { class: 'pro-split sps-hsplit', role: 'separator', 'aria-orientation': 'vertical', title: 'Ziehen: Kette und Anlage breiter/schmaler – Doppelklick: Standard' });
-  // Anlage | HMI (nur mit HMI-Bild): im Vollbild ebenso ziehbar – st.hmiSplit = Anteil des HMI an der Breite.
-  const HMISPLIT0 = 0.24;
+  // Anlage | HMI (nur mit HMI-Bild): ebenso ziehbar – st.hmiSplit = Anteil des HMI an der Breite (ohne: Vorgabe aus labs.css).
   const hmiHost = h('div', { class: 'pro-hmi' });
   const hmiSplit = h('div', { class: 'pro-split sps-hsplit', role: 'separator', 'aria-orientation': 'vertical', title: 'Ziehen: Anlage und HMI breiter/schmaler – Doppelklick: Standard' });
   const applyHmi = (f = st.hmiSplit) => {
     hmiHost.style.display = st.hmi ? '' : 'none';
     hmiSplit.style.display = st.hmi ? '' : 'none';
-    hmiHost.style.flexBasis = isFull() ? `${Math.round(Math.min(0.5, Math.max(0.12, Number(f) || HMISPLIT0)) * 1000) / 10}%` : '';
+    mainBox.classList.toggle('sps-has-hmi', !!st.hmi);
+    if (Number(f)) mainBox.style.setProperty('--sps-hmi', `${Math.round(Math.min(0.6, Math.max(0.12, Number(f))) * 1000) / 10}%`);
+    else mainBox.style.removeProperty('--sps-hmi');
   };
   const mainBox = h('div', { class: 'sps-main' }, chainPane, hsplit, plantHost, hmiSplit, hmiHost);
   const applyHsplit = (f = st.hsplit) => {
-    const k = Math.min(0.8, Math.max(0.15, Number(f) || HSPLIT0));
-    chainPane.style.flexBasis = isFull() ? `${Math.round(k * 1000) / 10}%` : '';
+    mainBox.classList.toggle('sps-chain-set', !!Number(f));
+    mainBox.style.setProperty('--sps-chain', `${Math.round(Math.min(0.8, Math.max(0.15, Number(f) || HSPLIT0)) * 1000) / 10}%`);
   };
   hsplit.addEventListener('pointerdown', (e) => {
-    if (!isFull()) return;
     e.preventDefault();
     // Ohne setPointerCapture: Blieb der Finger am iPad daran hängen, landete jedes weitere Antippen hier –
     // Knöpfe (Zoom, ✕ Vollbild) reagierten nicht mehr, nur hartes Beenden half (Feedback 2026-12-08).
@@ -139,17 +139,16 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   });
   hsplit.addEventListener('dblclick', () => { delete st.hsplit; applyHsplit(); onChange(canon()); });
   hmiSplit.addEventListener('pointerdown', (e) => {
-    if (!isFull()) return;
     e.preventDefault();
     const id = e.pointerId; // wie oben: ohne setPointerCapture
     let ended = false;
     hmiSplit.classList.add('pro-split-drag');
-    let f = st.hmiSplit ?? HMISPLIT0;
+    let f = st.hmiSplit;
     const move = (ev) => {
       if (ev.pointerId !== id) return;
       const r = mainBox.getBoundingClientRect();
       if (!r.width) return;
-      f = Math.round(Math.min(0.5, Math.max(0.12, (r.right - ev.clientX) / r.width)) * 1000) / 1000;
+      f = Math.round(Math.min(0.6, Math.max(0.12, (r.right - ev.clientX) / r.width)) * 1000) / 1000;
       applyHmi(f);
     };
     const up = (ev) => {
@@ -158,7 +157,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       for (const t of ['pointermove', 'pointerup', 'pointercancel', 'pointerdown']) window.removeEventListener(t, t === 'pointermove' ? move : up, true);
       window.removeEventListener('blur', up);
       hmiSplit.classList.remove('pro-split-drag');
-      st.hmiSplit = f;
+      if (f) st.hmiSplit = f;
       onChange(canon());
     };
     window.addEventListener('pointermove', move, true);

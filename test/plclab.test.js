@@ -232,3 +232,28 @@ test('PLC-Lab → SPS-Labor: Baugruppe am Gelenk fährt mit, Rechenobjekte als L
   assert.deepEqual([btn.look, btn.in, btn.contact, btn.label], ['win', 'jog', 'latch', 'Jog']);
   assert.equal(r.plant.order, 'list');
 });
+
+test('PLC-Lab: ganze Zeichnung als Gruppe – nur die gekennzeichnete Untergruppe ist starr; Klemmung hält die senkrechte Achse', () => {
+  const sy = (device, n, area, byte, bit) => ({ device, name: n, area, byte, bit, bits: 1, type: 'Boolean', comment: '' });
+  const g = (k, extra = {}) => ({ 'SpsVisuObjData.ObjectGuid': guid(k), BodyTypeOfObject: { value__: 2 }, IsPhysicObject: true, ...extra });
+  const fixed = { BodyTypeOfObject: { value__: 0 } };
+  const list = (...ks) => ({ _items: ks.map(guid), _size: ks.length });
+  const prism = { ...obj(9, undefined, undefined, undefined, undefined, undefined), 'PrismaticJoints.LengthPrismaticJoint': 100, 'PrismaticJoints.StartPointPrismaticJoint': { _x: 50, _y: 50 }, 'PrismaticJoints.EndPointPrismaticJoint': { _x: 50, _y: 150 },
+    'PrismaticJoints.MoveToMaximumOperandStr': 'IM.ab', 'PrismaticJoints.MoveToMinimumOperandStr': 'IM.auf', 'SpsVisuPrismaticJointSpecific.JointMembersGuids': list(1, 2) };
+  const calc = (i1, i2, out) => obj(23, 'Calculator-Objekt', 500, 0, 60, 15, { 'Calculate.SelectedCalculateType': { value__: 101 }, 'Calculate.Input1OperandStr': i1, 'Calculate.Input2OperandStr': i2, 'Calculate.Input3OperandStr': '0', 'Calculate.Input4OperandStr': '0', 'Calculate.OutputOperandStr': out, 'Calculate.CalculateObjIsActive': true });
+  const group = { ...obj(5, undefined, undefined, undefined, undefined, undefined), IsPhysicGroup: false, 'groupSpecific.GroupSpecificData': { GroupMembersGuids: list(1, 2, 3, 4, 5) },
+    'groupSpecific.SubGroupsSpecificDatas': { _items: [{ GroupWasPhysicsGroupWhenBecomeSubGroup: true, GroupMembersGuids: list(2, 3, 4) }], _size: 1 } };
+  const model = (extra = []) => ({
+    symbols: [sy('Advanced', 'MB5', 'Q', 0, 4), sy('Advanced', 'MB6', 'Q', 0, 5), sy('Advanced', 'MB7', 'Q', 0, 6), ...['auf', 'ab', 'klemmung'].map((n, k) => sy('IM', n, 'M', 0, k))],
+    objects: [obj(1, 'Ständer', 40, 0, 20, 200, g(1, fixed)), obj(1, 'Schlitten', 60, 40, 40, 20, g(2, { MasterOfPhysicsGroup: true })), obj(1, 'Motor', 70, 20, 20, 20, g(3)), obj(1, 'Bohrer', 78, 60, 4, 30, g(4)),
+      obj(1, 'Tisch', 0, 200, 200, 10, g(5, fixed)), prism, group, calc('Advanced.MB5', '0', 'IM.auf'), calc('Advanced.MB6', '0', 'IM.ab'), calc('Advanced.MB7', '0', 'IM.klemmung'), ...extra],
+  });
+  const r = plclabToSps(model());
+  const cyl = r.plant.items.find((x) => x.type === 'cylinder');
+  assert.deepEqual([cyl.look, cyl.dir, cyl.out, cyl.ret, cyl.clamp], ['hidden', 'down', 'ab', 'auf', 'klemmung']);
+  assert.equal(r.plant.items.filter((x) => x.mount === cyl.id).length, 3, 'Schlitten, Motor und Bohrer fahren mit – Ständer und Tisch nicht');
+  assert.match(r.notes.join(' '), /Klemmung „klemmung“/);
+  // Liest die Logik das Signal schon, bleibt es dabei
+  const r2 = plclabToSps(model([calc('IM.klemmung', '0', 'IM.auf')]));
+  assert.ok(!r2.plant.items.some((x) => x.clamp));
+});

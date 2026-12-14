@@ -233,13 +233,18 @@ export function plclabToSps(model, opts = {}) {
     const m = members(j, T(j) === 10 ? 'SpsVisuSolidJointSpecific.JointMembersGuids' : 'SpsVisuWeldJointSpecific.JointMembersGuids');
     for (let k = 1; k < m.length; k++) unite(m[0], m[k]);
   }
-  const groupMembers = (g) => [g['groupSpecific.GroupSpecificData'], ...nrbfList(g['groupSpecific.SubGroupsSpecificDatas'])]
-    .flatMap((d) => nrbfList(d?.GroupMembersGuids)).map((x) => byGuid.get(guidKey(x))).filter((o) => o && T(o) !== 5);
+  const membersOf = (d) => nrbfList(d?.GroupMembersGuids).map((x) => byGuid.get(guidKey(x))).filter((o) => o && T(o) !== 5);
   // Physik-Gruppe: Kennzeichen der Gruppe oder ein Mitglied ist „Master der Physik-Gruppe“
   for (const g of objs.filter((o) => T(o) === 5)) {
-    const m = groupMembers(g);
-    if (!g.IsPhysicGroup && !m.some((o) => o.MasterOfPhysicsGroup)) continue;
-    for (let k = 1; k < m.length; k++) unite(m[0], m[k]);
+    const subs = nrbfList(g['groupSpecific.SubGroupsSpecificDatas']);
+    // Ist eine Untergruppe als Physik-Gruppe gekennzeichnet, gilt nur sie: Die Gruppe darum kann die ganze Zeichnung
+    // umfassen (52-CPM_Drilling_MES) – sie als ein starres Teil zu lesen, nähme den Achsen die Beweglichkeit.
+    const phys = g.IsPhysicGroup ? [] : subs.filter((d) => d?.GroupWasPhysicsGroupWhenBecomeSubGroup);
+    const sets = phys.length ? phys.map(membersOf) : [[g['groupSpecific.GroupSpecificData'], ...subs].flatMap(membersOf)];
+    for (const m of sets) {
+      if (!phys.length && !g.IsPhysicGroup && !m.some((o) => o.MasterOfPhysicsGroup)) continue;
+      for (let k = 1; k < m.length; k++) unite(m[0], m[k]);
+    }
   }
   const comps = new Map();
   for (const o of objs) { const r = find(o); if (!comps.has(r)) comps.set(r, []); comps.get(r).push(o); }
@@ -727,6 +732,15 @@ export function plclabToSps(model, opts = {}) {
   }
   const W = Number.isFinite(maxX) ? r2((maxX - ox) / PX + 0.5) : 24;
   const H = Number.isFinite(maxY) ? r2((maxY - oy) / PX + 0.5) : 12;
+  // Klemmung (Arretierung): PLC-Lab kennt sie nicht, die Anlage bildet das Signal nur (z. B. „klemmung“ = Ventil ODER
+  // Testtaster). Liest es sonst niemand (außer einer Leuchte) und gibt es genau eine senkrechte Achse mit Auf und Ab, hält es diese fest.
+  const readNames = new Set([...logic.flatMap((l) => l.in.map((x) => String(x).replace(/^!+/, ''))), ...items.flatMap((it) => Object.entries(it).filter(([key, v]) => key !== 'lit' && typeof v === 'string').map(([, v]) => v))]);
+  const clampSig = [...new Set(logic.map((l) => l.out))].filter((x) => /klemm|clamp/i.test(x) && internals.has(x) && !readNames.has(x));
+  const axes = items.filter((it) => it.type === 'cylinder' && /^(up|down)$/.test(it.dir) && it.out && it.ret);
+  if (clampSig.length === 1 && axes.length === 1) {
+    axes[0].clamp = clampSig[0];
+    notes.push(`Klemmung „${clampSig[0]}“ an der senkrechten Achse (${axes[0].out}/${axes[0].ret}) eingetragen: Sie fährt nur, solange die Klemmung gelöst ist (⚙ Zylinder → „Klemmung lösen“)`);
+  }
   if (internals.size) notes.push(`Merker der Anlage (PLC-Lab „IM“, nicht in der Zuordnungstabelle): ${[...internals.keys()].join(', ')}`);
   if (logic.length) notes.push(`${logic.length} Rechenobjekt${logic.length === 1 ? '' : 'e'} als Logik der Anlage übernommen`);
   for (const [what, c] of skipped) notes.push(`Nicht übernommen: ${what}${c > 1 ? ` (${c}×)` : ''}`);

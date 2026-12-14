@@ -75,6 +75,12 @@
 .lab-overlay:has(.lab-dialog-full) { padding: 0; }
 .lab-dialog.lab-dialog-full { width: 100%; max-width: none; min-height: 100%; border-radius: 0; }
 .lab-dialog-full .sps-full { position: static !important; inset: auto; z-index: auto; padding: 0; overflow: visible; }
+/* SPS-Labor (auch Pro) im Vollbild des Dialogs: füllt den Platz zwischen Kopf und Fuß. Die Trennlinien rechnen mit
+   der Höhe des Labors – ohne feste Höhe (und ohne eigenen Bezugspunkt) blieben oben nur 160 px. */
+.lab-dialog.lab-dialog-full:has(.sps-root, .pro-root) { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; overflow: auto; }
+.lab-dialog-full:has(.sps-root, .pro-root) > .lab-dialog-head, .lab-dialog-full:has(.sps-root, .pro-root) > .lab-dialog-foot { flex: none; }
+.lab-dialog-full > .ds-lab:has(.sps-root, .pro-root) { flex: 1 0 420px; min-height: 0; height: 420px; margin: 0; box-sizing: border-box; display: flex; flex-direction: column; }
+.lab-dialog-full .sps-full:is(.sps-root, .pro-root) { position: relative !important; flex: 1 1 0; min-height: 0; overflow: hidden; }
 .lab-dialog-full .lab-dialog-foot { position: sticky; bottom: 0; background: #fff; padding: 0.5em 0; border-top: 1px solid #e2e8f0; z-index: 2; }
 
 @media (max-width: 640px) {

@@ -31,6 +31,7 @@ const CORE = [
   'src/labs/mqtt-client.js',
   'src/labs/plc-core.js',
   'src/labs/plcpro-ui.js',
+  'src/labs/hmi-core.js',
   'src/labs/hmi-ui.js',
   'src/labs/plant-core.js',
   'src/labs/plant-images.js',

@@ -11,7 +11,7 @@
 // labMerge() setzt beides zusammen: Was die Lehrkraft mit locked: true festlegt, gilt immer.
 
 import { plantSvgParts, plantUpgrade, plantExample } from './plant-core.js';
-import { plcDefault, plcOverviewSvg, hmiSvg, plcHmiDb, plcVars } from './plc-core.js';
+import { plcDefault, plcOverviewSvg, hmiPrintSvg, plcHmiDb, plcVars } from './plc-core.js';
 import { codeDefault, codeValidate, codeLangLabel, codeScore, checkRules, parsonsPieces, parsonsShuffled, parsonsCode } from './code-core.js';
 import { rkDefault, rkMerge, rkSvg, rkValidate } from './regel-core.js';
 
@@ -1967,6 +1967,8 @@ export function labMerge(name, preset, state) {
   }
   // SPS: vorgegebene Anlage (🔒) gilt, wie die Lehrkraft sie gebaut hat – Schüler bedienen sie nur.
   if ((name === 'sps' || name === 'spspro') && base.plant?.locked) out.plant = JSON.parse(JSON.stringify(base.plant));
+  // SPS-Labor: Das HMI-Bild baut nur die Lehrkraft (Vorgabe) – Schüler bedienen es.
+  if (name === 'sps') { if (base.hmi) out.hmi = JSON.parse(JSON.stringify(base.hmi)); else delete out.hmi; }
   if (name === 'spspro' && base.hmi?.locked) out.hmi = JSON.parse(JSON.stringify(base.hmi));
   if (name === 'logik' && base.lockAll) {
     const ids = new Set((base.parts || []).map((p) => p.id));
@@ -2020,6 +2022,10 @@ export function labValidate(block) {
       }
       if ((block.lab === 'sps' || block.lab === 'spspro') && p.plant !== undefined && (!p.plant || typeof p.plant !== 'object' || !Array.isArray(p.plant.items) || p.plant.items.length > 200)) {
         errors.push('preset.plant: { w, h, items: [...] } mit höchstens 200 Elementen.');
+      }
+      if ((block.lab === 'sps' || block.lab === 'spspro') && p.hmi !== undefined && (!p.hmi || typeof p.hmi !== 'object' || !Array.isArray(p.hmi.items) || p.hmi.items.length > 200
+        || (p.hmi.pages !== undefined && (!Array.isArray(p.hmi.pages) || p.hmi.pages.length > 12)))) {
+        errors.push('preset.hmi: { w, h, pages?: [{ id, name }], items: [...] } mit höchstens 200 Elementen und 12 Seiten.');
       }
       if (block.lab === 'sql') {
         if (p.db !== undefined && !SQL_DB_NAMES.includes(p.db)) errors.push(`preset.db: eine von ${SQL_DB_NAMES.join(', ')} – oder eigenes Skript in preset.script.`);
@@ -2096,7 +2102,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'ortskurve': return ortskurveSvg(st, opts);
       case 'logik': return logikSvg(st, opts);
       case 'regelkreis': return rkSvg(st);
-      case 'sps': return st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts);
+      case 'sps': return withHmi(st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts), st, opts);
       case 'spspro': return proSvg(st, opts);
       case 'sql': return sqlSvg(st, opts);
       case 'code': return codeSvg(st, opts);
@@ -2170,19 +2176,24 @@ function withPlant(chain, st, opts = {}) {
   return `${svgOpen(W, H)}<g>${inner}</g><g transform="translate(${r3(px)} ${r3(py)}) scale(${r3(sc)})">${p.defs ? `<defs>${p.defs}</defs>` : ''}${p.body}</g></svg>`;
 }
 
-/** SPS-Labor Pro: Bausteinstruktur, Anlage und HMI-Bild (quer daneben, hoch darunter, etwa 8 cm breit). */
+/** SPS-Labor Pro: Bausteinstruktur, Anlage und HMI-Bild. */
 function proSvg(st, opts = {}) {
   let main = plcOverviewSvg(st);
   if (st.plant && Array.isArray(st.plant.items)) main = withPlant(main, st, opts);
+  return withHmi(main, st, opts);
+}
+
+/** Bild mit dem HMI (alle Seiten) – quer daneben, hoch darunter, je Seite etwa 8 cm breit. */
+function withHmi(main, st, opts = {}) {
   if (!Array.isArray(st.hmi?.items) || !st.hmi.items.length) return main;
   const dims = (svg) => { const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg); return m ? [Number(m[1]), Number(m[2])] : [10, 10]; };
   const inner = (svg) => svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
   // Eingabefelder mit ihrem Startwert aus dem HMI-Datenbaustein
   const inputs = Object.fromEntries(plcVars(plcHmiDb(st), 'static').filter((v) => v.name && String(v.init ?? '').trim()).map((v) => [String(v.name).trim(), String(v.init).trim()]));
-  const hmi = hmiSvg(st.hmi, { inputs });
+  const hmi = hmiPrintSvg(st.hmi, { inputs, landscape: opts.landscape });
   const [W1, H1] = dims(main);
   const [w2, h2] = dims(hmi);
-  const sc = 8 / (w2 || 8);
+  const sc = 8 / (Number(st.hmi.w) || 12);
   const GAP = 0.6;
   const [px, py] = opts.landscape ? [W1 + GAP, 0] : [0, H1 + GAP];
   const W = opts.landscape ? px + w2 * sc : Math.max(W1, w2 * sc);

@@ -11,7 +11,8 @@ import { h, field, mountZoomViewport } from './labs.js';
 import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
 import { mountLabHardware } from './hardware.js';
 import { mountPlant } from './plant-ui.js';
-import { mountHmi, hmiWrites } from './hmi-ui.js';
+import { mountHmi } from './hmi-ui.js';
+import { hmiWrites, hmiInternals, hmiEnsureDb } from './hmi-core.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const CYCLE_MS = 50;
@@ -40,6 +41,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   const pressed = {};    // PLC-Eingang (id) → betätigt
   const hmiPress = {};   // HMI-Variable → gedrückt/eingeschaltet
   const hmiValue = {};   // HMI-Variable → eingegebene Zahl
+  const hmiIm = hmiInternals(() => st); // Testtaster am HMI → Merker der Anlage
+  const newWorld = () => (st.plant ? hmiIm.apply(plantInit(st.plant)) : null);
   for (const x of st.io || []) if (x.kind === 'in' && x.contact === 'latch' && x.start) pressed[x.id] = true;
   // HMI der ersten Fassung (Spalte HMI im Datenbaustein) → HMI-Bild
   const upgradeHmi = () => { const db = plcHmiDb(st); if (!st.hmi && db && plcVars(db, 'static').some((v) => v.hmi)) st.hmi = hmiFromDb(db); };
@@ -241,7 +244,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       return;
     }
     if (st.plant) {
-      world ||= plantInit(st.plant);
+      world ||= newWorld();
       plantStep(st.plant, world, rt.tags, CYCLE_MS / 1000);
     }
     hw.cycle(rt.error ? null : rt.tags, world);
@@ -272,7 +275,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   function stepInto() {
     if (!prog.ok) { start(); return; }
     if (rt?.gen) { cont('step'); return; }
-    if (!rt || rt.error) { rt = plcInit(st); world = st.plant ? plantInit(st.plant) : null; }
+    if (!rt || rt.error) { rt = plcInit(st); world = newWorld(); }
     clearInterval(timer);
     timer = 0;
     rt.stepMode = 'into';
@@ -283,7 +286,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   function step() {
     if (!prog.ok) { start(); return; }
     if (rt?.gen) { cont('cycle'); return; }
-    if (!rt || rt.error) { rt = plcInit(st); world = st.plant ? plantInit(st.plant) : null; }
+    if (!rt || rt.error) { rt = plcInit(st); world = newWorld(); }
     clearInterval(timer);
     timer = 0;
     tick();
@@ -292,7 +295,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   function start() {
     if (!prog.ok) { say(`⚠️ Erst die Fehler beheben: ${plcErrorText(st, prog.errors[0])}`); renderStatus(); return; }
     rt = plcInit(st);
-    world = st.plant ? plantInit(st.plant) : null;
+    world = newWorld();
     tick();
     clearInterval(timer);
     timer = setInterval(tick, CYCLE_MS);
@@ -302,7 +305,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     if (!rt) return;
     if (!prog.ok) { stop(); return; }
     rt = plcInit(st);
-    world = st.plant ? plantInit(st.plant) : null;
+    world = newWorld();
   }
   function pause() { clearInterval(timer); timer = 0; renderBar(); }
   function resume() { if (!rt || rt.error) return start(); if (rt.gen) { cont('run'); return; } clearInterval(timer); timer = setInterval(tick, CYCLE_MS); renderBar(); }
@@ -1006,17 +1009,39 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       h('p', { class: 'lab-hint', text: `Im Programm als "${db.name}".Name. Das HMI-Bild (unten neben der Anlage) baust du wie die Anlage: Element aus der Leiste, ziehen, antippen → Variable wählen oder neu anlegen. Taster, Schalter und Eingaben schreiben (HMI → SPS), Lampen, Anzeigen und Balken lesen (SPS → HMI).` }));
   }
   // ---------- HMI-Bild (hmi-ui.js) ----------
+  const ioOf = (n) => io().find((x) => lc(x.name) === lc(n)) || null;
+  /** Wofür ein Name am HMI steht: 'db' (HMI-Datenbaustein), 'tag' (PLC-Eingang) oder 'im' (Merker der Anlage). */
+  const hmiKind = (n) => (plcVars(plcHmiDb(st), 'static').some((v) => lc(v.name) === lc(n)) ? 'db' : ioOf(n)?.kind === 'in' ? 'tag' : hmiIm.has(n) ? 'im' : 'db');
   const hmi = mountHmi(hmiHost, {
     getSt: () => st, changed: () => changed(), teacher, say, uid,
-    running: () => !!rt,
+    running: () => !!rt, inputs: hmiValue,
+    vars: () => [
+      ...plcVars(plcHmiDb(st), 'static').filter((v) => v.name).map((v) => ({ name: String(v.name).trim(), type: v.type, init: v.init, group: 'HMI-Datenbaustein' })),
+      ...io().filter((x) => x.name).map((x) => ({ name: String(x.name).trim(), type: tagType(x), readonly: x.kind !== 'in', group: 'PLC-Variablen' })),
+      ...(st.plant?.internal || []).map((n) => ({ name: String(n).trim(), type: 'BOOL', group: 'Anlage (nur dort, z. B. Testtaster)' })),
+    ],
     values: () => {
       const db = plcHmiDb(st);
-      const types = Object.fromEntries(plcVars(db, 'static').filter((v) => v.name).map((v) => [String(v.name).trim(), String(v.type).toUpperCase()]));
-      return { vals: (rt && db && rt.dbs[db.name]) || {}, types };
+      const types = Object.fromEntries([...io().filter((x) => x.name).map((x) => [String(x.name).trim(), tagType(x)]),
+        ...plcVars(db, 'static').filter((v) => v.name).map((v) => [String(v.name).trim(), String(v.type).toUpperCase()])]);
+      return { vals: rt ? { ...(world?.im || {}), ...rt.tags, ...((db && rt.dbs[db.name]) || {}) } : {}, types };
     },
-    pressed: hmiPress, inputs: hmiValue,
+    isOn: (n, it) => { const k = hmiKind(n); return k === 'tag' ? !!pressed[ioOf(n).id] : k === 'im' ? hmiIm.on(n, world, it) : !!hmiPress[n]; },
+    setOn: (n, v, it) => {
+      const k = hmiKind(n);
+      if (k === 'tag') { press(ioOf(n), v); return; }
+      if (k === 'im') hmiIm.set(n, v, world, it); else hmiPress[n] = v;
+      if (rt) tick(); else renderHmi();
+    },
+    isLatch: (n) => hmiKind(n) === 'tag' && ioOf(n).contact === 'latch',
+    contactOf: (n) => ioOf(n)?.contact,
+    newVar: { label: '+ im HMI-DB', title: 'Variable im HMI-Datenbaustein anlegen und hier verwenden', types: ['BOOL', 'INT', 'DINT', 'REAL'], make: (n, type, comment) => {
+      const vars = ((hmiEnsureDb(st).vars ||= {}).static ||= []);
+      if (!vars.some((v) => lc(v.name) === lc(n))) vars.push({ id: uid('v'), name: n, type, init: '', comment });
+    } },
+    createTitle: 'Bedienfeld mit Tastern, Lampen, Anzeigen – die Variablen stehen im HMI-Datenbaustein',
+    create: () => { st.hmi = hmiFromDb(hmiEnsureDb(st)); },
     onInput: (n, v) => { hmiValue[n] = v; if (rt) { hmiIn(); tick(); } else renderHmi(); },
-    onPress: () => { if (rt) tick(); else renderHmi(); },
     openPop: (e, title, ...rows) => openPop(e, title, ...rows), closePop: () => closePop(),
   });
   function renderHmi() { hmi.render(); }
@@ -1060,6 +1085,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     setState: (s) => {
       const wasRunning = !!timer;
       st = clone(s);
+      hmiIm.clear();
       applySplit();
       plantUpgrade(st.plant);
       upgradeHmi();

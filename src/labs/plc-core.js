@@ -1930,7 +1930,9 @@ export function plcOverviewSvg(st) {
 
 // ==================== HMI-Bild ====================
 //
-// st.hmi = { w, h, locked?, items: [{ id, type, x, y, w, h, var, label, color, unit, digits, min, max }] } – wie die
+// st.hmi = { w, h, locked?, pages?: [{ id, name }], items: [{ id, type, page?, x, y, w, h, var, label, color, unit, digits,
+// min, max, latch?, nc?, lamp? }] } – pages: Seiten (Reiter, z. B. Main | MAN); ohne page gehört ein Element zur ersten.
+// Taster: latch = rastend, nc = Öffner, lamp = Variable der Leuchte im Taster. Dasselbe Bild im SPS-Labor (hmi-core.js) – wie die
 // Anlage aufgebaut; jedes Element hängt an einer Variable des HMI-Datenbausteins (Schnittstelle SPS–HMI,
 // im Programm "HMI".Name). Taster und Schalter schreiben (HMI → SPS), Eingabefelder setzen eine Zahl,
 // Lampen, Anzeigen und Balken lesen (SPS → HMI).
@@ -1961,7 +1963,35 @@ export function hmiFromDb(db) {
   return { w: 12, h: Math.max(8, Math.ceil(y + 0.5)), items };
 }
 
-/** Bild des HMI. opts: { vals: Variable → Wert, types: Variable → Typ, edit, sel, pressed: Variable → bool, running }. */
+/** Seiten des HMI (mindestens eine, ohne pages: eine ohne Namen). */
+export function hmiPages(hmi) {
+  return Array.isArray(hmi?.pages) && hmi.pages.length ? hmi.pages : [{ id: '', name: '' }];
+}
+/** Elemente einer Seite; Elemente ohne (gültige) Seite liegen auf der ersten. */
+export function hmiPageItems(hmi, page) {
+  const pages = hmiPages(hmi);
+  const id = pages.some((p) => p.id === page) ? page : pages[0].id;
+  return (hmi?.items || []).filter((it) => (pages.some((p) => p.id === it.page) ? it.page : pages[0].id) === id);
+}
+
+/** Alle Seiten in einem Bild (Druck): jede mit ihrem Reiter, untereinander (opts.landscape) bzw. nebeneinander. */
+export function hmiPrintSvg(hmi, opts = {}) {
+  const pages = hmiPages(hmi);
+  if (pages.length < 2) return hmiSvg(hmi, opts);
+  const W = Number(hmi.w) || 12;
+  const H = (Number(hmi.h) || 8) + 0.8;
+  const GAP = 0.5;
+  const parts = pages.map((p, i) => {
+    const inner = hmiSvg(hmi, { ...opts, page: p.id }).replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
+    const [x, y] = opts.landscape ? [0, i * (H + GAP)] : [i * (W + GAP), 0];
+    return `<g transform="translate(${r3(x)} ${r3(y)})"><rect x="0" y="0" width="${r3(textW(p.name, 0.42) + 0.8)}" height="0.8" fill="#cbd5e1"/>${T(0.3, 0.55, p.name, { size: 0.42, bold: true })}<g transform="translate(0 0.8)">${inner}</g></g>`;
+  });
+  const n = pages.length;
+  const [w, h] = opts.landscape ? [W, n * H + (n - 1) * GAP] : [n * W + (n - 1) * GAP, H];
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="hmi-svg" width="${r3(w)}cm" height="${r3(h)}cm" viewBox="0 0 ${r3(w)} ${r3(h)}">${parts.join('')}</svg>`;
+}
+
+/** Bild einer Seite des HMI (opts.page, ohne: die erste). opts: { vals: Variable → Wert, types: Variable → Typ, edit, sel, pressed: Variable → bool, running }. */
 export function hmiSvg(hmi, opts = {}) {
   const W = Number(hmi?.w) || 12;
   const H = Number(hmi?.h) || 8;
@@ -1973,7 +2003,7 @@ export function hmiSvg(hmi, opts = {}) {
     for (let x = 1; x < W; x++) s += L(x, 0, x, H, '#b6c2d1', 0.01);
     for (let y = 1; y < H; y++) s += L(0, y, W, y, '#b6c2d1', 0.01);
   }
-  const order = [...(hmi?.items || [])].sort((a, b) => (a.type === 'frame' ? 0 : 1) - (b.type === 'frame' ? 0 : 1));
+  const order = [...hmiPageItems(hmi, opts.page)].sort((a, b) => (a.type === 'frame' ? 0 : 1) - (b.type === 'frame' ? 0 : 1));
   for (const it of order) {
     const d = HMI_TYPES[it.type];
     if (!d) continue;
@@ -1989,7 +2019,8 @@ export function hmiSvg(hmi, opts = {}) {
     switch (it.type) {
       case 'button': {
         const on = !!opts.pressed?.[n];
-        g = `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.15" fill="${on ? '#fde68a' : '#f1f5f9'}" stroke="${on ? '#d97706' : '#475569'}" stroke-width="0.05"/>${T(x + w / 2, y + h / 2 + 0.13, label || n || '??', { size: 0.38, anchor: 'middle', bold: true })}`;
+        const lit = has(String(it.lamp ?? '').trim()) && !!vals[String(it.lamp).trim()];
+        g = `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.15" fill="${on ? '#fde68a' : lit ? '#86efac' : '#f1f5f9'}" stroke="${on ? '#d97706' : '#475569'}" stroke-width="0.05"/>${T(x + w / 2, y + h / 2 + 0.13, label || n || '??', { size: 0.38, anchor: 'middle', bold: true })}`;
         break;
       }
       case 'switch': {
@@ -2005,7 +2036,7 @@ export function hmiSvg(hmi, opts = {}) {
       }
       case 'display': case 'input': {
         const t = types[n] || 'INT';
-        const shown = has(n) ? (it.digits !== undefined && t === 'REAL' ? Number(v).toFixed(Number(it.digits) || 0) : plcShow(t, v)) : (opts.inputs?.[n] !== undefined ? String(opts.inputs[n]) : '–');
+        const shown = has(n) ? (typeof v === 'string' ? v : it.digits !== undefined && t === 'REAL' ? Number(v).toFixed(Number(it.digits) || 0) : plcShow(t, v)) : (opts.inputs?.[n] !== undefined ? String(opts.inputs[n]) : '–');
         const unit = String(it.unit ?? '').trim();
         const box = it.type === 'display' ? `fill="#0f172a" stroke="#334155"` : `fill="#fff" stroke="#2563eb"`;
         g = `${lbl(x, y - 0.12)}<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.08" ${box} stroke-width="0.05"/>${T(x + w - 0.15, y + h / 2 + 0.14, `${shown}${unit ? ` ${unit}` : ''}`, { size: 0.4, anchor: 'end', mono: true, fill: it.type === 'display' ? '#4ade80' : '#0f172a' })}`;

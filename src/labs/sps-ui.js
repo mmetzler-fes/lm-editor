@@ -14,6 +14,8 @@ import { h, field, mountZoomViewport } from './labs.js';
 import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
 import { mountPlant } from './plant-ui.js';
 import { mountLabHardware } from './hardware.js';
+import { mountHmi } from './hmi-ui.js';
+import { hmiInternals, hmiFromIo } from './hmi-core.js';
 import { tiaScl, tiaTagXlsx } from './tia-export.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -36,6 +38,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   const pressed = {};     // Eingang → betätigt (Taster gedrückt bzw. Rastschalter eingerastet)
   // Rastende Eingänge mit start: true sind zu Beginn betätigt (z. B. Endlage „eingefahren“ ohne Anlage).
   for (const x of st.io || []) if (x.kind === 'in' && x.contact === 'latch' && x.start) pressed[x.id] = true;
+  const hmiIm = hmiInternals(() => st); // Testtaster am HMI → Merker der Anlage
+  const newWorld = () => (st.plant ? hmiIm.apply(plantInit(st.plant)) : null);
   let selStep = null;
   let listOpen = false; // Liste der Schritte unter der Grafik: zugeklappt
   // Lineare Nummerierung (S_1, S_2, …), solange alle Schritte so heißen – nach jeder Änderung.
@@ -85,7 +89,16 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   // Kette | Anlage: im Vollbild senkrechte Trennlinie zum Ziehen – st.hsplit = Anteil der Kette (gespeichert, Doppelklick = Standard).
   const HSPLIT0 = 0.34;
   const hsplit = h('div', { class: 'pro-split sps-hsplit', role: 'separator', 'aria-orientation': 'vertical', title: 'Ziehen: Kette und Anlage breiter/schmaler – Doppelklick: Standard' });
-  const mainBox = h('div', { class: 'sps-main' }, chainPane, hsplit, plantHost);
+  // Anlage | HMI (nur mit HMI-Bild): im Vollbild ebenso ziehbar – st.hmiSplit = Anteil des HMI an der Breite.
+  const HMISPLIT0 = 0.24;
+  const hmiHost = h('div', { class: 'pro-hmi' });
+  const hmiSplit = h('div', { class: 'pro-split sps-hsplit', role: 'separator', 'aria-orientation': 'vertical', title: 'Ziehen: Anlage und HMI breiter/schmaler – Doppelklick: Standard' });
+  const applyHmi = (f = st.hmiSplit) => {
+    hmiHost.style.display = st.hmi ? '' : 'none';
+    hmiSplit.style.display = st.hmi ? '' : 'none';
+    hmiHost.style.flexBasis = isFull() ? `${Math.round(Math.min(0.5, Math.max(0.12, Number(f) || HMISPLIT0)) * 1000) / 10}%` : '';
+  };
+  const mainBox = h('div', { class: 'sps-main' }, chainPane, hsplit, plantHost, hmiSplit, hmiHost);
   const applyHsplit = (f = st.hsplit) => {
     const k = Math.min(0.8, Math.max(0.15, Number(f) || HSPLIT0));
     chainPane.style.flexBasis = isFull() ? `${Math.round(k * 1000) / 10}%` : '';
@@ -125,6 +138,36 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     window.addEventListener('blur', up);
   });
   hsplit.addEventListener('dblclick', () => { delete st.hsplit; applyHsplit(); onChange(canon()); });
+  hmiSplit.addEventListener('pointerdown', (e) => {
+    if (!isFull()) return;
+    e.preventDefault();
+    const id = e.pointerId; // wie oben: ohne setPointerCapture
+    let ended = false;
+    hmiSplit.classList.add('pro-split-drag');
+    let f = st.hmiSplit ?? HMISPLIT0;
+    const move = (ev) => {
+      if (ev.pointerId !== id) return;
+      const r = mainBox.getBoundingClientRect();
+      if (!r.width) return;
+      f = Math.round(Math.min(0.5, Math.max(0.12, (r.right - ev.clientX) / r.width)) * 1000) / 1000;
+      applyHmi(f);
+    };
+    const up = (ev) => {
+      if (ended || (ev?.type !== 'pointerdown' && ev?.type !== 'blur' && ev?.pointerId !== undefined && ev.pointerId !== id)) return;
+      ended = true;
+      for (const t of ['pointermove', 'pointerup', 'pointercancel', 'pointerdown']) window.removeEventListener(t, t === 'pointermove' ? move : up, true);
+      window.removeEventListener('blur', up);
+      hmiSplit.classList.remove('pro-split-drag');
+      st.hmiSplit = f;
+      onChange(canon());
+    };
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    setTimeout(() => { if (!ended) window.addEventListener('pointerdown', up, true); }, 0);
+    window.addEventListener('blur', up);
+  });
+  hmiSplit.addEventListener('dblclick', () => { delete st.hmiSplit; applyHmi(); onChange(canon()); });
   const vsplit = h('div', { class: 'pro-vsplit sps-vsplit', role: 'separator', 'aria-orientation': 'horizontal', title: 'Ziehen: oben Kette und Anlage, unten Tabelle größer/kleiner – Doppelklick: Standard' });
   // Zuordnungstabelle auf- und zuklappen (st.tableClosed, gemerkt wie die Trennlinien).
   const tableToggle = h('button', { type: 'button', class: 'lab-mini sps-table-toggle' });
@@ -150,6 +193,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   const avail = () => Math.max(160, el.clientHeight - mainBox.offsetTop - vsplit.offsetHeight - 10);
   function layoutFull(f = st.vsplit) {
     applyHsplit();
+    applyHmi();
     if (!isFull()) {
       mainBox.style.height = '';
       lower.style.height = '';
@@ -269,7 +313,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     if (!rt) return;
     spsCycle(st, rt, inputs(), CYCLE_MS);
     if (st.plant) {
-      world ||= plantInit(st.plant);
+      world ||= newWorld();
       plantStep(st.plant, world, rt.vars, CYCLE_MS / 1000);
     }
     hw.cycle(rt.vars, world);
@@ -279,26 +323,31 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const problems = spsCheck(st);
     if (problems.length) say(`⚠️ ${problems[0]}`);
     rt = spsInit(st);
-    world = st.plant ? plantInit(st.plant) : null;
+    world = newWorld();
     tick();
     clearInterval(timer);
     timer = setInterval(tick, CYCLE_MS);
     renderBar();
   }
-  function restart() { if (rt) { rt = spsInit(st); world = st.plant ? plantInit(st.plant) : null; } }
+  function restart() { if (rt) { rt = spsInit(st); world = newWorld(); } }
   function pause() { clearInterval(timer); timer = 0; renderBar(); }
   function resume() { if (!rt) return start(); clearInterval(timer); timer = setInterval(tick, CYCLE_MS); renderBar(); }
   function stop() { clearInterval(timer); timer = 0; rt = null; world = null; hw.stop(); renderAll(); }
 
   function renderBar() {
     const running = !!timer;
-    bar.replaceChildren(
+    bar.replaceChildren(...[
       h('button', { type: 'button', class: 'lab-btn', onclick: running ? pause : resume, title: running ? 'Anhalten' : 'Steuerung starten (Initialschritt aktiv)' }, running ? '⏸ Anhalten' : rt ? '▶ Weiter' : '▶ Start'),
       h('button', { type: 'button', class: 'lab-btn', onclick: stop, disabled: !rt, title: 'Steuerung stoppen und zurücksetzen' }, '⏹ Stopp'),
       plant.fullButton(),
+      teacher && !st.hmi && !rt && canBuildHmi() ? h('button', { type: 'button', class: 'lab-btn', title: 'Bedienfeld neben der Anlage: Schalter für HMI-Merker, Testtaster auf eigenem Reiter – wie im SPS-Labor Pro', onclick: () => {
+        st.hmi = hmiFromIo(io(), uid);
+        changed();
+        say('🖥 HMI angelegt – mit „⇥ Aus Anlage…“ kommen Testtaster der Anlage auf einen eigenen Reiter.');
+      } }, '🖥 HMI') : null,
       hw.button(),
       exam ? null : h('button', { type: 'button', class: 'lab-btn', title: 'Ablaufkette als SCL-Quelle und Variablentabelle für TIA Portal', onclick: (e) => popTia(e) }, '⬇ TIA'),
-      h('span', { class: 'lab-hint', text: rt ? '' : 'Eingänge in der Zuordnungstabelle betätigen (Taster: drücken, rastend: antippen).' }));
+      h('span', { class: 'lab-hint', text: rt ? '' : 'Eingänge in der Zuordnungstabelle betätigen (Taster: drücken, rastend: antippen).' })].filter(Boolean));
   }
   function renderLive() {
     canvas.innerHTML = spsSvg(st, { ...(rt ? { active: rt.active, vars: rt.vars } : {}), edit: true });
@@ -360,6 +409,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       status.classList.toggle('sps-err', problems.length > 0);
     }
     plant.render(world, rt ? rt.vars : {});
+    hmi.render();
     panel.querySelectorAll('[data-lamp]').forEach((l) => {
       const v = rt ? rt.vars[l.dataset.lamp] : 0;
       l.classList.toggle('sps-on', !!v);
@@ -750,6 +800,57 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     panel.querySelectorAll(`[data-key="${x.id}"]`).forEach((k) => k.classList.toggle('lab-on', v));
     if (rt) tick(); else renderLive();
   }
+  // ---------- HMI (hmi-ui.js, dasselbe wie im SPS-Labor Pro) ----------
+  // Aufbauen nur Lehrkräfte und nicht im Stift-Editor (wie die Anlage); Schüler bedienen es.
+  const canBuildHmi = () => teacher && !plant.operateOnly();
+  const ioOf = (n) => io().find((x) => n && String(x.name ?? '').trim() === String(n).trim()) || null;
+  const hmi = mountHmi(hmiHost, {
+    getSt: () => st, changed, teacher, say, uid, inputs: {},
+    running: () => !!rt, canBuild: canBuildHmi,
+    types: ['button', 'switch', 'lamp', 'display', 'bar', 'text', 'frame'],
+    vars: () => {
+      const analog = st.plant ? plantAnalogNames(st.plant) : new Set();
+      const chains = spsChains(canon());
+      const pre = (c) => (chains.length > 1 ? `${c.name}.` : '');
+      return [
+        ...io().filter((x) => x.name && x.kind !== 'tim').map((x) => ({ name: String(x.name).trim(), type: analog.has(String(x.name).trim()) ? 'INT' : 'BOOL', readonly: x.kind === 'out', group: { in: 'Eingänge', out: 'Ausgänge', mem: 'Merker' }[x.kind] })),
+        ...(st.plant?.internal || []).map((n) => ({ name: String(n).trim(), type: 'BOOL', group: 'Anlage (nur dort, z. B. Testtaster)' })),
+        ...chains.flatMap((c) => [{ name: `${pre(c)}Schritt`, type: 'STRING', readonly: true, group: 'Schrittkette' },
+          ...spsFlat({ steps: c.steps }).map((x) => ({ name: `${pre(c)}${String(x.name ?? '').trim()}.X`, type: 'BOOL', readonly: true, group: 'Schrittkette' }))]),
+      ];
+    },
+    values: () => {
+      if (!rt) return { vals: {}, types: {} };
+      const chains = spsChains(canon());
+      const vals = { ...(world?.im || {}), ...(rt.vars || {}) };
+      for (const c of chains) {
+        const pre = chains.length > 1 ? `${c.name}.` : '';
+        const flat = spsFlat({ steps: c.steps });
+        for (const x of flat) vals[`${pre}${String(x.name ?? '').trim()}.X`] = rt.active.includes(x.id) ? 1 : 0;
+        vals[`${pre}Schritt`] = flat.filter((x) => rt.active.includes(x.id)).map((x) => x.name).join(', ') || '–';
+      }
+      const types = Object.fromEntries(Object.entries(vals).filter(([, v]) => typeof v === 'number' && !Number.isInteger(v)).map(([n]) => [n, 'REAL']));
+      return { vals, types };
+    },
+    isOn: (n, it) => { const x = ioOf(n); return x ? !!pressed[x.id] : hmiIm.on(n, world, it); },
+    setOn: (n, v, it) => {
+      const x = ioOf(n);
+      if (x) { press(x, v); return; }
+      hmiIm.set(n, v, world, it);
+      if (rt) tick(); else renderLive();
+    },
+    isLatch: (n) => { const x = ioOf(n); return x?.kind === 'in' && x.contact === 'latch'; },
+    contactOf: (n) => ioOf(n)?.contact,
+    bind: (n) => { const x = ioOf(n); if (x?.kind === 'mem') x.hmi = true; }, // Merker von Hand setzbar
+    newVar: { label: '+ Merker', title: 'HMI-Merker in der Zuordnungstabelle anlegen und hier verwenden', types: ['BOOL'], make: (n, _type, desc) => {
+      const x = ioOf(n);
+      if (!x) spsInsertIo(io(), { id: uid('io'), kind: 'mem', name: n, addr: spsNextAddr(io(), 'mem'), desc, hmi: true });
+      else if (x.kind === 'mem') x.hmi = true;
+    } },
+    create: () => { st.hmi = hmiFromIo(io(), uid); },
+    openPop: (e, title, ...rows) => openPop(e, title, ...rows), closePop: () => closePop(),
+  });
+
   let hwRef = null; // 🔌 Hardware (unten angelegt) – welche Eingänge vom Board kommen
   const plant = mountPlant(plantHost, {
     hwInputs: () => hwRef?.names() || null,
@@ -761,7 +862,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     fullEl: el, // ⛶ Vollbild: das ganze Labor (Start/Stopp, Kette, Anlage, Tabelle)
     onFull: () => { renderBar(); layoutFull(); },
   });
-  function renderAll() { renderChains(); renderBar(); renderPanel(); }
+  function renderAll() { applyHmi(); renderChains(); renderBar(); renderPanel(); }
   // 🔌 Echte Hardware über MQTT (hardware.js): Eingänge zeigen, sofort neu rechnen.
   const hw = mountLabHardware({
     getSt: () => st, say, exam,
@@ -782,12 +883,13 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       cur = 0;
       plantUpgrade(st.plant);
       Object.keys(pressed).forEach((id) => delete pressed[id]);
+      hmiIm.clear();
       for (const x of st.io || []) if (x.kind === 'in' && x.contact === 'latch' && x.start) pressed[x.id] = true;
       if (wasRunning) start();
       else stop();
       paintTableToggle();
       layoutFull();
     },
-    destroy: () => { clearInterval(timer); hw.destroy(); chainZoom.destroy(); tableZoom.destroy(); el.replaceChildren(); },
+    destroy: () => { clearInterval(timer); hw.destroy(); hmi.destroy?.(); chainZoom.destroy(); tableZoom.destroy(); el.replaceChildren(); },
   };
 }

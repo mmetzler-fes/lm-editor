@@ -5,6 +5,7 @@
 // sie steht. Taster und Sensoren hängen über ihr Symbol an der Zuordnungstabelle.
 
 import { folderOptions } from './plant-library.js';
+import { hmiVarsOf, hmiAddVars } from './hmi-core.js';
 import { mountPlantLibrary, plantStore, builtinEntries, pickPlcFiles, plcEntry, readAs, loadImg, toPng } from './plant-library-ui.js';
 import { PLANT_MATERIALS, PLANT_EXAMPLES, MAT_COLOR, imgOk, plantSvg, plantDefault, plantSymbols, plantRename, symbolAlias, cylinderSetStroke, plantSpawn, plantRemoveBody, plantIsInternal, plantSetInternal, plantHoldBody, plantDropBody, plantSize, lcdDims, lcdNames, plantSetPoti, potiMax, ANALOG_MAX, plantHoldTemp } from './plant-core.js';
 import { spsWalk, spsIsStep, spsInsertIo, spsNextAddr } from './lab-core.js';
@@ -308,7 +309,10 @@ export function mountPlant(host, ctx) {
       .map(({ id: _id, locked: _l, ...rest }) => rest);
     const plant = JSON.parse(JSON.stringify(st.plant));
     delete plant.locked;
-    return { plant, io: rows, ...(st.init ? { init: st.init } : {}), ...(withSteps ? { steps: JSON.parse(JSON.stringify(st.steps || [])), back: st.back !== false } : {}) };
+    // HMI-Bild mit seinen Variablen: im SPS-Labor und im SPS-Labor Pro verwendbar
+    const hmi = st.hmi ? JSON.parse(JSON.stringify(st.hmi)) : null;
+    if (hmi) delete hmi.locked;
+    return { plant, io: rows, ...(hmi ? { hmi, hmiVars: hmiVarsOf(st) } : {}), ...(st.init ? { init: st.init } : {}), ...(withSteps ? { steps: JSON.parse(JSON.stringify(st.steps || [])), back: st.back !== false } : {}) };
   }
 
   /**
@@ -329,6 +333,11 @@ export function mountPlant(host, ctx) {
     }
     st.plant = JSON.parse(JSON.stringify(data.plant));
     for (const [from, to] of Object.entries(map)) if (from !== to) plantRename(st.plant, from, to);
+    if (data.hmi && (!st.hmi?.items?.length || confirm('Zur Anlage gehört ein HMI-Bild. Das jetzige HMI-Bild ersetzen?'))) {
+      st.hmi = JSON.parse(JSON.stringify(data.hmi));
+      for (const it of st.hmi.items || []) for (const k of ['var', 'lamp']) if (map[it[k]]) it[k] = map[it[k]];
+      hmiAddVars(st, (data.hmiVars || []).map((v) => ({ ...v, name: map[v.name] || v.name })), { uid, insertMem: (x) => spsInsertIo(io, { id: uid('io'), addr: spsNextAddr(io, 'mem'), ...x }) });
+    }
     if (data.init) st.init = map[data.init] || data.init;
     if (withSteps && Array.isArray(data.steps)) {
       // Namen in der Kette wie in der Tabelle (z. B. SF1 → xSF1)
@@ -1061,5 +1070,5 @@ export function mountPlant(host, ctx) {
   stage.addEventListener('pointerup', end);
   stage.addEventListener('pointercancel', () => { if (drag?.moved) changed(); drag = null; });
 
-  return { render, fullButton };
+  return { render, fullButton, operateOnly };
 }

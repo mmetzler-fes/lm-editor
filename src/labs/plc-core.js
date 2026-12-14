@@ -13,7 +13,9 @@
 //             Variable: { id, name, type, init, comment }. Netzwerk: { id, lang: 'SCL', title, code } oder
 //             { id, lang: 'FUP', title, rungs: [{ id, src: Pin, coils: [{ op: '='|'S'|'R', var }] }] }.
 //             Der DB mit hmi: true ist die Schnittstelle SPS–HMI (Variable mit hmi: Taster|Schalter|Lampe|…).
+//   consts  – Anwenderkonstanten (PLC-Variablentabelle): { id, name, type, value, comment }, im Programm "NAME".
 //   plant   – Anlage wie im SPS-Labor.
+//   mes     – Auftragstabelle des eingebauten MES (mes-core.js).
 //
 // Ablauf: plcCompile(st) → prog (Fehler je Netzwerk und Zeile), plcInit(st, prog) → rt,
 // plcCycle(st, rt, prog, inputs, dt) → rt.tags (Ausgänge für die Anlage), rt.dbs (Datenbausteine).
@@ -22,7 +24,7 @@ export class PlcError extends Error {
   constructor(msg, line = 0) { super(msg); this.line = line; }
 }
 
-export const PLC_ELEM = ['BOOL', 'INT', 'DINT', 'REAL', 'TIME'];
+export const PLC_ELEM = ['BOOL', 'INT', 'DINT', 'UINT', 'UDINT', 'REAL', 'TIME'];
 const B = 'BOOL';
 const TIMER = { in: { IN: B, PT: 'TIME' }, out: { Q: B, ET: 'TIME' } };
 /** Bibliotheksbausteine (IEC 61131-3) – nur als Multiinstanz im FB (Static) oder in einem Instanz-DB. */
@@ -55,7 +57,9 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 
 const wrap16 = (v) => ((((Math.trunc(v) + 32768) % 65536) + 65536) % 65536) - 32768;
 const wrap32 = (v) => Number(BigInt.asIntN(32, BigInt(Math.trunc(Number.isFinite(v) ? v : 0))));
-const isInt = (t) => t === 'INT' || t === 'DINT' || t === 'ANYINT';
+const wrapU16 = (v) => ((Math.trunc(v) % 65536) + 65536) % 65536;
+const wrapU32 = (v) => Number(BigInt.asUintN(32, BigInt(Math.trunc(Number.isFinite(v) ? v : 0))));
+const isInt = (t) => t === 'INT' || t === 'DINT' || t === 'UINT' || t === 'UDINT' || t === 'ANYINT';
 const isNum = (t) => isInt(t) || t === 'REAL';
 /** Ganzzahl nach IEC runden: x,5 zur geraden Zahl. */
 function roundEven(v) {
@@ -71,6 +75,8 @@ export function plcCoerce(t, v) {
     case 'BOOL': return !!v;
     case 'INT': return wrap16(Number(v) || 0);
     case 'DINT': case 'TIME': return wrap32(Number(v) || 0);
+    case 'UINT': return wrapU16(Number(v) || 0);
+    case 'UDINT': return wrapU32(Number(v) || 0);
     case 'REAL': return Number(v) || 0;
     default: return v;
   }
@@ -126,13 +132,15 @@ export function plcInitValue(t, init) {
   if (t === 'BOOL') return /^(true|1)$/i.test(s);
   if (t === 'TIME') return plcTime(s) ?? 0;
   if (!s) return 0;
-  const n = Number(s.replace(/^(INT|DINT|REAL)#/i, ''));
+  const n = Number(s.replace(/^(U?D?INT|REAL)#/i, ''));
   return plcCoerce(t, Number.isFinite(n) ? n : 0);
 }
 
 // ==================== Bausteine ====================
 
 export const plcBlocks = (st) => (Array.isArray(st?.blocks) ? st.blocks : []);
+/** Anwenderkonstanten (nur benannte). */
+export const plcConsts = (st) => (Array.isArray(st?.consts) ? st.consts : []).filter((c) => c && String(c.name ?? '').trim());
 export const plcBlockByName = (st, name) => plcBlocks(st).find((b) => lc(b.name) === lc(name)) || null;
 export const plcMain = (st) => plcBlocks(st).find((b) => b.type === 'OB' && Number(b.no) === 1) || plcBlocks(st).find((b) => b.type === 'OB') || null;
 export const plcHmiDb = (st) => plcBlocks(st).find((b) => b.type === 'DB' && b.hmi) || null;
@@ -141,6 +149,8 @@ export function plcVars(b, sec) { return Array.isArray(b?.vars?.[sec]) ? b.vars[
 export function plcAllVars(st, b) {
   if (!b) return [];
   if (b.type === 'DB' && b.of) {
+    const u = plcUdt(st, b.of);
+    if (u) return plcVars(u, 'fields').map((v) => ({ ...v, sec: 'static' }));
     const fb = plcBlockByName(st, b.of);
     return fb ? ['input', 'output', 'inout', 'static'].flatMap((sec) => plcVars(fb, sec).map((v) => ({ ...v, sec }))) : [];
   }
@@ -266,7 +276,7 @@ export function plcLex(src) {
       push('time', ms, m[0].length);
       continue;
     }
-    m = /^(INT|DINT|REAL|BOOL)#([0-9.eE+-]+|TRUE|FALSE)/i.exec(rest);
+    m = /^(INT|DINT|UINT|UDINT|REAL|BOOL)#([0-9.eE+-]+|TRUE|FALSE)/i.exec(rest);
     if (m) {
       const t = m[1].toUpperCase();
       const v = t === 'BOOL' ? /^(true|1)$/i.test(m[2]) : Number(m[2]);
@@ -508,24 +518,25 @@ export function plcParse(src) {
 
 const FN1 = ['SQRT', 'SIN', 'COS', 'TAN', 'ASIN', 'ACOS', 'ATAN', 'EXP', 'LN', 'LOG'];
 const FN_PARAMS = { LIMIT: ['MN', 'IN', 'MX'], SEL: ['G', 'IN0', 'IN1'], NORM_X: ['MIN', 'VALUE', 'MAX'], SCALE_X: ['MIN', 'VALUE', 'MAX'] };
-const CONV_RE = /^(BOOL|INT|DINT|REAL|TIME)_TO_(BOOL|INT|DINT|REAL|TIME)$/;
+const CONV_RE = /^(BOOL|INT|DINT|UINT|UDINT|REAL|TIME)_TO_(BOOL|INT|DINT|UINT|UDINT|REAL|TIME)$/;
 
-/** Gemeinsamer Zahlentyp (REAL > DINT > INT > ANYINT). */
+/** Gemeinsamer Zahlentyp: REAL vor DINT vor INT; ohne Vorzeichen UDINT vor UINT, gemischt DINT. */
 function numJoin(a, b) {
+  if (a === b || b === 'ANYINT') return a;
+  if (a === 'ANYINT') return b;
   if (a === 'REAL' || b === 'REAL') return 'REAL';
-  if (a === 'DINT' || b === 'DINT') return 'DINT';
-  if (a === 'INT' || b === 'INT') return 'INT';
-  return 'ANYINT';
+  if (a.startsWith('U') && b.startsWith('U')) return 'UDINT';
+  return 'DINT';
 }
+/** Typen, die ohne Umwandlung in den größeren passen. */
+const WIDEN = { REAL: ['INT', 'DINT', 'UINT', 'UDINT'], DINT: ['INT', 'UINT'], UDINT: ['UINT'] };
 /** Darf ein Wert vom Typ src in eine Variable vom Typ dst? Sonst die Meldung. */
 function assignErr(dst, src) {
   if (dst === src) return null;
   if (src === 'ANYINT' && isNum(dst)) return null;
-  if (dst === 'REAL' && (src === 'INT' || src === 'DINT')) return null;
-  if (dst === 'DINT' && src === 'INT') return null;
+  if (WIDEN[dst]?.includes(src)) return null;
   if (dst === 'TIME' && src === 'ANYINT') return 'Zeit als T#… angeben (z. B. T#3s)';
-  if (src === 'REAL' && (dst === 'INT' || dst === 'DINT')) return `REAL passt nicht in ${dst} – mit REAL_TO_${dst}(…) umwandeln`;
-  if (src === 'DINT' && dst === 'INT') return 'DINT passt nicht in INT – mit DINT_TO_INT(…) umwandeln';
+  if (isNum(src) && isInt(dst)) return `${src} passt nicht in ${dst} – mit ${src}_TO_${dst}(…) umwandeln`;
   return `${src} passt nicht zu ${dst}`;
 }
 
@@ -561,7 +572,7 @@ function checkStmt(s, ctx, loop) {
         break;
       case 'case': {
         const t = checkExpr(s.e, ctx);
-        if (!isInt(t)) throw new PlcError(`CASE braucht eine Ganzzahl (INT, DINT), nicht ${t}`, s.line);
+        if (!isInt(t)) throw new PlcError(`CASE braucht eine Ganzzahl (INT, DINT …), nicht ${t}`, s.line);
         for (const a of s.arms) {
           a.ranges = a.labels.map(([lo, hi]) => [constValue(lo, ctx), constValue(hi, ctx)]);
           checkStmts(a.body, ctx, loop);
@@ -592,8 +603,16 @@ function boolCond(e, ctx, what) {
   const t = checkExpr(e, ctx);
   if (t !== 'BOOL') throw new PlcError(`Die Bedingung nach ${what} muss BOOL sein, nicht ${t}`, e.line);
 }
+/** Anwenderkonstante der PLC-Variablentabelle ("NAME") – null, wenn der Name etwas anderes meint. */
+function globalConst(node, ctx) {
+  if (node.k !== 'name' || node.local || (!node.quoted && ctx.scope.has(lc(node.name)))) return null;
+  return plcConsts(ctx.st).find((c) => lc(c.name) === lc(node.name)) || null;
+}
+const constType = (c) => { const t = String(c.type || 'INT').toUpperCase(); return PLC_ELEM.includes(t) ? t : 'INT'; };
 function constValue(node, ctx) {
   if (node.k === 'lit') return node.v;
+  const g = globalConst(node, ctx);
+  if (g) return plcInitValue(constType(g), g.value);
   const r = checkRef(node, ctx, false);
   if (r.sec !== 'const') throw new PlcError('CASE: Fälle nur als Zahl oder Konstante', node.line);
   return plcInitValue(r.type, r.init);
@@ -608,6 +627,7 @@ function checkRef(node, ctx, write) {
   if (n.k !== 'name') throw new PlcError('Variable erwartet', node.line);
   let ref;
   const loc = !n.quoted ? scope.get(lc(n.name)) : null;
+  if (globalConst(n, ctx)) throw new PlcError(`"${n.name}" ist eine Konstante${chain.length ? ' und hat keine Felder' : ''}`, node.line);
   if (n.local && !loc) {
     // #FC-Name: Rückgabewert der Funktion
     if (ctx.block.type === 'FC' && (lc(n.name) === lc(ctx.block.name) || lc(n.name) === 'ret_val') && !chain.length) {
@@ -628,6 +648,7 @@ function checkRef(node, ctx, write) {
     }
     if (db) {
       if (!chain.length) {
+        if (plcUdt(st, db.of)) return { root: 'db', db: db.name, path: [], type: normType(st, db.of), show: `"${db.name}"` };
         if (db.of) return { root: 'db', db: db.name, path: [], type: normType(st, db.of), fb: !PLC_STD_FB[normType(st, db.of)], std: !!PLC_STD_FB[normType(st, db.of)], show: `"${db.name}"` };
         throw new PlcError(`"${db.name}" ist ein Datenbaustein – Variable dahinter angeben: "${db.name}".Name`, node.line);
       }
@@ -689,6 +710,14 @@ function checkExpr(e, ctx) {
   switch (e.k) {
     case 'lit': e.t = e.lt; return e.t;
     case 'name': case 'field': case 'index': {
+      const g = globalConst(e, ctx);
+      if (g) { // Anwenderkonstante: fester Wert
+        e.k = 'lit';
+        e.lt = constType(g);
+        e.v = plcInitValue(e.lt, g.value);
+        e.t = e.lt;
+        return e.t;
+      }
       const r = checkRef(e, ctx, false);
       if (r.fb || r.std) throw new PlcError(`${r.show} ist eine Instanz – einen Ausgang lesen, z. B. ${r.show}.Q`, e.line);
       e.ref = r;
@@ -778,7 +807,7 @@ function checkCall(e, ctx, statement) {
     if (conv) {
       need(1);
       const [, from, to] = conv;
-      if (ts[0] !== from && !(from === 'INT' && ts[0] === 'ANYINT') && !(from === 'DINT' && (ts[0] === 'ANYINT' || ts[0] === 'INT'))) throw new PlcError(`${up} erwartet ${from}, nicht ${ts[0]}`, e.line);
+      if (ts[0] !== from && !(isInt(from) && assignErr(from, ts[0]) === null)) throw new PlcError(`${up} erwartet ${from}, nicht ${ts[0]}`, e.line);
       if ((from === 'TIME' || to === 'TIME') && ![from, to].includes('DINT')) throw new PlcError('TIME nur mit DINT umwandeln (TIME_TO_DINT, DINT_TO_TIME)', e.line);
       e.t = to;
     } else if (up === 'ABS') { need(1); nums(); e.t = ts[0]; } else if (FN1.includes(up)) { need(1); nums(); e.t = 'REAL'; } else if (up === 'MIN' || up === 'MAX') {
@@ -1124,6 +1153,16 @@ export function plcCompile(st) {
     if (names.has(n)) errors.push({ block: 'io', msg: `„${x.name}“ ist PLC-Variable und Baustein zugleich` });
     tagNames.add(n);
   }
+  const constNames = new Set();
+  for (const c of plcConsts(st)) {
+    const n = lc(c.name);
+    const bad = (msg) => errors.push({ block: 'io', msg });
+    if (constNames.has(n)) bad(`Konstante „${c.name}“ doppelt`);
+    if (tagNames.has(n)) bad(`„${c.name}“ ist PLC-Variable und Konstante zugleich`);
+    if (names.has(n)) bad(`„${c.name}“ ist Baustein und Konstante zugleich`);
+    if (!PLC_ELEM.includes(String(c.type || 'INT').toUpperCase())) bad(`Konstante „${c.name}“: Datentyp „${c.type}“ gibt es nicht`);
+    constNames.add(n);
+  }
   if (!plcMain(st)) errors.push({ block: null, msg: 'Main [OB1] fehlt' });
   for (const b of plcBlocks(st)) {
     if (b.type === 'UDT') {
@@ -1136,7 +1175,7 @@ export function plcCompile(st) {
     if (b.type === 'DB') {
       if (b.of) {
         const fb = plcBlockByName(st, b.of);
-        if (!fb || fb.type !== 'FB') errors.push({ block: b.id, msg: `${b.name}: Instanz-DB zu „${b.of}“ – diesen FB gibt es nicht` });
+        if (!fb || (fb.type !== 'FB' && fb.type !== 'UDT')) errors.push({ block: b.id, msg: `${b.name}: Instanz-DB zu „${b.of}“ – diesen FB bzw. PLC-Datentyp gibt es nicht` });
       } else {
         const declErrors = [];
         blockScope(st, b, declErrors);
@@ -1198,7 +1237,7 @@ export function plcInit(st) {
   const dbs = {};
   for (const b of plcBlocks(st)) {
     if (b.type !== 'DB') continue;
-    if (b.of) dbs[b.name] = makeInstance(st, normType(st, b.of));
+    if (b.of) dbs[b.name] = makeValue(st, normType(st, b.of));
     else {
       const o = {};
       for (const v of plcVars(b, 'static')) if (v.name) o[String(v.name).trim()] = makeValue(st, normType(st, v.type), v.init);
@@ -1320,7 +1359,7 @@ function locate(rt, ref, frame, path0 = ref.path) {
     o = base[0][base[1]];
     path = path.slice(1);
   } else o = frame.mem;
-  if (!path.length) return [{ v: o }, 'v'];
+  if (!path.length) return ref.root === 'db' ? [rt.dbs, ref.db] : [{ v: o }, 'v'];
   for (let i = 0; i < path.length - 1; i++) {
     o = o?.[path[i]];
     if (o === undefined || o === null) throw new PlcError(`${ref.show}: Instanz fehlt`);
@@ -1418,6 +1457,7 @@ function convertTo(to, v, from) {
 function arith(t, v, line) {
   if (t === 'INT') return wrap16(v);
   if (t === 'DINT' || t === 'TIME') return wrap32(v);
+  if (t === 'UINT' || t === 'UDINT') return plcCoerce(t, v);
   if (t === 'ANYINT') return Math.trunc(v);
   if (!Number.isFinite(v)) throw new PlcError('Rechenfehler (Division durch 0 oder Überlauf)', line);
   return v;

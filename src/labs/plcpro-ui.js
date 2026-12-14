@@ -5,7 +5,7 @@
 // Bearbeiten). Darunter die Anlage (dieselbe wie im SPS-Labor, plant-ui.js) und das HMI. ▶ Start / ⏸ / ⏹ wie
 // im SPS-Labor. Rechnen, Übersetzen, Laufzeit: plc-core.js.
 
-import { plcCompile, plcInit, plcCycle, plcResume, plcErrorText, plcCallTree, plcBlocks, plcBlockByName, plcBlockLabel, plcVars, plcAllVars, plcHmiDb, plcNewBlock, plcShow, plcCoerce, tagType, hmiFromDb, fupSvg, fupToScl, fupPins, fupOuts, fupPinAt, fupSetPinAt, fupGetIn, fupHasOut, FUP_BOXES, FUP_CMP, PLC_ELEM, PLC_STD_FB, PLC_SECTIONS, PLC_SECTION_LABEL } from './plc-core.js';
+import { plcCompile, plcInit, plcCycle, plcResume, plcErrorText, plcCallTree, plcBlocks, plcBlockByName, plcBlockLabel, plcVars, plcAllVars, plcHmiDb, plcUdt, plcConsts, plcNewBlock, plcShow, plcCoerce, tagType, hmiFromDb, fupSvg, fupToScl, fupPins, fupOuts, fupPinAt, fupSetPinAt, fupGetIn, fupHasOut, FUP_BOXES, FUP_CMP, PLC_ELEM, PLC_STD_FB, PLC_SECTIONS, PLC_SECTION_LABEL } from './plc-core.js';
 import { spsInputSignal, spsNextAddr, spsInsertIo } from './lab-core.js';
 import { h, field, mountZoomViewport } from './labs.js';
 import { plantInit, plantStep, plantInputs, plantInputNames, plantAnalogNames, plantUpgrade } from './plant-core.js';
@@ -13,6 +13,9 @@ import { mountLabHardware } from './hardware.js';
 import { mountPlant } from './plant-ui.js';
 import { mountHmi } from './hmi-ui.js';
 import { hmiWrites, hmiInternals, hmiEnsureDb } from './hmi-core.js';
+import { mesInit, mesStep } from './mes-core.js';
+import { mountMes } from './mes-ui.js';
+import { PRO_EXAMPLES } from './pro-examples.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const CYCLE_MS = 50;
@@ -37,6 +40,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   let prog = plcCompile(st);
   let rt = null;
   let world = null;
+  let mesRt = null;      // MES im Lauf: Stand der Aufträge, Protokoll
   let timer = 0;
   const pressed = {};    // PLC-Eingang (id) → betätigt
   const hmiPress = {};   // HMI-Variable → gedrückt/eingeschaltet
@@ -243,6 +247,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       renderLive();
       return;
     }
+    if (st.mes) mesStep(st, mesRt ||= mesInit(), rt, CYCLE_MS);
     if (st.plant) {
       world ||= newWorld();
       plantStep(st.plant, world, rt.tags, CYCLE_MS / 1000);
@@ -275,7 +280,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   function stepInto() {
     if (!prog.ok) { start(); return; }
     if (rt?.gen) { cont('step'); return; }
-    if (!rt || rt.error) { rt = plcInit(st); world = newWorld(); }
+    if (!rt || rt.error) { rt = plcInit(st); world = newWorld(); mesRt = mesInit(); }
     clearInterval(timer);
     timer = 0;
     rt.stepMode = 'into';
@@ -286,7 +291,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   function step() {
     if (!prog.ok) { start(); return; }
     if (rt?.gen) { cont('cycle'); return; }
-    if (!rt || rt.error) { rt = plcInit(st); world = newWorld(); }
+    if (!rt || rt.error) { rt = plcInit(st); world = newWorld(); mesRt = mesInit(); }
     clearInterval(timer);
     timer = 0;
     tick();
@@ -296,6 +301,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     if (!prog.ok) { say(`⚠️ Erst die Fehler beheben: ${plcErrorText(st, prog.errors[0])}`); renderStatus(); return; }
     rt = plcInit(st);
     world = newWorld();
+    mesRt = mesInit();
     tick();
     clearInterval(timer);
     timer = setInterval(tick, CYCLE_MS);
@@ -306,10 +312,11 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     if (!prog.ok) { stop(); return; }
     rt = plcInit(st);
     world = newWorld();
+    mesRt = mesInit();
   }
   function pause() { clearInterval(timer); timer = 0; renderBar(); }
   function resume() { if (!rt || rt.error) return start(); if (rt.gen) { cont('run'); return; } clearInterval(timer); timer = setInterval(tick, CYCLE_MS); renderBar(); }
-  function stop() { clearInterval(timer); timer = 0; rt = null; world = null; hw.stop(); renderBar(); renderLive(); }
+  function stop() { clearInterval(timer); timer = 0; rt = null; world = null; mesRt = null; hw.stop(); renderBar(); renderLive(); }
 
   function renderBar() {
     const running = !!timer;
@@ -344,6 +351,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     el.querySelectorAll('[data-lamp]').forEach((l) => l.classList.toggle('sps-on', !!rt && !!rt.tags[l.dataset.lamp]));
     el.querySelectorAll('[data-num]').forEach((l) => { l.textContent = rt ? plcShow(l.dataset.type || 'INT', rt.tags[l.dataset.num]) : '–'; });
     if (sel.kind === 'block') { paintFupValues(); paintScl(); }
+    if (sel.kind === 'mes') mes.live();
   }
   /** Wert zum Beobachten: scope = tag | db:<Name> | inst:<FB-Name>. */
   function watchValue(scope, path) {
@@ -423,7 +431,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       ...udts.map((b) => item(b.name, { kind: 'block', id: b.id }, { icon: TYPE_ICON.UDT, bad: errorsOf(b.id).length > 0, lock: !!b.locked, title: b.comment || 'PLC-Datentyp (Struktur)' })),
       h('div', { class: 'pro-nav-head' }, h('span', { text: 'Schnittstellen' })),
       item('Anlage ↔ SPS', { kind: 'io' }, { icon: '🔌', bad: errorsOf('io').length > 0, title: 'PLC-Variablen: Eingänge, Ausgänge, Merker der Anlage' }),
-      item('SPS ↔ HMI', { kind: 'hmi' }, { icon: '🖥', title: 'Variablen des HMI (Datenbaustein) und ihre Bedienelemente' }));
+      item('SPS ↔ HMI', { kind: 'hmi' }, { icon: '🖥', title: 'Variablen des HMI (Datenbaustein) und ihre Bedienelemente' }),
+      ...(teacher || st.mes ? [item('SPS ↔ MES', { kind: 'mes' }, { icon: '🏭', lock: !!st.mes?.locked, title: 'Auftragstabelle des MES: Was ist an welchem Werkstückträger zu tun?' })] : []));
   }
 
   function popNewBlock(e) {
@@ -435,7 +444,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       go({ kind: 'block', id: b.id });
     };
     const lang = h('select', {}, h('option', { value: 'SCL' }, 'SCL'), h('option', { value: 'FUP' }, 'FUP'));
-    const ofSel = h('select', {}, ...fbs.map((b) => h('option', { value: b.name }, b.name)));
+    const udts = blocks().filter((b) => b.type === 'UDT');
+    const ofSel = h('select', {}, ...fbs.map((b) => h('option', { value: b.name }, b.name)), ...udts.map((b) => h('option', { value: b.name }, `${b.name} (PLC-Datentyp)`)));
     openPop(e, 'Neuer Baustein',
       h('div', { class: 'lab-row' }, h('span', { text: 'Sprache des ersten Netzwerks ' }), lang),
       h('div', { class: 'lab-row' },
@@ -443,7 +453,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
         h('button', { type: 'button', class: 'lab-btn', title: 'Funktion ohne Gedächtnis, wahlweise mit Rückgabewert', onclick: () => addBlock('FC', { lang: lang.value }) }, 'ƒ FC'),
         h('button', { type: 'button', class: 'lab-btn', title: 'Globaler Datenbaustein', onclick: () => addBlock('DB') }, '▤ Globaler DB'),
         h('button', { type: 'button', class: 'lab-btn', title: 'PLC-Datentyp (Struktur, UDT)', onclick: () => addBlock('UDT', { name: freeName('UDT_Daten'), vars: { fields: [] } }) }, '⊞ PLC-Datentyp')),
-      fbs.length ? h('div', { class: 'lab-row' }, h('span', { text: 'Instanz-DB von ' }), ofSel,
+      fbs.length || udts.length ? h('div', { class: 'lab-row' }, h('span', { text: 'Instanz-DB von ' }), ofSel,
         h('button', { type: 'button', class: 'lab-btn', onclick: () => addBlock('DB', { of: ofSel.value, name: freeName(`${ofSel.value}_DB`) }) }, '▤ Instanz-DB')) : null,
       !plcHmiDb(st) ? h('div', { class: 'lab-row' }, h('button', { type: 'button', class: 'lab-btn', onclick: () => addBlock('DB', { name: freeName('HMI'), hmi: true, comment: 'Schnittstelle SPS–HMI' }) }, '🖥 HMI-Datenbaustein')) : null);
   }
@@ -473,6 +483,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     editor.replaceChildren(...[
       h('h4', { class: 'pro-h', text: '🧭 Bausteinstruktur' }),
       h('p', { class: 'lab-hint', text: 'Main [OB1] läuft in jedem Zyklus und ruft die übrigen Bausteine auf. Antippen öffnet den Baustein.' }),
+      teacher ? h('div', { class: 'lab-row' }, h('span', { class: 'lab-label', text: 'Beispielprojekt einsetzen:' }),
+        ...PRO_EXAMPLES.map((x) => h('button', { type: 'button', class: 'lab-btn', title: x.title, onclick: () => useExample(x) }, `📂 ${x.label}`))) : null,
       h('ul', { class: 'pro-tree' }, ...tree.roots.map(node)),
       tree.rest.length ? h('div', {}, h('div', { class: 'lab-label', text: 'Nicht aufgerufen' }), h('ul', { class: 'pro-tree' }, ...tree.rest.map(node))) : null,
       dbs.length ? h('div', {}, h('div', { class: 'lab-label', text: 'Datenbausteine' }), h('div', { class: 'lab-row' }, ...dbs.map((b) => h('button', { type: 'button', class: 'pro-chip pro-db', title: b.of ? `Instanz von ${b.of}` : b.hmi ? 'HMI' : 'global', onclick: () => go({ kind: 'block', id: b.id }) }, `▤ ${plcBlockLabel(b)}${b.of ? ` → ${b.of}` : b.hmi ? ' · HMI' : ''}`)))) : null,
@@ -491,7 +503,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       field(String(b.no ?? ''), (v) => { b.no = Math.max(1, Math.round(Number(v) || 1)); changed(); }, { size: 3, disabled: !ok || b.type === 'OB' }),
       b.type === 'FC' ? h('label', { class: 'lab-setting', title: 'Rückgabewert der Funktion (Return) – im Code: #Name := Wert;' }, 'Return ',
         h('select', { disabled: !ok, onchange: (e) => { b.ret = e.target.value; changed(); } }, ...['VOID', ...PLC_ELEM].map((t) => h('option', { value: t, selected: (b.ret || 'VOID') === t }, t)))) : null,
-      isInst ? h('span', { class: 'lab-hint', text: `Instanz-DB von ${b.of} – die Variablen legt der FB fest.` }) : null,
+      isInst ? h('span', { class: 'lab-hint', text: plcUdt(st, b.of) ? `Datenbaustein vom PLC-Datentyp ${b.of} – die Variablen legt er fest.` : `Instanz-DB von ${b.of} – die Variablen legt der FB fest.` }) : null,
       h('span', { style: { flex: '1' } }),
       // Lehrkraft: frei → 🔒 Schnittstelle (Deklaration fest, Netzwerke frei; nur OB/FB/FC) → 🔒 ganz fest → frei
       teacher ? h('button', { type: 'button', class: `lab-mini${b.locked || b.lockVars ? ' lab-on' : ''}`, title: b.locked ? 'Für Schüler ganz fest (nur ansehen) – klicken: freigeben' : b.lockVars ? 'Schnittstelle fest (Input, Output, InOut): Schüler ergänzen Static/Temp und programmieren die Netzwerke – klicken: ganz fest' : 'Für Schüler festlegen – klicken: erst Schnittstelle, dann ganz', onclick: () => {
@@ -560,10 +572,15 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const scope = b.type === 'DB' ? `db:${b.name}` : b.type === 'FB' ? `inst:${b.name}` : null;
     const rows = [];
     if (isInst) {
-      for (const v of plcAllVars(st, b)) {
+      // PLC-Datentyp: Strukturen darin aufgeklappt (Query.xStart …)
+      const flat = (list, pre = '', depth = 0) => list.flatMap((v) => {
+        const u = depth < 5 ? plcUdt(st, v.type) : null;
+        return u ? flat(plcVars(u, 'fields').map((x) => ({ ...x, sec: v.sec })), `${pre}${v.name}.`, depth + 1) : [{ ...v, name: pre + v.name }];
+      });
+      for (const v of plcUdt(st, b.of) ? flat(plcAllVars(st, b)) : plcAllVars(st, b)) {
         const t = String(v.type).toUpperCase();
         rows.push(h('tr', {}, h('td', { class: 'pro-sec', text: PLC_SECTION_LABEL[v.sec] }), h('td', { text: v.name }), h('td', { text: v.type }), h('td', { text: v.init || '' }), h('td', { text: v.comment || '' }),
-          h('td', { class: 'pro-watch', 'data-watch': PLC_ELEM.includes(t) ? `db:${b.name}|${v.name}|${t}` : '' })));
+          h('td', { class: 'pro-watch', 'data-watch': PLC_ELEM.includes(t) || /^ARRAY/.test(t) ? `db:${b.name}|${v.name}|${t}` : '' })));
       }
     }
     for (const sec of secs) {
@@ -589,7 +606,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
         rows.push(h('tr', {},
           h('td', {}),
           h('td', {}, field(v.name ?? '', (x) => { v.name = x.trim(); changed(); }, { size: 10, disabled: !ok })),
-          h('td', {}, field(v.type ?? '', (x) => { v.type = x.trim(); if (!PLC_ELEM.includes(v.type.toUpperCase()) && !/^ARRAY/i.test(v.type)) v.init = ''; changed(); }, { size: 12, disabled: !ok, list: listId, class: 'pro-mono', title: 'Datentyp: BOOL, INT, DINT, REAL, TIME, PLC-Datentyp, ARRAY[1..10] OF INT, im FB unter Static auch TON, CTU, … oder ein FB' })),
+          h('td', {}, field(v.type ?? '', (x) => { v.type = x.trim(); if (!PLC_ELEM.includes(v.type.toUpperCase()) && !/^ARRAY/i.test(v.type)) v.init = ''; changed(); }, { size: 12, disabled: !ok, list: listId, class: 'pro-mono', title: 'Datentyp: BOOL, INT, DINT, UINT, UDINT, REAL, TIME, PLC-Datentyp, ARRAY[1..10] OF INT, im FB unter Static auch TON, CTU, … oder ein FB' })),
           h('td', {}, elem || arr ? field(v.init ?? '', (x) => { v.init = x.trim(); changed(); }, { size: 6, disabled: !ok, placeholder: arr ? '0 oder 1, 2, 3' : t === 'BOOL' ? 'FALSE' : t === 'TIME' ? 'T#0s' : '0', title: arr ? 'Startwert: eine Zahl für alle Elemente oder eine Liste' : 'Startwert' }) : ''),
           h('td', {}, field(v.comment ?? '', (x) => { v.comment = x; changed(false); }, { size: 16, disabled: !ok, placeholder: 'Kommentar' })),
           b.hmi ? h('td', { class: 'pro-hmi-use', text: hmiUse(v.name) }) : null,
@@ -814,8 +831,9 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       else { const fb = plcBlockByName(st, v.type); for (const o of plcVars(fb, 'output')) out.push(`#${v.name}.${o.name}`); }
     }
     for (const x of io()) if (x.name) out.push(`"${String(x.name).trim()}"`);
+    for (const c of plcConsts(st)) out.push(`"${String(c.name).trim()}"`);
     for (const db of blocks().filter((x) => x.type === 'DB')) {
-      if (db.of) { const fb = plcBlockByName(st, db.of); for (const o of plcVars(fb, 'output')) out.push(`"${db.name}".${o.name}`); } else for (const v of plcVars(db, 'static')) if (v.name) out.push(`"${db.name}".${v.name}`);
+      if (db.of) { const fb = plcBlockByName(st, db.of); for (const o of plcVars(fb, fb?.type === 'UDT' ? 'fields' : 'output')) out.push(`"${db.name}".${o.name}`); } else for (const v of plcVars(db, 'static')) if (v.name) out.push(`"${db.name}".${v.name}`);
     }
     return out;
   }
@@ -971,7 +989,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
           changed();
         } }, ...TAG_KINDS.map(([k, l]) => h('option', { value: k, selected: x.kind === k }, l)))),
         h('td', {}, field(x.name ?? '', (v) => { x.name = v.trim(); changed(); }, { size: 8, disabled: !ok, class: dup ? 'lab-bad' : '', title: dup ? 'Name doppelt' : 'Name der PLC-Variable' })),
-        h('td', {}, h('select', { disabled: !ok, onchange: (e) => { x.type = e.target.value; changed(); } }, ...['BOOL', 'INT', 'DINT', 'REAL'].map((k) => h('option', { value: k, selected: t === k }, k)))),
+        h('td', {}, h('select', { disabled: !ok, onchange: (e) => { x.type = e.target.value; changed(); } }, ...['BOOL', 'INT', 'DINT', 'UINT', 'UDINT', 'REAL'].map((k) => h('option', { value: k, selected: t === k }, k)))),
         h('td', {}, field(x.addr ?? '', (v) => { x.addr = v.trim(); changed(false); }, { size: 6, disabled: !ok, placeholder: { in: '%I0.0', out: '%Q0.0', mem: '%M0.0' }[x.kind] || '' })),
         h('td', {}, field(x.desc ?? '', (v) => { x.desc = v; changed(false); }, { size: 16, disabled: !ok, placeholder: 'Kommentar' })),
         h('td', {}, x.kind === 'in' && t === 'BOOL' ? h('select', { disabled: !ok, onchange: (e) => { x.contact = e.target.value; pressed[x.id] = false; changed(); } }, ...CONTACTS.map(([k, l]) => h('option', { value: k, selected: (x.contact || 'NO') === k }, l))) : ''),
@@ -998,7 +1016,37 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
         h('button', { type: 'button', class: 'lab-btn', onclick: add('in') }, '+ Eingang'),
         h('button', { type: 'button', class: 'lab-btn', onclick: add('out') }, '+ Ausgang'),
         h('button', { type: 'button', class: 'lab-btn', onclick: add('mem') }, '+ Merker')),
+      ...constTable(),
       ...errorsOf('io').map((e) => h('div', { class: 'lab-err', text: `⚠ ${e.msg}` })));
+  }
+  /** Anwenderkonstanten: feste Werte mit Namen, im Programm "NAME" – z. B. Befehle einer Schnittstelle. */
+  function constTable() {
+    const list = st.consts || [];
+    const canAdd = teacher || !list.some((c) => c.locked);
+    const addConst = () => {
+      const used = new Set([...list.map((c) => lc(c.name)), ...io().map((x) => lc(x.name)), ...blocks().map((b) => lc(b.name))]);
+      let k = 1;
+      while (used.has(`konst_${k}`)) k++;
+      (st.consts ||= []).push({ id: uid('c'), name: `KONST_${k}`, type: 'INT', value: '0', comment: '' });
+      changed();
+    };
+    const rows = list.map((c) => {
+      const ok = can(c);
+      const t = String(c.type || 'INT').toUpperCase();
+      return h('tr', {},
+        h('td', {}, field(c.name ?? '', (v) => { c.name = v.trim(); changed(); }, { size: 14, disabled: !ok, title: 'Name der Konstante' })),
+        h('td', {}, h('select', { disabled: !ok, onchange: (e) => { c.type = e.target.value; changed(); } }, ...PLC_ELEM.map((k) => h('option', { value: k, selected: t === k }, k)))),
+        h('td', {}, field(c.value ?? '', (v) => { c.value = v.trim(); changed(); }, { size: 6, disabled: !ok, placeholder: t === 'TIME' ? 'T#0s' : t === 'BOOL' ? 'FALSE' : '0' })),
+        h('td', {}, field(c.comment ?? '', (v) => { c.comment = v; changed(false); }, { size: 20, disabled: !ok, placeholder: 'Kommentar' })),
+        h('td', { class: 'lab-acts' },
+          teacher ? h('button', { type: 'button', class: `lab-mini${c.locked ? ' lab-on' : ''}`, title: 'Für Schüler festlegen', onclick: () => { if (c.locked) delete c.locked; else c.locked = true; changed(); } }, c.locked ? '🔒' : '🔓') : c.locked ? h('span', { title: 'vorgegeben', text: '🔒' }) : null,
+          ok ? h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Konstante löschen', onclick: () => { st.consts = list.filter((x) => x !== c); changed(); } }, '✕') : null));
+    });
+    return [
+      h('div', { class: 'lab-label pro-consts', text: 'Anwenderkonstanten' }),
+      rows.length ? h('table', { class: 'lab-table' }, h('thead', {}, h('tr', {}, ...['Name', 'Datentyp', 'Wert', 'Kommentar', ''].map((x) => h('th', { text: x })))), h('tbody', {}, ...rows)) : null,
+      h('div', { class: 'lab-row' }, canAdd ? h('button', { type: 'button', class: 'lab-btn', title: 'Fester Wert mit Namen, im Programm als "NAME"', onclick: addConst }, '+ Konstante') : null),
+    ].filter(Boolean);
   }
   function press(x, v) {
     pressed[x.id] = v;
@@ -1046,7 +1094,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     },
     isLatch: (n) => hmiKind(n) === 'tag' && ioOf(n).contact === 'latch',
     contactOf: (n) => ioOf(n)?.contact,
-    newVar: { label: '+ im HMI-DB', title: 'Variable im HMI-Datenbaustein anlegen und hier verwenden', types: ['BOOL', 'INT', 'DINT', 'REAL'], make: (n, type, comment) => {
+    newVar: { label: '+ im HMI-DB', title: 'Variable im HMI-Datenbaustein anlegen und hier verwenden', types: ['BOOL', 'INT', 'DINT', 'UINT', 'REAL'], make: (n, type, comment) => {
       const vars = ((hmiEnsureDb(st).vars ||= {}).static ||= []);
       if (!vars.some((v) => lc(v.name) === lc(n))) vars.push({ id: uid('v'), name: n, type, init: '', comment });
     } },
@@ -1078,6 +1126,31 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   });
   hwRef = hw;
 
+  // ---------- Schnittstelle SPS ↔ MES (mes-ui.js) ----------
+  const mes = mountMes({
+    getSt: () => st, teacher, uid, run: () => mesRt, rt: () => rt,
+    structure: () => changed(), save: () => { onChange(clone(st)); renderNav(); },
+  });
+
+  /** Beispielprojekt einsetzen (Lehrkraft): ersetzt den ganzen Stand des Labors. */
+  async function useExample(ex) {
+    if (!confirm(`„${ex.label}“ einsetzen? Bausteine, Anlage und HMI dieses Labors werden ersetzt.`)) return;
+    let next;
+    try { next = await ex.load(); } catch (_) { say('⚠️ Das Beispiel ließ sich nicht laden – besteht eine Verbindung?'); return; }
+    stop();
+    for (const k of Object.keys(pressed)) delete pressed[k];
+    for (const k of [hmiPress, hmiValue]) for (const n of Object.keys(k)) delete k[n];
+    hmiIm.clear();
+    st = next;
+    plantUpgrade(st.plant);
+    for (const x of io()) if (x.kind === 'in' && x.contact === 'latch' && x.start) pressed[x.id] = true;
+    applySplit();
+    layoutFull();
+    sel = { kind: 'overview' };
+    changed();
+    say(`„${ex.label}“ eingesetzt`);
+  }
+
   function renderEditor() {
     if (sel.kind === 'block') {
       const b = blockById(sel.id);
@@ -1086,6 +1159,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     }
     if (sel.kind === 'io') renderIo();
     else if (sel.kind === 'hmi') renderHmiEdit();
+    else if (sel.kind === 'mes') mes.render(editor);
     else renderOverview();
   }
   function renderAll() { seedHmi(); renderBar(); renderNav(); renderEditor(); renderLive(); }

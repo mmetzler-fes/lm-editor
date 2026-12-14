@@ -151,7 +151,7 @@ export function mountHmi(host, ctx) {
     const d = HMI_TYPES[it.type];
     const set = (k) => (v) => { if (v === '' || v === undefined) delete it[k]; else it[k] = v; changed(); };
     const num = (k, size = 4) => field(String(it[k] ?? ''), (x) => { const v = parseFloat(String(x).replace(',', '.')); if (Number.isFinite(v)) set(k)(v); else if (!String(x).trim()) set(k)(''); }, { size });
-    const fits = (v) => (d.bool ? String(v.type).toUpperCase() === 'BOOL' : ['INT', 'DINT', 'REAL', 'TIME', ...(d.write ? [] : ['STRING'])].includes(String(v.type).toUpperCase()));
+    const fits = (v) => (d.bool ? String(v.type).toUpperCase() === 'BOOL' : ['INT', 'DINT', 'UINT', 'UDINT', 'REAL', 'TIME', ...(d.write ? [] : ['STRING'])].includes(String(v.type).toUpperCase()));
     const rows = [];
     if (!d.none) {
       const varSelect = (cur, list, on) => h('select', { onchange: (ev) => on(ev.target.value) },

@@ -10,6 +10,7 @@
 // Stand eines Labors: `preset` (Vorgabe der Lehrkraft) und – je Schüler – `state` mit demselben Aufbau.
 // labMerge() setzt beides zusammen: Was die Lehrkraft mit locked: true festlegt, gilt immer.
 
+import { mesValidate } from './mes-core.js';
 import { plantSvgParts, plantUpgrade, plantExample } from './plant-core.js';
 import { plcDefault, plcOverviewSvg, hmiPrintSvg, plcHmiDb, plcVars } from './plc-core.js';
 import { codeDefault, codeValidate, codeLangLabel, codeScore, checkRules, parsonsPieces, parsonsShuffled, parsonsCode } from './code-core.js';
@@ -1899,7 +1900,7 @@ const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurv
 /** Startcode des ESP32-Labors (ohne Vorgabe). */
 const ESP32_START = '// ESP32 auf dem Carrier-Board: die unterste LED blinkt.\n// LEDs der Leiste sind nullaktiv: LOW = an.\n\nconst int LED = 9;\n\nvoid setup()\n{\n  pinMode(LED, OUTPUT);\n}\n\nvoid loop()\n{\n  digitalWrite(LED, LOW);\n  delay(500);\n  digitalWrite(LED, HIGH);\n  delay(500);\n}\n';
 /** Listen, deren Einträge die Lehrkraft einzeln mit locked: true festlegen kann. */
-const LOCKABLE = { zeiger: ['items'], bode: ['params', 'curves'], ortskurve: ['params', 'curves'], logik: ['parts', 'wires'], sps: ['io', 'steps'], spspro: ['io', 'blocks'] };
+const LOCKABLE = { zeiger: ['items'], bode: ['params', 'curves'], ortskurve: ['params', 'curves'], logik: ['parts', 'wires'], sps: ['io', 'steps'], spspro: ['io', 'blocks', 'consts'] };
 
 export function labDefault(name) {
   return DEFAULTS[name] ? DEFAULTS[name]() : {};
@@ -1970,6 +1971,7 @@ export function labMerge(name, preset, state) {
   // SPS-Labor: Das HMI-Bild baut nur die Lehrkraft (Vorgabe) – Schüler bedienen es.
   if (name === 'sps') { if (base.hmi) out.hmi = JSON.parse(JSON.stringify(base.hmi)); else delete out.hmi; }
   if (name === 'spspro' && base.hmi?.locked) out.hmi = JSON.parse(JSON.stringify(base.hmi));
+  if (name === 'spspro' && base.mes?.locked) out.mes = JSON.parse(JSON.stringify(base.mes));
   if (name === 'logik' && base.lockAll) {
     const ids = new Set((base.parts || []).map((p) => p.id));
     out.parts = [...(base.parts || []).map((p) => ({ ...p, locked: true, on: (state.parts || []).find((q) => q.id === p.id)?.on ?? p.on })),
@@ -1993,6 +1995,7 @@ export function labPasted(name, preset, state, teacher = false) {
     if (Array.isArray(st[key])) st[key] = st[key].map((x) => { if (x && typeof x === 'object') { const { locked: _l, ...rest } = x; return rest; } return x; });
   }
   if (st.plant && typeof st.plant === 'object') delete st.plant.locked;
+  if (st.mes && typeof st.mes === 'object') delete st.mes.locked;
   return labMerge(name, preset, st);
 }
 
@@ -2005,7 +2008,7 @@ export function labValidate(block) {
     else if (JSON.stringify(block.preset).length > LAB_MAX_JSON) errors.push('preset: zu groß.');
     else {
       const p = block.preset;
-      const listMax = { items: 80, params: 30, curves: 10, parts: 200, wires: 400, io: 120, steps: 80, blocks: 60 };
+      const listMax = { items: 80, params: 30, curves: 10, parts: 200, wires: 400, io: 120, steps: 80, blocks: 60, consts: 100 };
       for (const [k, max] of Object.entries(listMax)) {
         if (p[k] !== undefined && (!Array.isArray(p[k]) || p[k].length > max)) errors.push(`preset.${k}: Liste mit höchstens ${max} Einträgen.`);
       }
@@ -2027,6 +2030,7 @@ export function labValidate(block) {
         || (p.hmi.pages !== undefined && (!Array.isArray(p.hmi.pages) || p.hmi.pages.length > 12)))) {
         errors.push('preset.hmi: { w, h, pages?: [{ id, name }], items: [...] } mit höchstens 200 Elementen und 12 Seiten.');
       }
+      if (block.lab === 'spspro' && p.mes !== undefined) errors.push(...mesValidate(p.mes));
       if (block.lab === 'sql') {
         if (p.db !== undefined && !SQL_DB_NAMES.includes(p.db)) errors.push(`preset.db: eine von ${SQL_DB_NAMES.join(', ')} – oder eigenes Skript in preset.script.`);
         if (p.script !== undefined && typeof p.script !== 'string') errors.push('preset.script: MySQL-Skript (CREATE TABLE … ; INSERT INTO …) als Text.');

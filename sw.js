@@ -32,6 +32,8 @@ const CORE = [
   'src/labs/plc-core.js',
   'src/labs/plcpro-ui.js',
   'src/labs/hmi-core.js',
+  'src/labs/mes-core.js', 'src/labs/mes-ui.js',
+  'src/labs/pro-examples.js', 'src/labs/pro-example-cpm.js', 'src/labs/pro-example-cpm-plant.js',
   'src/labs/hmi-ui.js',
   'src/labs/plant-core.js',
   'src/labs/plant-images.js',

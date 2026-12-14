@@ -301,6 +301,19 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .hmi-stage svg { display: block; width: 100%; height: auto; max-height: 62vh; border-radius: 4px; user-select: none; -webkit-user-select: none; touch-action: none; }
 .hmi-stage [data-htype="button"], .hmi-stage [data-htype="switch"], .hmi-stage [data-htype="input"] { cursor: pointer; }
 .hmi-stage .hmi-edit [data-hid] { cursor: move; }
+/* SPS ↔ MES: Auftragstabelle und Protokoll */
+.mes-scroll { overflow-x: auto; }
+.mes-table th input { width: 100%; min-width: 6em; font-weight: 600; }
+.mes-num { text-align: right; }
+.mes-status { display: inline-block; min-width: 5em; padding: 1px 6px; border-radius: 9px; text-align: center; font-size: 0.85em; background: #e2e8f0; color: #334155; }
+.mes-status[data-v="active"] { background: #fde68a; color: #78350f; }
+.mes-status[data-v="done"] { background: #bbf7d0; color: #14532d; }
+.mes-res { display: inline-flex; align-items: center; gap: 2px; margin-right: 8px; }
+.mes-log { margin: 2px 0 0; padding: 4px 6px; list-style: none; max-height: 14em; overflow: auto; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 0.85em; }
+.mes-log li { padding: 1px 0; }
+.mes-time { display: inline-block; min-width: 4.5em; color: #475569; font-variant-numeric: tabular-nums; }
+.mes-warn { color: #b91c1c; }
+.pro-consts { margin-top: 10px; }
 .pro-hmi-use { font-size: 0.85em; color: #475569; }
 /* Beobachten und Haltepunkte im SCL */
 .pro-mode-hit { background: #f59e0b; color: #fff; }

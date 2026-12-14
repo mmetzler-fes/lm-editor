@@ -85,9 +85,9 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   const chainPane = h('div', { class: 'sps-chain-pane' }, h('div', { class: 'lab-row sps-chain-head' }, chainBar, chainZoom.box), canvasViewport);
   // Vollbild: oben Kette und Anlage, unten Statuszeile und Tabelle (scrollt); die waagrechte Trennlinie lässt
   // sich ziehen – st.vsplit = Anteil oben (gespeichert, Doppelklick = Standard). Wie im SPS-Labor Pro.
-  const VSPLIT0 = 0.62;
+  const VSPLIT0 = 0.58;
   // Kette | Anlage: senkrechte Trennlinie zum Ziehen, wo beide nebeneinander stehen (Vollbild, Blatt quer, Dialog) – st.hsplit = Anteil der Kette (gespeichert, Doppelklick = Standard).
-  const HSPLIT0 = 0.34;
+  const HSPLIT0 = 0.35;
   const hsplit = h('div', { class: 'pro-split sps-hsplit', role: 'separator', 'aria-orientation': 'vertical', title: 'Ziehen: Kette und Anlage breiter/schmaler – Doppelklick: Standard' });
   // Anlage | HMI (nur mit HMI-Bild): ebenso ziehbar – st.hmiSplit = Anteil des HMI an der Breite (ohne: Vorgabe aus labs.css).
   const hmiHost = h('div', { class: 'pro-hmi' });
@@ -190,6 +190,20 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   const isFull = () => el.classList.contains('sps-full');
   /** Höhe für beide Bereiche im Vollbild (ohne Leisten, Trennlinie, Rand). */
   const avail = () => Math.max(160, el.clientHeight - mainBox.offsetTop - vsplit.offsetHeight - 10);
+  // Vollbild: Die Kette passt sich ins Fenster ein (ganz sichtbar, mindestens 50 %) – bis man selbst zoomt. Danach gilt
+  // wieder der Zoom von vorher. Echtes Vollbild kommt verzögert, darum auch bei Größenänderung.
+  let chainBefore = null; // Zoom vor dem Vollbild
+  let chainAuto = 0;      // zuletzt selbst eingestellter Zoom
+  function fitChain() {
+    if (!isFull()) {
+      if (chainBefore !== null) { chainZoom.zoomBy(chainBefore / chainZoom.get()); chainBefore = null; }
+      return;
+    }
+    if (chainBefore === null) chainBefore = chainZoom.get();
+    else if (Math.abs(chainZoom.get() - chainAuto) > 1e-3) return; // selbst gezoomt
+    chainZoom.fit(0.5);
+    chainAuto = chainZoom.get();
+  }
   function layoutFull(f = st.vsplit) {
     applyHsplit();
     applyHmi();
@@ -223,7 +237,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const size = `${el.clientWidth}x${el.clientHeight}`;
     if (size === roSize || roFrame) return;
     roSize = size;
-    roFrame = requestAnimationFrame(() => { roFrame = 0; layoutFull(); });
+    roFrame = requestAnimationFrame(() => { roFrame = 0; layoutFull(); if (isFull()) fitChain(); });
   }).observe(el);
   vsplit.addEventListener('pointerdown', (e) => {
     if (!isFull()) return;
@@ -859,7 +873,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     running: () => !!rt,
     onPress: press,
     fullEl: el, // ⛶ Vollbild: das ganze Labor (Start/Stopp, Kette, Anlage, Tabelle)
-    onFull: () => { renderBar(); layoutFull(); },
+    onFull: () => { renderBar(); layoutFull(); fitChain(); },
   });
   function renderAll() { applyHmi(); renderChains(); renderBar(); renderPanel(); }
   // 🔌 Echte Hardware über MQTT (hardware.js): Eingänge zeigen, sofort neu rechnen.

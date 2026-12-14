@@ -55,15 +55,15 @@ export function mountZoomViewport(viewport, content, { min = 0.25, max = 4, fit:
     paintBox();
   }
   const zoomBy = (f) => set(zoom * f);
-  /** Einpassen: ganze Breite (Tabelle) bzw. ganz sichtbar (Kette); nie größer als 100 %. */
-  function fit() {
+  /** Einpassen: ganze Breite (Tabelle) bzw. ganz sichtbar (Kette); nie größer als 100 %, nie kleiner als `least`. */
+  function fit(least = min) {
     content.style.zoom = '1';
     const w = content.scrollWidth || 1;
     const hgt = content.scrollHeight || 1;
     let z = (viewport.clientWidth - 2) / w;
     // Höhe nur, wenn das Fenster eine feste Höhe hat (sonst wächst es mit dem Inhalt)
     if (fitMode === 'contain' && viewport.scrollHeight > viewport.clientHeight + 1) z = Math.min(z, (viewport.clientHeight - 2) / hgt);
-    zoom = clamp(Math.min(1, z));
+    zoom = clamp(Math.max(least, Math.min(1, z)));
     content.style.zoom = String(zoom);
     viewport.scrollLeft = 0;
     viewport.scrollTop = 0;

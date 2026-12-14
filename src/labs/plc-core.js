@@ -1781,6 +1781,8 @@ export function fupSvg(st, net, opts = {}) {
   const ROW = 0.62;
   const HEAD = 0.5;
   const edit = !!opts.edit;
+  /** Klickfläche auf der Leitung hinter einer Box: dort lässt sich eine weitere Box einsetzen. */
+  const after = (x1, x2, y, key) => (edit ? `<g data-after="${esc(key)}" style="cursor:pointer"><title>Box hier einsetzen</title>${R(x1, y - 0.25, x2 - x1, 0.5, { fill: 'none', stroke: 'none', sw: 0, extra: ' pointer-events="all"' })}</g>` : '');
 
   function lay(pin, rid, path) {
     if (!pin || !pin.box) {
@@ -1845,6 +1847,7 @@ export function fupSvg(st, net, opts = {}) {
           const toY = y0 + rowAt[i];
           s += W_(x + colW - (k.pad || 0), toY, x + bx, toY, `${rid}:${path ? `${path}.` : ''}${i}`);
           const p = fupGetIn(box, i, pins[i]);
+          if (p?.box && fupHasOut(st, p.box)) s += after(x + colW - (k.pad || 0), x + bx, toY, `${rid}:${path ? `${path}.` : ''}${i}`);
           if (p?.neg) s += `<circle cx="${r3(x + bx - 0.08)}" cy="${r3(toY)}" r="0.08" fill="#fff" stroke="#334155" stroke-width="0.03"/>`;
         });
         const by = y0 + boxTop;
@@ -1888,6 +1891,7 @@ export function fupSvg(st, net, opts = {}) {
     coils.forEach((c, k) => {
       const w = cw[k];
       s += W_(x, lineY, x + 0.35, lineY, `${r.id}:`);
+      if (r.src?.box) s += after(x, x + 0.35, lineY, `${r.id}:`);
       const cx = x + 0.35;
       const t = String(c.var ?? '').trim();
       s += `<g${edit ? ` data-coil="${esc(r.id)}:${k}" style="cursor:pointer"` : ''}>${R(cx, lineY - 0.3, w, 0.6, { fill: '#f8fafc' })}${T(cx + w / 2, lineY + 0.11, c.op === 'S' ? 'S' : c.op === 'R' ? 'R' : '=', { size: 0.32, anchor: 'middle', bold: true })}${T(cx + w / 2, lineY - 0.4, t || '??', { anchor: 'middle', mono: true, fill: t ? '#1e293b' : '#dc2626' })}</g>`;

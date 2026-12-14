@@ -751,6 +751,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const split = (s) => { const i = s.indexOf(':'); return [s.slice(0, i), s.slice(i + 1)]; };
     host.querySelectorAll('[data-pin]').forEach((g) => g.addEventListener('click', (e) => { const [rid, path] = split(g.dataset.pin); popPin(b, n, rung(rid), path, e); }));
     host.querySelectorAll('[data-box]').forEach((g) => g.addEventListener('click', (e) => { const [rid, path] = split(g.dataset.box); popBox(b, n, rung(rid), path, e); }));
+    host.querySelectorAll('[data-after]').forEach((g) => g.addEventListener('click', (e) => { const [rid, path] = split(g.dataset.after); popAfter(b, rung(rid), path, e); }));
     host.querySelectorAll('[data-coil]').forEach((g) => g.addEventListener('click', (e) => { const [rid, k] = split(g.dataset.coil); popCoil(b, n, rung(rid), Number(k), e); }));
     host.querySelectorAll('[data-add-coil]').forEach((g) => g.addEventListener('click', (e) => {
       const r = rung(g.dataset.addCoil);
@@ -835,9 +836,18 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     }
     return { box };
   }
-  function boxPicker(onPick) {
-    return h('div', { class: 'pro-boxes' }, ...BOX_MENU.map(([group, ops]) => h('div', { class: 'lab-row' }, h('span', { class: 'lab-label', text: `${group}:` }),
+  function boxPicker(onPick, menu = BOX_MENU) {
+    return h('div', { class: 'pro-boxes' }, ...menu.map(([group, ops]) => h('div', { class: 'lab-row' }, h('span', { class: 'lab-label', text: `${group}:` }),
       ...ops.map((op) => h('button', { type: 'button', class: 'lab-mini pro-boxbtn', title: FUP_BOXES[op].label, onclick: () => onPick(op) }, op === 'CMP' ? 'CMP ≥' : op === 'CALL' ? 'FB/FC' : FUP_BOXES[op].sym)))));
+  }
+  /** Auswahl „Box dahinter“: Die Box an `path` (samt Negation) wird erster Eingang der neuen. Ohne Vergleicher und FB/FC (kein BOOL-Eingang vorn). */
+  function afterPicker(r, path) {
+    return boxPicker((op) => { fupSetPinAt(st, r, path, makeBox(op, fupPinAt(st, r, path))); changed(); closePop(); },
+      BOX_MENU.filter(([, ops]) => !ops.includes('CMP') && !ops.includes('CALL')));
+  }
+  function popAfter(b, r, path, e) {
+    if (!r || !can(b) || !fupPinAt(st, r, path)?.box) return;
+    openPop(e, 'Box hier einsetzen', h('div', { class: 'lab-hint', text: 'Die Box davor wird ihr erster Eingang:' }), afterPicker(r, path));
   }
   function popPin(b, n, r, path, e) {
     if (!r || !can(b)) return;
@@ -910,6 +920,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     if (fupHasOut(st, box) && path) {
       rows.push(h('label', { class: 'lab-check' }, h('input', { type: 'checkbox', checked: !!pin.neg, onchange: (ev) => { if (ev.target.checked) pin.neg = true; else delete pin.neg; changed(); } }), ' Ausgang negiert'));
     }
+    if (fupHasOut(st, box)) rows.push(h('div', { class: 'lab-hint', text: 'Box dahinter einsetzen – diese Box wird ihr erster Eingang:' }), afterPicker(r, path));
     rows.push(h('div', { class: 'lab-row' },
       h('button', { type: 'button', class: 'lab-btn', onclick: closePop }, 'Fertig'),
       h('button', { type: 'button', class: 'lab-mini lab-del', title: 'Box entfernen – ihr erster Eingang rückt an ihre Stelle', onclick: () => {

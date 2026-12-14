@@ -263,6 +263,7 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .pro-code:disabled { color: #475569; }
 .pro-fup { overflow-x: auto; }
 .pro-fup svg { display: block; max-width: none; }
+.pro-fup [data-after]:hover rect { fill: rgba(37, 99, 235, 0.25); }
 .pro-as-scl summary { cursor: pointer; font-size: 0.85em; color: #475569; }
 .pro-code-view { margin: 4px 0; padding: 4px 6px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; font: 12px/1.4 ui-monospace, "Liberation Mono", monospace; white-space: pre; overflow-x: auto; }
 .pro-mono, .lab-live input.pro-mono { font-family: ui-monospace, "Liberation Mono", monospace; }

@@ -29,6 +29,8 @@
 //   'text' (Textfeld: Text mittig, fontSize) bzw. 'panel' (Rahmen) – so kommen PLC-Lab-Anlagen herein.
 // Zylinder: magnet: 'Q1' – Elektromagnet an der Kolbenplatte: Bei 1 hält er ein Teil, das die Platte vorn berührt,
 //   und nimmt es mit (auch mit einem Zylinder, auf dem er sitzt); bei 0 lässt er es los (es fällt).
+// Zylinder: clamp: 'MB7' – Klemmung (mechanische Arretierung): Nur bei 1 ist sie gelöst; sonst bleibt der Zylinder stehen,
+//   auch mitten im Hub. Soll er trotzdem fahren, zeigt die Anlage „Klemmung zu“ (world.clamped).
 // Zylinder: ghost (wirkt nicht auf Teile – z. B. Prüfzylinder von oben), press: 'BG10' mit pressDelay (s):
 //   meldet nach dieser Zeit in der vorderen Endlage (bei anliegendem Signal) „Druck erreicht“.
 //   { type: 'gate', x, y, w, h, travel: 8, speed: 2, open: 'QM1', close: 'QM2', isOpen: 'BG1', isClosed: 'BG2',
@@ -554,6 +556,13 @@ function substep(plant, world, out, h) {
     const ret = it.ret ? sig(out, it.ret) && !ext : !ext; // einfachwirkend: Feder zieht zurück
     const before = world.cyl[it.id] ?? cylinderStart(it);
     let pos = before;
+    // Klemmung zu: hält in jeder Lage; merken, ob er gerade dagegen fährt (Anzeige)
+    if (String(it.clamp ?? '').trim()) {
+      const shut = !sig(out, it.clamp);
+      const push = ext && !(it.ret && sig(out, it.ret)) ? before < stroke - EPS : ret && before > EPS;
+      (world.clamped ||= {})[it.id] = shut && push;
+      if (shut) { if (it.press) world.press[it.id] = 0; continue; }
+    }
     if (ext && !(it.ret && sig(out, it.ret))) pos = Math.min(stroke, pos + num(it.speed, 4) * h);
     else if (ret) pos = Math.max(0, pos - num(it.speed, 4) * h);
     world.cyl[it.id] = pos;
@@ -1070,7 +1079,7 @@ export const PLANT_SIGNALS = {
   lamp: [['out', 'out']],
   conveyor: [['out', 'out'], ['rev', 'out'], ['speedVar', 'any']],
   object: [['lit', 'any']],
-  cylinder: [['out', 'out'], ['ret', 'out'], ['ext', 'in'], ['home', 'in'], ['press', 'in']],
+  cylinder: [['out', 'out'], ['ret', 'out'], ['ext', 'in'], ['home', 'in'], ['press', 'in'], ['clamp', 'out']],
   sensor: [['in', 'in']],
   creator: [['out', 'any']],
   gate: [['open', 'out'], ['close', 'out'], ['isOpen', 'in'], ['isClosed', 'in'], ['bar', 'in']],
@@ -1186,11 +1195,13 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
   const order = { destroyer: 0, creator: 1, gate: 1.5, tank: 1.8, object: 2, conveyor: 3, cylinder: 4, lamp: 5, lcd: 5, leds: 5, temp: 5, poti: 6, button: 6, sensor: 8 };
   const rank = (it) => (it.type === 'object' && it.mount ? 4.5 : it.type === 'object' && it.deco ? -1 : it.type === 'conveyor' && it.dir ? -0.5 : order[it.type] ?? 5);
   const parts = []; // [Ebene, Reihenfolge, SVG]
+  const clampNotes = []; // Zylinder, die gegen ihre Klemmung fahren sollen
   const sorted = listMode ? items.map((it, k) => [it, k]).sort((a, b) => num(a[0].z, 0) - num(b[0].z, 0) || a[1] - b[1]).map(([it]) => it)
     : [...items].sort((a, b) => rank(a) - rank(b));
   for (const it of sorted) {
     if (it.type === 'object' && !it.fixed && world) continue; // beweglich: während des Laufs aus der Physik
     if (it.type === 'sensor' && !(listMode && it.look === 'solid')) continue;
+    if (it.type === 'cylinder' && world?.clamped?.[it.id]) clampNotes.push(it);
     if (it.type === 'cylinder' && it.look === 'hidden' && (print || !edit)) continue; // Teile hängen daran
     const { w, h: hh } = plantSize(it);
     const x = it.x || 0;
@@ -1505,6 +1516,16 @@ export function plantSvgParts(p, { world = null, vars = {}, io = [], pressed = {
   for (const chosen of items.filter((x) => selIds.includes(x.id))) {
     const { w, h: hh } = plantSize(chosen);
     o += `<rect x="${r3((chosen.x || 0) - 0.15)}" y="${r3((chosen.y || 0) - 0.15)}" width="${r3(w + 0.3)}" height="${r3(hh + 0.3)}" fill="none" stroke="${chosen.group ? '#ea580c' : '#2563eb'}" stroke-width="0.05" stroke-dasharray="0.2 0.12" pointer-events="none"/>`;
+  }
+  // „Klemmung zu“ am Zylinder, der fahren soll und nicht kann (auch am unsichtbaren Antrieb)
+  for (const it of clampNotes) {
+    const { w, h: hh } = plantSize(it);
+    const bw = 3.1;
+    const x = Math.max(0.1, Math.min(W - bw - 0.1, it.x + w / 2 - bw / 2));
+    const y = Math.max(0.1, Math.min(H - 0.8, it.y + hh / 2 - 0.35));
+    o += `<g class="plant-clamped" pointer-events="none"><rect x="${r3(x)}" y="${r3(y)}" width="${bw}" height="0.7" rx="0.15" fill="#fef2f2" stroke="#dc2626" stroke-width="0.06"/>`
+      + `<path d="M${r3(x + 0.27)} ${r3(y + 0.34)}v-0.1a0.11 0.11 0 0 1 0.22 0v0.1" fill="none" stroke="#dc2626" stroke-width="0.06"/><rect x="${r3(x + 0.2)}" y="${r3(y + 0.33)}" width="0.36" height="0.24" rx="0.04" fill="#dc2626"/>`
+      + `${txt(x + 0.68, y + 0.48, 'Klemmung zu', 0.38, '#b91c1c', 'start')}</g>`;
   }
   return { w: W, h: H, defs, body: o };
 }

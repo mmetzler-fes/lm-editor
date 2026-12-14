@@ -418,3 +418,23 @@ test('Temperatursensor: Finger drauf wärmt, loslassen kühlt; LED-Leiste und 7-
   leds.items[0].mode = 'seg7';
   assert.equal(lit(plantSvg(leds, { vars: { xQ1: 1, xQ2: 1 }, io, print: true })), 2);
 });
+
+test('Zylinder mit Klemmung: fährt nur, solange sie gelöst ist; Anzeige „Klemmung zu“', async () => {
+  const { plantSymbols, plantSvg } = await import('../src/labs/plant-core.js');
+  const plant = { w: 10, h: 10, items: [{ id: 'z', type: 'cylinder', x: 2, y: 1, dir: 'down', stroke: 2, speed: 2, out: 'MB6', ret: 'MB5', ext: 'BG6', home: 'BG5', clamp: 'MB7', look: 'hidden' }] };
+  assert.equal(plantSymbols(plant).get('MB7').kind, 'out');
+  const w = plantInit(plant);
+  const run = (out, t) => { for (let k = 0; k < Math.round(t * 20); k++) plantStep(plant, w, out, 0.05); return w.cyl.z; };
+  assert.equal(run({ MB6: true }, 2), 0); // Klemmung zu: bleibt oben
+  assert.equal(!!plantInputs(plant, w).BG5, true);
+  assert.match(plantSvg(plant, { world: w }), /Klemmung zu/);
+  assert.ok(Math.abs(run({ MB6: true, MB7: true }, 0.5) - 1) < 0.1); // gelöst: fährt
+  assert.doesNotMatch(plantSvg(plant, { world: w }), /Klemmung zu/);
+  const mid = run({ MB6: true }, 1); // mitten im Hub geschlossen: hält
+  assert.ok(mid > 0.9 && mid < 1.1);
+  assert.equal(run({ MB6: true, MB7: true }, 2), 2);
+  assert.equal(run({ MB5: true }, 2), 2); // auch aufwärts nur gelöst
+  assert.equal(run({ MB5: true, MB7: true }, 2), 0);
+  run({ MB5: true }, 0.1); // schon oben: kein Hinweis
+  assert.equal(w.clamped.z, false);
+});

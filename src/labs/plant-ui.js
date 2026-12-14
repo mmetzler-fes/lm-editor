@@ -455,6 +455,16 @@ export function mountPlant(host, ctx) {
     h('option', { value: '', selected: !value }, none),
     ...names(kinds).map((n) => h('option', { value: n, selected: value === n }, n)),
     ...(value && !names(kinds).includes(value) ? [h('option', { value, selected: true }, `${value} (nicht in der Tabelle)`)] : []));
+  /** Wie pick, dazu die Merker der Anlage (z. B. „klemmung“ = Ventil ODER Testtaster). */
+  const pickInt = (value, kinds, onSet, none) => {
+    const own = [...new Set((plant().internal || []).map((n) => String(n).trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+    if (!own.length) return pick(value, kinds, onSet, none);
+    const opt = (n) => h('option', { value: n, selected: value === n }, n);
+    const known = [...names(kinds), ...own];
+    return h('select', { onchange: (e) => onSet(e.target.value) }, h('option', { value: '', selected: !value }, none),
+      h('optgroup', { label: 'Zuordnungstabelle' }, ...names(kinds).map(opt)), h('optgroup', { label: 'Merker der Anlage' }, ...own.map(opt)),
+      ...(value && !known.includes(value) ? [h('option', { value, selected: true }, `${value} (nicht in der Tabelle)`)] : []));
+  };
   const numF = (value, onSet, attrs = {}) => field(String(value ?? ''), (v) => { const n = parseFloat(String(v).replace(',', '.')); if (Number.isFinite(n)) onSet(n); }, { size: 4, inputmode: 'decimal', ...attrs });
   const row = (label, ...kids) => h('div', { class: 'lab-row' }, h('span', { class: 'plant-lbl', text: label }), ...kids);
   const set = (it, key) => (v) => { if (v === '' || v === undefined) delete it[key]; else it[key] = v; changed(); };
@@ -486,6 +496,11 @@ export function mountPlant(host, ctx) {
   };
   const r2 = (v) => Math.round(v * 100) / 100;
 
+  /** Vom Bauteil zu seinem Zylinder – der ist oft unsichtbar und von Bauteilen verdeckt. */
+  function driveBtn(it, e) {
+    const d = it.mount ? (plant().items || []).find((x) => x.id === it.mount && x.type === 'cylinder') : null;
+    return d ? h('button', { type: 'button', class: 'lab-mini', title: 'Einstellungen dieses Zylinders (Signale, Klemmung, Hub …)', onclick: () => { sel = d.id; render(); popItem(d, e); } }, '⚙ Zylinder') : null;
+  }
   function popItem(it, e) {
     const p = plant();
     const title = (PALETTE.find((x) => x[0] === it.type) || [])[1] || it.type;
@@ -516,6 +531,8 @@ export function mountPlant(host, ctx) {
         rows.push(row('Richtung', h('select', { onchange: (ev) => set(it, 'dir')(ev.target.value) }, ...[['right', '→ rechts'], ['left', '← links'], ['up', '↑ oben'], ['down', '↓ unten']].map(([k, l]) => h('option', { value: k, selected: (it.dir || 'right') === k }, l)))),
           row('Ausfahren', pick(it.out, ['out', 'mem'], set(it, 'out'))),
           row('Einfahren', pick(it.ret, ['out', 'mem'], set(it, 'ret'), 'Feder (einfachwirkend)')),
+          row('Klemmung lösen', pickInt(it.clamp, ['out', 'mem'], set(it, 'clamp'), 'ohne Klemmung')),
+          it.clamp ? h('div', { class: 'lab-hint', text: 'Mechanische Arretierung: Der Zylinder fährt nur, solange dieses Signal 1 ist – sonst bleibt er stehen.' }) : null,
           row('Endlage aus', pick(it.ext, ['in'], set(it, 'ext'), 'ohne')), row('Endlage ein', pick(it.home, ['in'], set(it, 'home'), 'ohne')),
           row('Hub', numF(it.stroke, (v) => { cylinderSetStroke(it, v); changed(); }), ' Tempo ', numF(it.speed, set(it, 'speed'))),
           h('label', { class: 'lab-check' }, h('input', { type: 'checkbox', checked: !!it.startExt, onchange: (ev) => set(it, 'startExt')(ev.target.checked || '') }), ' Grundstellung ausgefahren'),
@@ -526,7 +543,7 @@ export function mountPlant(host, ctx) {
           imgRow('Platte als Bild', it, 'plateImg', (ratio) => { const pl = it.plate ?? 1.6; it.plateThick = r2(/^(up|down)$/.test(it.dir) ? pl * ratio : pl / ratio); }),
           row('Fährt mit', h('select', { title: 'Sitzt auf einem anderen Zylinder und fährt mit ihm', onchange: (ev) => set(it, 'mount')(ev.target.value) },
             h('option', { value: '', selected: !it.mount }, '– fest –'),
-            ...(plant().items || []).filter((x) => x.type === 'cylinder' && x.id !== it.id).map((x) => h('option', { value: x.id, selected: it.mount === x.id }, x.label || x.out || x.id)))));
+            ...(plant().items || []).filter((x) => x.type === 'cylinder' && x.id !== it.id).map((x) => h('option', { value: x.id, selected: it.mount === x.id }, x.label || x.out || x.id))), driveBtn(it, e)));
         break;
       case 'gate':
         rows.push(row('Motor auf', pick(it.open, ['out', 'mem'], set(it, 'open'))), row('Motor zu', pick(it.close, ['out', 'mem'], set(it, 'close'))),
@@ -549,7 +566,7 @@ export function mountPlant(host, ctx) {
           imgRow('Bild', it, 'img', (ratio) => { it.h = r2((it.w ?? 1.5) * ratio); }),
           it.fixed ? row('Fährt mit', h('select', { title: 'Sitzt an einem Zylinder und fährt mit ihm (z. B. Werkzeug als Bild)', onchange: (ev) => set(it, 'mount')(ev.target.value) },
             h('option', { value: '', selected: !it.mount }, '– fest –'),
-            ...(p.items || []).filter((x) => x.type === 'cylinder').map((x) => h('option', { value: x.id, selected: it.mount === x.id }, x.label || x.out || x.id)))) : null);
+            ...(p.items || []).filter((x) => x.type === 'cylinder').map((x) => h('option', { value: x.id, selected: it.mount === x.id }, x.label || x.out || x.id))), driveBtn(it, e)) : null);
         break;
       case 'sensor':
         rows.push(row('Eingang', pick(it.in, ['in'], set(it, 'in'))),

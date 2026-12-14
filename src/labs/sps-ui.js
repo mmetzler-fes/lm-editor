@@ -189,6 +189,13 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   el.append(bar, mainBox, vsplit, lower);
   const isFull = () => el.classList.contains('sps-full');
   /** Höhe für beide Bereiche im Vollbild (ohne Leisten, Trennlinie, Rand). */
+  // Ohne Vollbild, aber Kette | Anlage nebeneinander (Dialog, Blatt quer): Die Leiste stellt die Höhe des oberen Bereichs
+  // ein – st.mainH in Pixeln (gespeichert, Doppelklick = von selbst).
+  const applyMainH = (v = st.mainH) => {
+    const on = Number(v) > 0;
+    mainBox.classList.toggle('sps-h-set', on && !isFull());
+    if (on) mainBox.style.setProperty('--sps-main-h', `${Math.round(Math.min(2000, Math.max(160, Number(v))))}px`);
+  };
   const avail = () => Math.max(160, el.clientHeight - mainBox.offsetTop - vsplit.offsetHeight - 10);
   // Vollbild: Die Kette passt sich ins Fenster ein (ganz sichtbar, mindestens 50 %) – bis man selbst zoomt. Danach gilt
   // wieder der Zoom von vorher. Echtes Vollbild kommt verzögert, darum auch bei Größenänderung.
@@ -207,6 +214,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   function layoutFull(f = st.vsplit) {
     applyHsplit();
     applyHmi();
+    applyMainH();
     if (!isFull()) {
       mainBox.style.height = '';
       lower.style.height = '';
@@ -240,17 +248,20 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     roFrame = requestAnimationFrame(() => { roFrame = 0; layoutFull(); if (isFull()) fitChain(); });
   }).observe(el);
   vsplit.addEventListener('pointerdown', (e) => {
-    if (!isFull()) return;
     e.preventDefault();
     // Ohne setPointerCapture: Blieb der Finger am iPad daran hängen, landete jedes weitere Antippen hier –
     // Knöpfe (Zoom, ✕ Vollbild) reagierten nicht mehr, nur hartes Beenden half (Feedback 2026-12-08).
     const id = e.pointerId;
     let ended = false;
     vsplit.classList.add('pro-split-drag');
-    let f = st.vsplit ?? VSPLIT0;
+    const full = isFull();
+    let f = full ? st.vsplit ?? VSPLIT0 : st.mainH;
+    // Verkleinertes Blatt (transform): Bildschirm- in Layoutpixel
+    const k = mainBox.getBoundingClientRect().height / (mainBox.offsetHeight || 1) || 1;
     const move = (ev) => {
       if (ev.pointerId !== id) return;
       const top = mainBox.getBoundingClientRect().top;
+      if (!full) { f = Math.round(Math.min(2000, Math.max(160, (ev.clientY - top) / k))); applyMainH(f); return; }
       f = Math.round(Math.min(0.88, Math.max(0.12, (ev.clientY - top) / avail())) * 1000) / 1000;
       layoutFull(f);
     };
@@ -263,7 +274,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       window.removeEventListener('pointerdown', up, true);
       window.removeEventListener('blur', up);
       vsplit.classList.remove('pro-split-drag');
-      st.vsplit = f;
+      if (full) st.vsplit = f; else if (f) st.mainH = f;
       onChange(canon()); // nur merken – die Simulation läuft weiter
     };
     window.addEventListener('pointermove', move, true);
@@ -272,7 +283,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     setTimeout(() => { if (!ended) window.addEventListener('pointerdown', up, true); }, 0); // nächste Berührung beendet sicher
     window.addEventListener('blur', up);
   });
-  vsplit.addEventListener('dblclick', () => { delete st.vsplit; layoutFull(); onChange(canon()); });
+  vsplit.addEventListener('dblclick', () => { if (isFull()) delete st.vsplit; else delete st.mainH; layoutFull(); onChange(canon()); });
 
   /** Reiter der Ketten (nur bei mehreren Ketten; Lehrkraft: „+ Kette“). */
   function renderChains() {
@@ -875,7 +886,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     fullEl: el, // ⛶ Vollbild: das ganze Labor (Start/Stopp, Kette, Anlage, Tabelle)
     onFull: () => { renderBar(); layoutFull(); fitChain(); },
   });
-  function renderAll() { applyHmi(); renderChains(); renderBar(); renderPanel(); }
+  function renderAll() { applyHmi(); applyMainH(); renderChains(); renderBar(); renderPanel(); }
   // 🔌 Echte Hardware über MQTT (hardware.js): Eingänge zeigen, sofort neu rechnen.
   const hw = mountLabHardware({
     getSt: () => st, say, exam,

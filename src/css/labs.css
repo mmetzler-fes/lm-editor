@@ -131,6 +131,18 @@
 .sps-main.sps-has-hmi > .plant-host + .sps-hsplit { display: block; }
 .lm-landscape .sps-main.sps-has-hmi, .lab-dialog .sps-main.sps-has-hmi, .sps-full.sps-root > .sps-main.sps-has-hmi { flex-wrap: nowrap; }
 .lm-landscape .sps-main.sps-has-hmi:not(.sps-chain-set) > .sps-chain-pane, .lab-dialog .sps-main.sps-has-hmi:not(.sps-chain-set) > .sps-chain-pane { flex: 1 1 0; }
+/* Waagrechte Leiste zur Tabelle an denselben Stellen; gezogen (sps-h-set): oberer Bereich mit fester Höhe, Teile füllen ihn */
+.lm-landscape .sps-root:not(.sps-full) > .sps-vsplit, .lab-dialog .sps-root:not(.sps-full) > .sps-vsplit { display: block; height: 14px; cursor: row-resize; touch-action: none; position: relative; }
+.lm-landscape .sps-root:not(.sps-full) > .sps-vsplit::after, .lab-dialog .sps-root:not(.sps-full) > .sps-vsplit::after { top: 6px; }
+.lm-landscape .sps-root:not(.sps-full) > .sps-vsplit:hover::after, .lab-dialog .sps-root:not(.sps-full) > .sps-vsplit:hover::after, .lm-landscape .sps-root:not(.sps-full) > .sps-vsplit.pro-split-drag::after, .lab-dialog .sps-root:not(.sps-full) > .sps-vsplit.pro-split-drag::after { top: 5px; }
+.lm-landscape .sps-root:not(.sps-full) > .sps-main.sps-h-set, .lab-dialog .sps-root:not(.sps-full) > .sps-main.sps-h-set { height: var(--sps-main-h); overflow: hidden; align-items: stretch; }
+.lm-landscape .sps-root:not(.sps-full) > .sps-h-set > .sps-chain-pane, .lab-dialog .sps-root:not(.sps-full) > .sps-h-set > .sps-chain-pane { min-height: 0; }
+.lm-landscape .sps-root:not(.sps-full) > .sps-h-set > .sps-chain-pane > .sps-chain-viewport, .lab-dialog .sps-root:not(.sps-full) > .sps-h-set > .sps-chain-pane > .sps-chain-viewport { flex: 1 1 0; min-height: 0; max-height: none; }
+.lm-landscape .sps-root:not(.sps-full) > .sps-h-set > .plant-host, .lab-dialog .sps-root:not(.sps-full) > .sps-h-set > .plant-host { display: flex; flex-direction: column; overflow: hidden; }
+.lm-landscape .sps-root:not(.sps-full) > .sps-h-set > .plant-host > .plant-stage, .lab-dialog .sps-root:not(.sps-full) > .sps-h-set > .plant-host > .plant-stage { flex: 1 1 0; min-height: 0; }
+.lm-landscape .sps-root:not(.sps-full) > .sps-h-set .plant-svg, .lab-dialog .sps-root:not(.sps-full) > .sps-h-set .plant-svg { max-height: 100%; }
+.lm-landscape .sps-root:not(.sps-full) > .sps-h-set > .pro-hmi, .lab-dialog .sps-root:not(.sps-full) > .sps-h-set > .pro-hmi { max-height: 100%; overflow: auto; }
+.sps-full.sps-root.sps-table-closed > .sps-vsplit { display: none; }
 @media (max-width: 720px) {
   .sps-root:not(.sps-full) > .sps-main.sps-has-hmi { flex-flow: column nowrap; align-items: stretch; }
   .sps-root:not(.sps-full) > .sps-main.sps-has-hmi > * { flex: none !important; width: 100%; }

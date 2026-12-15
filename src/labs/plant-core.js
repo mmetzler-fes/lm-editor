@@ -1108,7 +1108,7 @@ export const PLANT_SIGNALS = {
   sensor: [['in', 'in']],
   creator: [['out', 'any']],
   gate: [['open', 'out'], ['close', 'out'], ['isOpen', 'in'], ['isClosed', 'in'], ['bar', 'in']],
-  tank: [['in1', 'out'], ['in2', 'out'], ['drain', 'out'], ['heat', 'out'], ['stir', 'out'], ['reset', 'out'], ['empty', 'in'], ['mid', 'in'], ['full', 'in'], ['temp', 'in'], ['level', 'in']],
+  tank: [['in1', 'out'], ['in2', 'out'], ['drain', 'out'], ['heat', 'out'], ['stir', 'out'], ['reset', 'any'], ['empty', 'in'], ['mid', 'in'], ['full', 'in'], ['temp', 'in'], ['level', 'in']],
   poti: [['in', 'in']],
   dial: [['in', 'in']],
   temp: [['in', 'in']],

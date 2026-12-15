@@ -457,3 +457,17 @@ test('Zahlensteller: Ziffern drehen ohne Übertrag, liefert INT, bleibt über ei
   assert.equal((plantSvg(p, {}).match(/data-pdial/g) || []).length, 5); // 2 × ▲▼ und Tastenfeld
   assert.doesNotMatch(plantSvg(p, { print: true }), /data-pdial/);
 });
+
+test('Behälter: Zurücksetzen springt sofort auf den Startzustand und darf ein Eingang (HMI-Taster) sein', async () => {
+  const { plantSymbols } = await import('../src/labs/plant-core.js');
+  const plant = { v: 2, w: 17, h: 14, items: [{ id: 't', type: 'tank', x: 1, y: 1, w: 8, h: 8, in1: 'Q1', heat: 'Q4', reset: 'xLeeren', level: 'iF', startLevel: 0.1 }] };
+  const w = plantInit(plant);
+  run(plant, w, { Q1: 1, Q4: 1 }, 5);
+  assert.ok(w.tank.t.level > 0.3 && w.tank.t.temp > 30);
+  run(plant, w, { Q1: 1, xLeeren: 1 }, 0.1);
+  assert.equal(w.tank.t.level, 0.1);
+  assert.equal(w.tank.t.temp, 20);
+  run(plant, w, { Q1: 1 }, 1);
+  assert.ok(w.tank.t.level > 0.1, 'danach läuft er normal weiter');
+  assert.equal(plantSymbols(plant).get('xLeeren').kind, 'any');
+});

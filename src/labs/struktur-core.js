@@ -651,3 +651,72 @@ export function strukturLayout(state, opts = {}) {
 export function strukturSvg(state) {
   return strukturLayout(state).svg;
 }
+
+// ==================== Mermaid ====================
+
+/** Text für Mermaid: Sonderzeichen als Entitäten (#…;), Zeilen mit <br/>. */
+const mmText = (s) => (str(s).trim() || '…').replace(/[#"&<>`\\]/g, (c) => `#${c.charCodeAt(0)};`)
+  // „1. …“ und „- …“ läse Mermaid als Liste
+  .replace(/^(\d+)\. /gm, '$1#46; ').replace(/^([-*+]) /gm, (_m, c) => `#${c.charCodeAt(0)}; `).replace(/\n/g, '<br/>');
+const MM_SHAPE = { cmd: ['[', ']'], io: ['[/', '/]'], sub: ['[[', ']]'], if: ['{', '}'], case: ['{', '}'], while: ['{', '}'], repeat: ['{', '}'], for: ['{{', '}}'], slot: ['[', ']'], end: ['([', '])'] };
+
+/**
+ * Programmablaufplan als Mermaid-Code (flowchart), z. B. für Markdown oder draw.io. Ein Struktogramm kennt
+ * Mermaid nicht. Ein Aussprung wird zur Linie hinter die Schleife.
+ */
+export function strukturMermaid(state) {
+  const st = stState(state);
+  const out = ['flowchart TD'];
+  if (st.title) out.push(`  %% ${st.title.replace(/[\r\n{}]+/g, ' ')}`);
+  let k = 0;
+  const link = (from, id) => from.forEach((f) => out.push(`  ${f.id} -->${f.label ? `|"${mmText(f.label)}"|` : ''} ${id}`));
+  const node = (type, text, from) => {
+    const id = `n${++k}`;
+    const [a, b] = MM_SHAPE[type];
+    out.push(`  ${id}${a}"${mmText(text)}"${b}`);
+    link(from, id);
+    return id;
+  };
+  // `from`: offene Enden davor [{ id, label }]. Liefert { first: erster Knoten, ends: offene Enden danach }.
+  const seq = (list, from, loops) => {
+    let first = null;
+    let ends = from;
+    for (const n of list) {
+      const r = one(n, ends, loops);
+      first ||= r.first;
+      ends = r.ends;
+    }
+    return { first, ends };
+  };
+  const one = (n, from, loops) => {
+    if (n.type === 'slot' && n.children.length) return seq(n.children, from, loops);
+    if (n.type === 'exit') {
+      if (loops.length) { loops[loops.length - 1].push(...from); return { first: null, ends: [] }; }
+      return { first: node('end', n.text, from), ends: [] };
+    }
+    if (ST_TYPES[n.type].cases) {
+      const id = node(n.type, n.text, from);
+      return { first: id, ends: n.branches.flatMap((b) => seq(b.children, [{ id, label: b.label }], loops).ends) };
+    }
+    const exits = [];
+    if (n.type === 'repeat') {
+      const body = seq(n.children, from, [...loops, exits]);
+      const id = node('repeat', n.text, body.ends);
+      const first = body.first || id;
+      const until = stUntil(n.text);
+      link([{ id, label: until ? 'nein' : 'ja' }], first);
+      return { first, ends: [{ id, label: until ? 'ja' : 'nein' }, ...exits] };
+    }
+    const id = node(n.type, n.text, from);
+    if (n.type === 'while' || n.type === 'for') {
+      const [go, done] = n.type === 'while' ? ['ja', 'nein'] : ['weiter', 'fertig'];
+      link(seq(n.children, [{ id, label: go }], [...loops, exits]).ends, id);
+      return { first: id, ends: [{ id, label: done }, ...exits] };
+    }
+    return { first: id, ends: [{ id }] };
+  };
+  const start = node('end', 'Start', []);
+  const { ends } = seq(st.tree, [{ id: start }], []);
+  if (ends.length) node('end', 'Ende', ends);
+  return `${out.join('\n')}\n`;
+}

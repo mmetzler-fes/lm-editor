@@ -6,7 +6,8 @@
 
 import { h, field, svgPoint } from './labs.js';
 import { fullView } from './full.js';
-import { ST_TYPES, stState, stNormalize, stFind, stNew, stInsert, stRemove, stMove, stClone, stWalk, strukturLayout, strukturSvg } from './struktur-core.js';
+import { showContextMenu } from '../util/dom.js';
+import { ST_TYPES, stState, stNormalize, stFind, stNew, stInsert, stRemove, stMove, stClone, stWalk, strukturLayout, strukturSvg, strukturMermaid } from './struktur-core.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
 /** Kleine Zeichen für die Palette (24 × 16). */
@@ -201,7 +202,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       svg.append(r);
     }
   }
-  const btn = (label, title, onclick, opts = {}) => h('button', { type: 'button', class: `lab-btn${opts.on ? ' lab-on' : ''}${opts.cls ? ` ${opts.cls}` : ''}`, title, onclick: () => { closeText(true); onclick(); }, disabled: !!opts.disabled, 'aria-pressed': opts.on === undefined ? undefined : String(!!opts.on) }, label);
+  const btn = (label, title, onclick, opts = {}) => h('button', { type: 'button', class: `lab-btn${opts.on ? ' lab-on' : ''}${opts.cls ? ` ${opts.cls}` : ''}`, title, onclick: (e) => { const box = e.currentTarget.getBoundingClientRect(); closeText(true); onclick(box); }, disabled: !!opts.disabled, 'aria-pressed': opts.on === undefined ? undefined : String(!!opts.on) }, label);
   function paint() {
     if (sel && !selNode()) sel = '';
     draw();
@@ -213,7 +214,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       h('label', { class: 'lab-setting' }, 'Name ', field(st.title, (v) => change(() => { st.title = v.trim(); }), { class: 'st-title', placeholder: 'Programm', disabled: !free })),
       btn('↶', 'Rückgängig (Strg+Z)', () => { closeText(true); step(undo, redo); }, { disabled: !undo.length }),
       btn('↷', 'Wiederholen (Strg+Y)', () => step(redo, undo), { disabled: !redo.length }),
-      fullBtn].filter(Boolean));
+      fullBtn,
+      exam ? null : btn('⋯', 'Weitere Befehle, z. B. Mermaid-Code kopieren (auch mit Rechtsklick ins Diagramm)', (box) => menu(box.left, box.bottom + 4))].filter(Boolean));
 
     let hasSlot = free;
     if (!free) stWalk(tree(), (n) => { if (n.type === 'slot') hasSlot = true; });
@@ -286,6 +288,45 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const n = selNode();
     if (n && !sel.includes(':') && canMove(n)) change(() => { stRemove(tree(), n.id); sel = ''; });
   }
+
+  // ---------- Menü: Rechtsklick oder ⋯ ----------
+  const mermaid = () => strukturMermaid({ title: st.title, tree: tree() });
+  async function copyMermaid() {
+    try { await navigator.clipboard.writeText(mermaid()); say('Mermaid-Code kopiert.'); } catch (_) { saveMermaid(); say('Kopieren geht hier nicht – der Code wurde als Datei gespeichert.'); }
+  }
+  function saveMermaid() {
+    const url = URL.createObjectURL(new Blob([mermaid()], { type: 'text/plain;charset=utf-8' }));
+    const a = h('a', { href: url, download: `${(st.title || 'Programmablaufplan').replace(/[\\/:*?"<>|]+/g, '_')}.mmd` });
+    el.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  function menu(x, y) {
+    const n = sel.includes(':') ? null : selNode();
+    showContextMenu(x, y, [
+      ...(n ? [
+        { heading: ST_TYPES[n.type].label },
+        ...(canText(n) ? [{ label: '✎ Text ändern', onClick: () => openText(n.id) }] : []),
+        ...(canMove(n) ? [{ label: 'Verschieben', onClick: () => arm({ move: n.id }) }, { label: 'Verdoppeln', onClick: () => arm({ copy: clone(n) }) }, { label: 'Löschen', danger: true, onClick: del }] : []),
+        '-'] : []),
+      { label: 'Mermaid-Code kopieren', onClick: copyMermaid },
+      { label: 'Mermaid-Code speichern (.mmd)', onClick: saveMermaid },
+    ]);
+    // Über dem Vorgabe-Dialog; im echten Vollbild zeigt der Browser nur, was im Vollbild-Element liegt
+    const m = document.querySelector('.ctx-menu');
+    if (m) { m.style.zIndex = '10120'; (document.fullscreenElement || document.webkitFullscreenElement || document.body).append(m); }
+  }
+  canvas.addEventListener('contextmenu', (e) => {
+    if (exam || e.target.closest?.('.st-text')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeText(true);
+    armed = null;
+    sel = hit(svgPoint(svgNow(), e));
+    paint();
+    menu(e.clientX, e.clientY);
+  });
 
   // ---------- Zeigen, Tippen, Ziehen ----------
   /** Kleinster Baustein (oder Zweig-Beschriftung) unter dem Punkt. */

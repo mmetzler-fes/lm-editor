@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ST_TYPES, stNormalize, stFind, stMove, stInsert, stNew, stClone, stUntil, strukturLayout } from '../src/labs/struktur-core.js';
+import { ST_TYPES, stNormalize, stFind, stMove, stInsert, stNew, stClone, stUntil, strukturLayout, strukturMermaid } from '../src/labs/struktur-core.js';
 import { labMerge, labSvg, labValidate, labPasted } from '../src/labs/lab-core.js';
 import { scoreRun } from '../src/doc/doc-quiz.js';
 
@@ -85,4 +85,20 @@ test('Klassenarbeit: zählt als Teil der Aufgabe, im Arbeitsblatt nicht', () => 
   const doc = (kind) => ({ id: 'd', content: { kind, spec: { content: [{ type: 'task', points: 6, text: 'A' }, { type: 'lab', lab: 'struktogramm', id: 'L' }] } } });
   assert.equal(scoreRun([{ moduleId: 'lab:L', points: 0.5 }], [doc('klassenarbeit')]).total, 6);
   assert.equal(scoreRun([], [doc('arbeitsblatt')]).total, 0);
+});
+
+test('Mermaid-Code: Formen, Schleifen, Aussprung hinter die Schleife, Sonderzeichen', () => {
+  const m = strukturMermaid({ title: 'P', tree: tree() });
+  assert.match(m, /^flowchart TD\n  %% P\n/);
+  assert.match(m, /n2\[\/"Eingabe: n"\/\]/);
+  assert.match(m, /n3\{\{"für i = 1 bis n"\}\}/);
+  assert.match(m, /n4\{"i #62; 3\?"\}/);
+  assert.match(m, /n5 --> n3/); // zurück zum Schleifenkopf
+  assert.match(m, /n3 -->\|"fertig"\| n6/);
+  assert.match(m, /n4 -->\|"ja"\| n6/); // Aussprung
+  const r = strukturMermaid({ tree: [{ type: 'repeat', text: 'bis x = "q"', children: [{ type: 'cmd', text: 'a[0] = 1' }] }] });
+  assert.match(r, /n3 -->\|"nein"\| n2/);
+  assert.match(r, /n3 -->\|"ja"\| n4/);
+  assert.match(r, /bis x = #34;q#34;/);
+  assert.equal(strukturMermaid({}), 'flowchart TD\n  n1(["Start"])\n  n2(["Ende"])\n  n1 --> n2\n');
 });

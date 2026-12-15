@@ -1,0 +1,653 @@
+// ==================== STRUKTOGRAMM / PAP: KERN ====================
+//
+// Ein Programm als Baum (Folge, Verzweigung, Schleife …) – daraus entstehen zwei Bilder: Struktogramm
+// (Nassi-Shneiderman, DIN 66261) und Programmablaufplan (PAP, DIN 66001). Beide passen deshalb immer zusammen.
+// Ohne import und ohne DOM – der Server lädt die Datei für den Druck (lab-core.js bindet sie ein).
+//
+// Stand: { title, view: 'nsd'|'pap', views: 'beide'|'nsd'|'pap', fest, tree: [Baustein], solution: { tree } }
+// Baustein: { id, type, text, children?, branches?: [{ label, children }], gap? }
+// gap: Textlücke (Schüler füllen den Text aus). type 'slot': Baulücke (Schüler setzen dort Bausteine ein).
+// fest: Vorgegebenes ist fest, Schüler füllen nur Lücken; sonst dürfen sie alles ändern.
+// Maße in cm.
+
+/** Alle Bausteine: Name, Anfangstext; kids = enthält eine Folge, cases = mehrere Zweige. */
+export const ST_TYPES = {
+  cmd: { label: 'Anweisung', icon: '▭', text: 'Anweisung' },
+  io: { label: 'Ein-/Ausgabe', icon: '▱', text: 'Ausgabe: ' },
+  if: { label: 'Verzweigung', icon: '◇', text: 'Bedingung?', cases: true },
+  case: { label: 'Fallauswahl', icon: '⋔', text: 'Variable', cases: true },
+  while: { label: 'Schleife, kopfgesteuert', icon: '↻', text: 'solange Bedingung', kids: true },
+  for: { label: 'Zählschleife', icon: '#', text: 'für i = 1 bis 10', kids: true },
+  repeat: { label: 'Schleife, fußgesteuert', icon: '↺', text: 'solange Bedingung', kids: true },
+  sub: { label: 'Unterprogramm', icon: '‖', text: 'Unterprogramm()' },
+  exit: { label: 'Aussprung', icon: '⤶', text: 'Schleife verlassen' },
+  slot: { label: 'Baulücke', icon: '⬚', text: '', kids: true },
+};
+export const ST_MAX_NODES = 300;
+const MAX_DEPTH = 20;
+const PAGE_W = 16.5;
+const PAGE_H = 22;
+
+const copy = (v) => JSON.parse(JSON.stringify(v));
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const str = (v) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
+
+export function strukturDefault() {
+  return { title: '', view: 'nsd', tree: [] };
+}
+
+// ==================== Baum ====================
+
+/** Baum in Ordnung bringen: bekannte Typen, jede id einmal, Zweige vollständig. */
+export function stNormalize(tree) {
+  const used = new Set();
+  let count = 0;
+  const idFor = (n, path) => {
+    let id = typeof n.id === 'string' && /^[\w-]{1,40}$/.test(n.id) ? n.id : `s${path}`;
+    const base = id;
+    for (let k = 2; used.has(id); k++) id = `${base}-${k}`;
+    used.add(id);
+    return id;
+  };
+  const seq = (list, path, depth) => {
+    const out = [];
+    if (depth > MAX_DEPTH) return out;
+    (Array.isArray(list) ? list : []).forEach((n, i) => {
+      if (!n || typeof n !== 'object' || !Object.hasOwn(ST_TYPES, n.type) || ++count > ST_MAX_NODES) return;
+      const p = `${path}${path ? '-' : ''}${i + 1}`;
+      const t = ST_TYPES[n.type];
+      const node = { id: idFor(n, p), type: n.type };
+      if (n.type !== 'slot') node.text = str(n.text).slice(0, 500);
+      if (n.gap === true && n.type !== 'slot') node.gap = true;
+      if (t.kids) node.children = seq(n.children, p, depth + 1);
+      if (t.cases) {
+        const labels = n.type === 'if' ? ['ja', 'nein'] : ['1', '2', 'sonst'];
+        let br = Array.isArray(n.branches) ? n.branches.slice(0, n.type === 'if' ? 2 : 12) : [];
+        if (n.type === 'if') br = [br[0] || {}, br[1] || {}];
+        else if (!br.length) br = labels.map((label) => ({ label }));
+        node.branches = br.map((b, k) => ({ label: b?.label === undefined ? (labels[k] ?? String(k + 1)) : str(b.label).slice(0, 80), children: seq(b?.children, `${p}${String.fromCharCode(97 + k)}`, depth + 1) }));
+      }
+      out.push(node);
+    });
+    return out;
+  };
+  return seq(tree, '', 0);
+}
+
+/** Alle Bausteine der Reihe nach: fn(node, list, index, { c: Behälter-ID, b: Zweig, parents }). */
+export function stWalk(tree, fn) {
+  const go = (list, c, b, parents) => (list || []).forEach((n, i) => {
+    fn(n, list, i, { c, b, parents });
+    const next = [...parents, n];
+    if (n.children) go(n.children, n.id, -1, next);
+    (n.branches || []).forEach((br, k) => go(br.children, n.id, k, next));
+  });
+  go(tree, '', -1, []);
+}
+export function stFind(tree, id) {
+  let hit = null;
+  stWalk(tree, (node, list, index, at) => { if (!hit && node.id === id) hit = { node, list, index, ...at }; });
+  return hit;
+}
+/** Folge zu einer Stelle { c: Behälter-ID ('' = ganz außen), b: Zweig oder -1 }. */
+export function stSeq(tree, at) {
+  if (!at?.c) return tree;
+  const n = stFind(tree, at.c)?.node;
+  return (at.b >= 0 ? n?.branches?.[at.b]?.children : n?.children) || null;
+}
+/** Neuer Baustein mit freier id; `own`: Vorsatz (Schüler 'u', Lehrkraft 'b'). */
+export function stNew(tree, type, own = 'b') {
+  const ids = new Set();
+  stWalk(tree, (n) => ids.add(n.id));
+  let k = 1;
+  while (ids.has(`${own}${k}`)) k++;
+  return stNormalize([{ id: `${own}${k}`, type, text: ST_TYPES[type].text }])[0];
+}
+export function stInsert(tree, at, node) {
+  const list = stSeq(tree, at);
+  if (!list) return false;
+  list.splice(Math.max(0, Math.min(list.length, at.i)), 0, node);
+  return true;
+}
+export function stRemove(tree, id) {
+  const f = stFind(tree, id);
+  if (f) f.list.splice(f.index, 1);
+  return f?.node || null;
+}
+/** Verschieben; nicht in sich selbst. Liefert true, wenn sich etwas geändert hat. */
+export function stMove(tree, id, at) {
+  const f = stFind(tree, id);
+  const list = stSeq(tree, at);
+  if (!f || !list) return false;
+  if (at.c && (at.c === id || stFind(tree, at.c)?.parents.some((p) => p.id === id))) return false;
+  let i = at.i;
+  if (list === f.list) {
+    if (i === f.index || i === f.index + 1) return false;
+    if (i > f.index) i--;
+  }
+  f.list.splice(f.index, 1);
+  list.splice(i, 0, f.node);
+  return true;
+}
+/** Kopie eines Bausteins mit neuen ids. */
+export function stClone(tree, node, own = 'b') {
+  const ids = new Set();
+  stWalk(tree, (n) => ids.add(n.id));
+  const out = copy(node);
+  let k = 1;
+  stWalk([out], (n) => { while (ids.has(`${own}${k}`)) k++; n.id = `${own}${k}`; ids.add(n.id); });
+  return out;
+}
+
+// ==================== Vorgabe + Schülerstand ====================
+
+const unmark = (list) => {
+  const t = stNormalize(list);
+  stWalk(t, (n) => { delete n.gap; });
+  const flat = (l) => l.flatMap((n) => {
+    if (n.type === 'slot') return flat(n.children);
+    if (n.children) n.children = flat(n.children);
+    (n.branches || []).forEach((b) => { b.children = flat(b.children); });
+    return [n];
+  });
+  return flat(t);
+};
+
+/**
+ * Für labMerge: Lösung, Ansichten und „Vorgabe fest“ kommen immer aus der Vorgabe. Ist sie fest, gilt ihr Baum;
+ * vom Schüler kommen die Texte der Lücken und der Inhalt der Baulücken.
+ */
+export function strukturMerge(base, out) {
+  for (const k of ['solution', 'views', 'fest']) { if (base[k] === undefined) delete out[k]; else out[k] = copy(base[k]); }
+  const mine = stNormalize(out.tree);
+  if (!base.fest) { out.tree = mine; return out; }
+  if (base.title === undefined) delete out.title; else out.title = base.title;
+  const own = new Map();
+  stWalk(mine, (n) => own.set(n.id, n));
+  const tree = stNormalize(base.tree);
+  const fill = (list) => list.forEach((n) => {
+    const m = own.get(n.id);
+    if (n.gap && m && m.type === n.type) n.text = m.text;
+    if (n.type === 'slot') { n.children = m?.type === 'slot' ? unmark(m.children) : []; return; }
+    if (n.children) fill(n.children);
+    (n.branches || []).forEach((b) => fill(b.children));
+  });
+  fill(tree);
+  out.tree = stNormalize(tree);
+  return out;
+}
+
+/** Stand in Ordnung: Ansicht passend zu den erlaubten, Baum normalisiert. */
+export function stState(state) {
+  const st = { ...strukturDefault(), ...(state || {}) };
+  st.tree = stNormalize(st.tree);
+  if (st.views === 'nsd' || st.views === 'pap') st.view = st.views;
+  if (st.view !== 'pap') st.view = 'nsd';
+  return st;
+}
+
+export function strukturValidate(p) {
+  const errors = [];
+  if (p.title !== undefined && typeof p.title !== 'string') errors.push('preset.title: Name des Programms als Text.');
+  if (p.view !== undefined && !['nsd', 'pap'].includes(p.view)) errors.push('preset.view: "nsd" (Struktogramm) oder "pap" (Programmablaufplan).');
+  if (p.views !== undefined && !['beide', 'nsd', 'pap'].includes(p.views)) errors.push('preset.views: "beide", "nsd" oder "pap" – welche Ansichten Schüler wählen können.');
+  if (p.fest !== undefined && typeof p.fest !== 'boolean') errors.push('preset.fest: true (Schüler füllen nur Lücken) oder false.');
+  const check = (tree, where) => {
+    if (!Array.isArray(tree)) { errors.push(`${where}: Liste von Bausteinen.`); return; }
+    const ids = new Set();
+    let n = 0;
+    let bad = '';
+    const go = (list, depth) => {
+      if (depth > MAX_DEPTH) { bad ||= `höchstens ${MAX_DEPTH} Ebenen`; return; }
+      for (const x of list) {
+        if (bad) return;
+        if (!x || typeof x !== 'object' || !Object.hasOwn(ST_TYPES, x.type)) { bad = `unbekannter Baustein „${x?.type}“ (${Object.keys(ST_TYPES).join(', ')})`; return; }
+        n++;
+        if (x.text !== undefined && typeof x.text !== 'string') bad = 'text ist ein Text';
+        if (x.id !== undefined) { if (ids.has(x.id)) bad = `id „${x.id}“ kommt doppelt vor`; ids.add(x.id); }
+        if (x.children !== undefined) { if (!Array.isArray(x.children) || !ST_TYPES[x.type].kids) bad ||= `children gibt es nur als Liste bei ${Object.keys(ST_TYPES).filter((t) => ST_TYPES[t].kids).join(', ')}`; else go(x.children, depth + 1); }
+        if (x.branches !== undefined) {
+          if (!Array.isArray(x.branches) || !ST_TYPES[x.type].cases || x.branches.length > (x.type === 'if' ? 2 : 12)) bad ||= 'branches: [{ label, children }] nur bei if (zwei: ja, nein) und case (höchstens 12)';
+          else for (const b of x.branches) { if (b && b.children !== undefined && !Array.isArray(b.children)) bad ||= 'branches[].children ist eine Liste'; else go(b?.children || [], depth + 1); }
+        }
+      }
+    };
+    go(tree, 0);
+    if (!bad && n > ST_MAX_NODES) bad = `höchstens ${ST_MAX_NODES} Bausteine`;
+    if (bad) errors.push(`${where}: ${bad}.`);
+  };
+  if (p.tree !== undefined) check(p.tree, 'preset.tree');
+  if (p.solution !== undefined) {
+    if (!p.solution || typeof p.solution !== 'object' || !Array.isArray(p.solution.tree)) errors.push('preset.solution: { tree: [Bausteine] } – Musterlösung, Schüler sehen sie nur mit 💡.');
+    else check(p.solution.tree, 'preset.solution.tree');
+  }
+  return errors;
+}
+
+// ==================== Zeichnen: Grundlagen ====================
+
+const FONT = 'font-family="Liberation Sans, Arial, sans-serif"';
+const SIZE = 0.37;
+const LH = 0.47;
+const INK = '#111';
+const BLUE = '#2563eb';
+const escX = (s) => str(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** Ungefähre Textbreite in cm (Liberation Sans, etwas großzügig – ohne DOM gibt es kein genaues Maß). */
+export function stTextW(s, size = SIZE) {
+  let w = 0;
+  for (const ch of str(s)) {
+    w += /[iljtfrI.,:;|!'()[\]{} ]/.test(ch) ? 0.32 : /[mwMW%@]/.test(ch) ? 0.88 : /[A-ZÄÖÜ&→←≤≥≠=+<>~]/.test(ch) ? 0.69 : 0.56;
+  }
+  return w * size;
+}
+/** Umbrechen auf `max` cm; zu lange Wörter werden geteilt. */
+export function stWrap(s, max) {
+  const lines = [];
+  for (const para of str(s).split('\n')) {
+    let cur = '';
+    for (let word of para.split(/\s+/).filter(Boolean)) {
+      if (cur && stTextW(`${cur} ${word}`) <= max) { cur += ` ${word}`; continue; }
+      if (cur) { lines.push(cur); cur = ''; }
+      while (stTextW(word) > max && word.length > 1) {
+        let k = word.length - 1;
+        while (k > 1 && stTextW(word.slice(0, k)) > max) k--;
+        lines.push(word.slice(0, k));
+        word = word.slice(k);
+      }
+      cur = word;
+    }
+    lines.push(cur);
+  }
+  return lines;
+}
+const textW = (s) => Math.max(0, ...str(s).split('\n').map((l) => stTextW(l)));
+
+function txt(x, y, s, { size = SIZE, anchor = 'middle', fill = INK, bold = false } = {}) {
+  return s === '' ? '' : `<text x="${r3(x)}" y="${r3(y)}" font-size="${size}" ${FONT} fill="${fill}" text-anchor="${anchor}"${bold ? ' font-weight="bold"' : ''}>${escX(s)}</text>`;
+}
+/** Zeilen um die Mitte y. */
+const lines = (x, y, ls, o) => ls.map((l, i) => txt(x, y + (i - (ls.length - 1) / 2) * LH + SIZE * 0.35, l, o)).join('');
+const line = (x1, y1, x2, y2, w = 0.035, stroke = INK, extra = '') => `<line x1="${r3(x1)}" y1="${r3(y1)}" x2="${r3(x2)}" y2="${r3(y2)}" stroke="${stroke}" stroke-width="${w}"${extra}/>`;
+const rect = (x, y, w, h, fill = '#fff', stroke = INK, extra = '') => `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" fill="${fill}" stroke="${stroke}" stroke-width="0.035"${extra}/>`;
+const poly = (pts, fill = '#fff') => `<polygon points="${pts.map(([x, y]) => `${r3(x)},${r3(y)}`).join(' ')}" fill="${fill}" stroke="${INK}" stroke-width="0.035"/>`;
+const DASH = ' stroke-dasharray="0.14 0.1"';
+/** Pfeilspitze bei (x, y), Richtung 'd' | 'l' | 'r'. */
+function head(x, y, dir) {
+  const [a, b] = [0.24, 0.1];
+  const p = dir === 'd' ? [[x, y], [x - b, y - a], [x + b, y - a]] : dir === 'l' ? [[x, y], [x + a, y - b], [x + a, y + b]] : [[x, y], [x - a, y - b], [x - a, y + b]];
+  return `<polygon points="${p.map(([u, v]) => `${r3(u)},${r3(v)}`).join(' ')}" fill="${INK}"/>`;
+}
+
+/** Text eines Bausteins; leere Lücke: im Bild bleibt Platz zum Hineinschreiben. */
+const emptyGap = (n) => !!n.gap && !str(n.text).trim();
+const GAP_TEXT_W = 4.5;
+const fillOf = (n, ctx) => (n.gap && ctx.edit ? '#fff7d6' : '#fff');
+const shownW = (n) => (emptyGap(n) ? GAP_TEXT_W : textW(n.text));
+function textAt(n, x, y, ls, w) {
+  if (!emptyGap(n)) return lines(x, y, ls);
+  return line(x - w / 2, y + 0.18, x + w / 2, y + 0.18, 0.025, '#777', ' stroke-dasharray="0.04 0.08"');
+}
+
+/** Zeichenumgebung: merkt sich Kästen (Auswahl, Textfeld) und Einfügestellen. */
+function context(opts) {
+  const ctx = { edit: !!opts.edit, can: opts.canInsert || null, boxes: {}, marks: [], lab: opts.canInsert ? 0.35 : 0.15, over: '', letters: 0 };
+  ctx.allowed = (c, b) => !!ctx.can && ctx.can(c, b);
+  ctx.box = (key, x, y, w, h, t) => { ctx.boxes[key] = { x, y, w, h, t: t || { x, y, w, h } }; };
+  ctx.mark = (c, b, i, x, y, w) => {
+    ctx.marks.push({ c, b, i, x, y });
+    const g = w ? line(x - w / 2, y, x + w / 2, y, 0.05, BLUE, DASH) : '';
+    ctx.over += `<g class="st-ins" data-ins="${escX(c)}|${b}|${i}">${g}<circle cx="${r3(x)}" cy="${r3(y)}" r="0.24" fill="${BLUE}"/>`
+      + `${line(x - 0.13, y, x + 0.13, y, 0.05, '#fff')}${line(x, y - 0.13, x, y + 0.13, 0.05, '#fff')}<circle cx="${r3(x)}" cy="${r3(y)}" r="0.42" fill="#000" fill-opacity="0"/></g>`;
+  };
+  return ctx;
+}
+
+// ==================== Struktogramm (Nassi-Shneiderman) ====================
+
+const BAR = 0.75; // linker Balken der Schleifen
+const PAD = 0.3;
+const INS_H = 0.56; // Zeile für eine Einfügestelle
+const sum = (a) => a.reduce((x, y) => x + y, 0);
+
+/** Wunschbreite (full) bzw. Mindestbreite eines Bausteins. */
+function nsdWidth(n, full) {
+  const own = full ? shownW(n) : Math.min(shownW(n), 1.6);
+  const kids = (list) => Math.max(full ? 2.4 : 1.8, ...list.map((k) => nsdWidth(k, full)));
+  if (n.type === 'slot') return Math.max(full ? 4 : 1.8, kids(n.children));
+  if (ST_TYPES[n.type].kids) return Math.max(own + 2 * PAD, BAR + kids(n.children));
+  if (ST_TYPES[n.type].cases) return Math.max(own / 0.54 + PAD, sum(n.branches.map((b) => Math.max(kids(b.children), Math.min(textW(b.label), full ? 5 : 1.6) + 2 * PAD))));
+  return Math.max(full ? 2.4 : 1.8, own + 2 * PAD + (n.type === 'sub' ? 0.5 : n.type === 'exit' ? 0.6 : 0));
+}
+
+function nsdSeq(list, c, b, w, ctx) {
+  const items = list.map((n) => ({ n, l: nsdNode(n, w, ctx) }));
+  const ins = ctx.allowed(c, b);
+  const h0 = sum(items.map((i) => i.l.h)) + (ins ? INS_H * (items.length + 1) : 0);
+  const empty = !items.length;
+  return {
+    h: Math.max(h0, empty ? 0.8 : 0),
+    draw(x, y, h) {
+      let out = '';
+      let at = y;
+      const mark = (i) => { if (!ins) return; out += rect(x, at, w, INS_H, '#eef4ff', '#b8cdf5'); ctx.mark(c, b, i, x + w / 2, at + INS_H / 2, w - 0.4); at += INS_H; };
+      mark(0);
+      items.forEach(({ n, l }, i) => { out += l.draw(x, at, l.h); ctx.box(n.id, x, at, w, l.h, l.text?.(x, at)); at += l.h; mark(i + 1); });
+      // Kürzerer Zweig: Rest bis unten als leeres Feld
+      if (y + h - at > 0.01) out += rect(x, at, w, y + h - at) + (empty && !ins ? txt(x + w / 2, y + h / 2 + 0.13, '∅', { fill: '#888' }) : '');
+      return out;
+    },
+  };
+}
+
+function nsdNode(n, w, ctx) {
+  const fill = fillOf(n, ctx);
+  const plain = (padL, padR) => {
+    const tw = w - padL - padR;
+    const ls = stWrap(n.text, tw);
+    const h = Math.max(0.85, ls.length * LH + 0.36);
+    return { tw, ls, h: emptyGap(n) ? Math.max(h, 1) : h };
+  };
+  if (n.type === 'slot') {
+    const s = nsdSeq(n.children, n.id, -1, w, ctx);
+    const empty = !n.children.length;
+    return { h: empty ? Math.max(ctx.edit ? 1.4 : 3, s.h) : s.h, draw: (x, y, h) => (empty
+      ? rect(x, y, w, h, ctx.edit ? '#fff7d6' : '#fff', '#777', DASH) + (ctx.allowed(n.id, -1) ? (ctx.mark(n.id, -1, 0, x + w / 2, y + h / 2, w - 0.4), '') : ctx.edit ? txt(x + w / 2, y + h / 2 + 0.13, 'Hier fehlen Bausteine', { fill: '#8a6d00' }) : '')
+      : s.draw(x, y, h)) };
+  }
+  if (ST_TYPES[n.type].kids) {
+    const { tw, ls, h: hh } = plain(PAD, PAD);
+    const body = nsdSeq(n.children, n.id, -1, w - BAR, ctx);
+    const foot = n.type === 'repeat';
+    return {
+      h: hh + body.h,
+      text: (x, y) => ({ x, y: foot ? y + body.h : y, w, h: hh }),
+      draw(x, y) {
+        const ty = foot ? y + body.h : y;
+        return rect(x, y, w, hh + body.h, fill) + textAt(n, x + w / 2, ty + hh / 2, ls, Math.min(tw, GAP_TEXT_W))
+          + body.draw(x + BAR, foot ? y : y + hh, body.h);
+      },
+    };
+  }
+  if (ST_TYPES[n.type].cases) {
+    const want = n.branches.map((b) => Math.max(2.4, Math.min(textW(b.label), 5) + 2 * PAD, ...b.children.map((k) => nsdWidth(k, true))));
+    const least = n.branches.map((b) => Math.max(1.8, Math.min(textW(b.label), 1.6) + 2 * PAD, ...b.children.map((k) => nsdWidth(k, false))));
+    const spare = w - sum(least);
+    const more = want.map((v, i) => Math.max(0.2, v - least[i]));
+    const ws = spare <= 0 ? least.map((v) => (v * w) / sum(least)) : least.map((v, i) => v + (spare * more[i]) / sum(more));
+    const ls = stWrap(n.text, w * 0.54);
+    const isIf = n.type === 'if';
+    const lab = n.branches.map((b, i) => stWrap(b.label, isIf ? Math.max(1.2, ws[i] * 0.5) : ws[i] - 0.3));
+    const hLab = Math.max(...lab.map((l) => l.length)) * LH + (isIf ? 0 : 0.3);
+    const hTop = Math.max(ls.length * 2 * LH + 0.45, isIf ? hLab + 0.75 : 0);
+    const hh = isIf ? hTop : hTop + hLab;
+    const seqs = n.branches.map((b, i) => nsdSeq(b.children, n.id, i, ws[i], ctx));
+    const hb = Math.max(...seqs.map((s) => s.h));
+    const xs = ws.map((_, i) => sum(ws.slice(0, i)));
+    const split = xs[xs.length - 1]; // Spitze: zwischen „ja“ und „nein“ bzw. vor „sonst“
+    return {
+      h: hh + hb,
+      text: (x, y) => ({ x: x + w * 0.2, y, w: w * 0.6, h: Math.min(hTop, ls.length * LH + 0.4) }),
+      draw(x, y) {
+        const t = (0.12 + (ls.length * LH) / 2) / hTop;
+        const mid = x + (w * (1 + ((2 * split) / w - 1) * t)) / 2;
+        let out = rect(x, y, w, hh, fill) + line(x, y, x + split, y + hTop) + line(x + w, y, x + split, y + hTop)
+          + textAt(n, mid, y + 0.12 + (ls.length * LH) / 2, ls, Math.min(w * 0.5, GAP_TEXT_W));
+        n.branches.forEach((b, i) => {
+          const bx = x + xs[i];
+          if (isIf) {
+            out += lines(i ? x + w - 0.2 : x + 0.2, y + hh - 0.1 - (lab[i].length * LH) / 2, lab[i], { anchor: i ? 'end' : 'start' });
+            ctx.box(`${n.id}:${i}`, i ? bx + ws[i] / 2 : bx, y + hh - hLab - 0.2, ws[i] / 2, hLab + 0.2);
+          } else {
+            out += line(bx, y + hTop, bx + ws[i], y + hTop) + (i ? line(bx, y + hTop, bx, y + hh) : '') + lines(bx + ws[i] / 2, y + hTop + hLab / 2, lab[i]);
+            ctx.box(`${n.id}:${i}`, bx, y + hTop, ws[i], hLab);
+          }
+          out += seqs[i].draw(bx, y + hh, hb);
+        });
+        // Trennung der Zweige, auch wo Einfügezeilen stehen
+        return out + xs.slice(1).map((v) => line(x + v, y + hh, x + v, y + hh + hb)).join('');
+      },
+    };
+  }
+  const pl = n.type === 'exit' ? 0.75 : n.type === 'sub' ? 0.5 : PAD;
+  const pr = n.type === 'sub' ? 0.5 : PAD;
+  const { tw, ls, h } = plain(pl, pr);
+  return {
+    h,
+    draw(x, y) {
+      let out = rect(x, y, w, h, fill);
+      if (n.type === 'sub') out += line(x + 0.25, y, x + 0.25, y + h) + line(x + w - 0.25, y, x + w - 0.25, y + h);
+      if (n.type === 'exit') out += line(x + 0.5, y, x, y + h / 2) + line(x, y + h / 2, x + 0.5, y + h);
+      return out + textAt(n, x + pl + tw / 2, y + h / 2, ls, Math.min(tw, GAP_TEXT_W));
+    },
+  };
+}
+
+function nsdDraw(st, ctx) {
+  const want = Math.max(6, textW(st.title) + 0.5, ...st.tree.map((n) => nsdWidth(n, true)));
+  const least = Math.max(0, ...st.tree.map((n) => nsdWidth(n, false)));
+  const w = Math.max(Math.min(PAGE_W - 0.2, want), least);
+  const seq = nsdSeq(st.tree, '', -1, w, ctx);
+  const top = st.title ? 0.75 : 0.1;
+  const h = Math.max(seq.h, st.tree.length ? 0 : 1.4);
+  let body = seq.draw(0.1, top, h);
+  body += `<rect x="0.1" y="${r3(top)}" width="${r3(w)}" height="${r3(h)}" fill="none" stroke="${INK}" stroke-width="0.06"/>`;
+  return { w: w + 0.2, h: top + h + 0.1, body };
+}
+
+// ==================== Programmablaufplan (PAP) ====================
+//
+// Jedes Teil hat eine senkrechte Achse (cx) und braucht l cm links und r cm rechts davon. `open`: Der Ablauf geht
+// unten weiter. Ein Aussprung endet in einem Kreis mit Buchstaben (Übergangsstelle); derselbe Kreis steht hinter
+// der verlassenen Schleife – so kreuzen sich keine Linien.
+
+const STEP = 0.75; // senkrechter Abstand (Pfeil)
+const TAIL = 0.75; // Linie hinter dem letzten Baustein bis zur Zusammenführung
+
+function papSeq(list, c, b, ctx, loops) {
+  const items = list.map((n) => ({ n, l: papNode(n, ctx, loops) }));
+  const ins = ctx.allowed(c, b);
+  const open = items.every((i) => i.l.open);
+  return {
+    l: Math.max(0.5, ...items.map((i) => i.l.l)),
+    r: Math.max(0.5, ...items.map((i) => i.l.r)),
+    h: sum(items.map((i) => i.l.h + STEP)),
+    open,
+    draw(cx, y) {
+      let out = '';
+      let at = y;
+      let flow = true;
+      items.forEach(({ n, l }, i) => {
+        if (flow) out += line(cx, at, cx, at + STEP) + (l.join ? '' : head(cx, at + STEP, 'd'));
+        if (ins) ctx.mark(c, b, i, cx, at + STEP * 0.42);
+        at += STEP;
+        out += l.draw(cx, at);
+        ctx.box(n.id, cx - l.l, at, l.l + l.r, l.h, l.text?.(cx, at));
+        at += l.h;
+        if (!l.open) flow = false;
+      });
+      if (ins) ctx.mark(c, b, items.length, cx, at + TAIL * 0.42);
+      return out;
+    },
+  };
+}
+
+/** Kreis mit Buchstaben (Übergangsstelle). */
+const spot = (x, y, letter) => `<circle cx="${r3(x)}" cy="${r3(y)}" r="0.3" fill="#fff" stroke="${INK}" stroke-width="0.035"/>${txt(x, y + 0.13, letter)}`;
+
+function diamond(n, max = 3.4) {
+  const ls = stWrap(n.text, max);
+  const tw = emptyGap(n) ? 2.6 : Math.max(...ls.map((l) => stTextW(l)));
+  return { ls, tw, w: Math.max(3, tw * 1.5 + 0.9), h: Math.max(1.5, ls.length * LH * 2 + 0.6) };
+}
+const drawDiamond = (n, d, cx, y, ctx) => poly([[cx, y], [cx + d.w / 2, y + d.h / 2], [cx, y + d.h], [cx - d.w / 2, y + d.h / 2]], fillOf(n, ctx)) + textAt(n, cx, y + d.h / 2, d.ls, d.tw);
+
+/** Fußgesteuert: „bis …“ verlässt die Schleife bei ja, „solange …“ wiederholt bei ja. */
+export function stUntil(text) {
+  return /(^|\s)(bis|until)(\s|$)/i.test(str(text)) && !/(^|\s)(solange|while)(\s|$)/i.test(str(text));
+}
+
+function papNode(n, ctx, loops) {
+  if (n.type === 'slot') {
+    const s = papSeq(n.children, n.id, -1, ctx, loops);
+    if (n.children.length) return { ...s, h: s.h + (ctx.allowed(n.id, -1) ? TAIL : 0), join: true, draw: (cx, y) => s.draw(cx, y) + (ctx.allowed(n.id, -1) && s.open ? line(cx, y + s.h, cx, y + s.h + TAIL) : '') };
+    return { l: 2, r: 2, h: ctx.edit ? 1.4 : 3, open: true, draw(cx, y) {
+      const ok = ctx.allowed(n.id, -1);
+      if (ok) ctx.mark(n.id, -1, 0, cx, y + 0.7);
+      return rect(cx - 2, y, 4, ctx.edit ? 1.4 : 3, ctx.edit ? '#fff7d6' : '#fff', '#777', DASH) + (ctx.edit && !ok ? txt(cx, y + 0.83, 'Hier fehlen Bausteine', { fill: '#8a6d00', size: 0.33 }) : '');
+    } };
+  }
+  if (n.type === 'exit') {
+    const loop = loops[loops.length - 1];
+    if (loop) {
+      loop.letter ||= String.fromCharCode(65 + (ctx.letters++ % 26));
+      const ls = stWrap(n.text, 3.6);
+      const tw = emptyGap(n) ? 2.6 : Math.max(...ls.map((l) => stTextW(l)));
+      const h = Math.max(0.6, ls.length * LH);
+      return { l: 0.4, r: 0.5 + tw, h, open: false, text: (cx, y) => ({ x: cx + 0.35, y: y - 0.1, w: tw + 0.3, h: h + 0.2 }),
+        draw: (cx, y) => spot(cx, y + 0.3, loop.letter) + (emptyGap(n) ? textAt(n, cx + 0.45 + tw / 2, y + 0.3, ls, tw) : lines(cx + 0.45, y + 0.3 + ((ls.length - 1) * LH) / 2, ls, { anchor: 'start', fill: '#444' })) };
+    }
+    const ls = stWrap(n.text, 4);
+    const w = Math.max(2.2, (emptyGap(n) ? 2.6 : Math.max(...ls.map((l) => stTextW(l)))) + 0.9);
+    const h = Math.max(0.8, ls.length * LH + 0.35);
+    return { l: w / 2, r: w / 2, h, open: false, draw: (cx, y) => rect(cx - w / 2, y, w, h, fillOf(n, ctx), INK, ` rx="${r3(Math.min(0.45, h / 2))}"`) + textAt(n, cx, y + h / 2, ls, w - 1) };
+  }
+  if (n.type === 'if') {
+    const d = diamond(n);
+    const [A, B] = n.branches.map((b, i) => papSeq(b.children, n.id, i, ctx, loops));
+    const lw = n.branches.map((b) => Math.min(textW(b.label), 3) + 0.4);
+    const offL = Math.max(d.w / 2 + lw[0], A.r + 0.4);
+    const offR = Math.max(d.w / 2 + lw[1], B.l + 0.4);
+    const y0 = Math.max(d.h / 2 + 0.2, d.h - STEP + 0.25);
+    const yEnd = y0 + Math.max(A.h, B.h) + TAIL;
+    return { l: offL + A.l, r: offR + B.r, h: yEnd, open: A.open || B.open,
+      text: (cx, y) => ({ x: cx - d.w / 2, y, w: d.w, h: d.h }),
+      draw(cx, y) {
+        const ym = y + d.h / 2;
+        const side = (S, x, sx) => line(sx, ym, x, ym) + line(x, ym, x, y + y0) + S.draw(x, y + y0)
+          + (S.open ? line(x, y + y0 + S.h, x, y + yEnd) + line(x, y + yEnd, cx, y + yEnd) : '');
+        n.branches.forEach((b, i) => ctx.box(`${n.id}:${i}`, i ? cx + d.w / 2 : cx - d.w / 2 - lw[0], ym - 0.6, lw[i], 0.55));
+        return side(A, cx - offL, cx - d.w / 2) + side(B, cx + offR, cx + d.w / 2) + drawDiamond(n, d, cx, y, ctx)
+          + txt(cx - d.w / 2 - 0.1, ym - 0.13, n.branches[0].label, { anchor: 'end' }) + txt(cx + d.w / 2 + 0.1, ym - 0.13, n.branches[1].label, { anchor: 'start' });
+      } };
+  }
+  if (n.type === 'case') {
+    const d = diamond(n);
+    const S = n.branches.map((b, i) => papSeq(b.children, n.id, i, ctx, loops));
+    const R = S.map((s, i) => Math.max(s.r, Math.min(textW(n.branches[i].label), 5) + 0.3));
+    const total = sum(S.map((s, i) => s.l + R[i])) + 0.5 * (S.length - 1);
+    const xs = [];
+    let at = -total / 2;
+    S.forEach((s, i) => { xs.push(at + s.l); at += s.l + R[i] + 0.5; });
+    const y0 = d.h + 0.35;
+    const yS = y0 + 0.5;
+    const yEnd = yS + Math.max(...S.map((s) => s.h)) + TAIL;
+    const open = S.some((s) => s.open);
+    return { l: Math.max(d.w / 2, total / 2), r: Math.max(d.w / 2, total / 2), h: yEnd, open,
+      text: (cx, y) => ({ x: cx - d.w / 2, y, w: d.w, h: d.h }),
+      draw(cx, y) {
+        let out = line(cx, y + d.h, cx, y + y0) + line(cx + Math.min(0, xs[0]), y + y0, cx + Math.max(0, xs[xs.length - 1]), y + y0) + drawDiamond(n, d, cx, y, ctx);
+        S.forEach((s, i) => {
+          const x = cx + xs[i];
+          out += line(x, y + y0, x, y + yS) + txt(x + 0.12, y + y0 + 0.42, n.branches[i].label, { anchor: 'start' }) + s.draw(x, y + yS);
+          ctx.box(`${n.id}:${i}`, x, y + y0, R[i], 0.55);
+          if (s.open) out += line(x, y + yS + s.h, x, y + yEnd);
+        });
+        const ends = xs.filter((_, i) => S[i].open);
+        if (open) out += line(cx + Math.min(0, ...ends), y + yEnd, cx + Math.max(0, ...ends), y + yEnd);
+        return out;
+      } };
+  }
+  if (ST_TYPES[n.type].kids) {
+    const loop = { letter: '' };
+    const body = papSeq(n.children, n.id, -1, ctx, [...loops, loop]);
+    const hex = n.type === 'for';
+    const d = hex ? (() => { const ls = stWrap(n.text, 5); const tw = emptyGap(n) ? GAP_TEXT_W : Math.max(...ls.map((l) => stTextW(l))); return { ls, tw, w: tw + 1.5, h: Math.max(1, ls.length * LH + 0.45) }; })() : diamond(n);
+    const shape = (cx, y) => (hex
+      ? poly([[cx - d.w / 2, y + d.h / 2], [cx - d.w / 2 + 0.45, y], [cx + d.w / 2 - 0.45, y], [cx + d.w / 2, y + d.h / 2], [cx + d.w / 2 - 0.45, y + d.h], [cx - d.w / 2 + 0.45, y + d.h]], fillOf(n, ctx)) + textAt(n, cx, y + d.h / 2, d.ls, d.tw)
+      : drawDiamond(n, d, cx, y, ctx));
+    const out1 = loop.letter ? 0.75 : 0.3; // Platz für die Übergangsstelle
+    const back = Math.max(body.l, d.w / 2) + 0.45;
+    const exitAt = (cx, y) => (loop.letter ? spot(cx - 1.1, y, loop.letter) + line(cx - 0.8, y, cx, y) + head(cx, y, 'r') : '');
+    if (n.type === 'repeat') {
+      const until = stUntil(n.text);
+      const yB = 0.3;
+      const yD = yB + body.h + TAIL;
+      return { l: Math.max(back, 1.5), r: Math.max(body.r, d.w / 2), h: yD + d.h + (loop.letter ? out1 : 0), open: true, join: true,
+        text: (cx, y) => ({ x: cx - d.w / 2, y: y + yD, w: d.w, h: d.h }),
+        draw(cx, y) {
+          const ym = y + yD + d.h / 2;
+          return line(cx, y, cx, y + yB) + body.draw(cx, y + yB)
+            + (body.open ? line(cx, y + yB + body.h, cx, y + yD) + head(cx, y + yD, 'd') : '') + shape(cx, y + yD)
+            + line(cx - d.w / 2, ym, cx - back, ym) + line(cx - back, ym, cx - back, y + 0.15) + line(cx - back, y + 0.15, cx, y + 0.15) + head(cx, y + 0.15, 'r')
+            + txt(cx - d.w / 2 - 0.05, ym - 0.13, until ? 'nein' : 'ja', { anchor: 'end' }) + txt(cx + ctx.lab, y + yD + d.h + 0.32, until ? 'ja' : 'nein', { anchor: 'start' })
+            + (loop.letter ? line(cx, y + yD + d.h, cx, y + yD + d.h + out1) + exitAt(cx, y + yD + d.h + 0.55) : '');
+        } };
+    }
+    const yH = 0.6;
+    const yB = yH + d.h;
+    const yK = yB + body.h + TAIL;
+    const right = Math.max(body.r, d.w / 2 + 0.6) + 0.45;
+    const yE = yK + out1;
+    return { l: Math.max(back, 1.5), r: right, h: yE, open: true, join: true,
+      text: (cx, y) => ({ x: cx - d.w / 2, y: y + yH, w: d.w, h: d.h }),
+      draw(cx, y) {
+        const ym = y + yH + d.h / 2;
+        return line(cx, y, cx, y + yH) + head(cx, y + yH, 'd') + shape(cx, y + yH) + body.draw(cx, y + yB)
+          + (body.open ? line(cx, y + yB + body.h, cx, y + yK) + line(cx, y + yK, cx - back, y + yK) + line(cx - back, y + yK, cx - back, y + 0.15) + line(cx - back, y + 0.15, cx, y + 0.15) + head(cx, y + 0.15, 'r') : '')
+          + line(cx + d.w / 2, ym, cx + right, ym) + line(cx + right, ym, cx + right, y + yE) + line(cx + right, y + yE, cx, y + yE)
+          + txt(cx + ctx.lab, y + yB + 0.36, hex ? 'weiter' : 'ja', { anchor: 'start' }) + txt(cx + d.w / 2 + 0.05, ym - 0.13, hex ? 'fertig' : 'nein', { anchor: 'start' })
+          + exitAt(cx, y + yE);
+      } };
+  }
+  const ls = stWrap(n.text, 5.2);
+  const slant = n.type === 'io' ? 0.45 : 0;
+  const tw = emptyGap(n) ? GAP_TEXT_W : Math.max(...ls.map((l) => stTextW(l)));
+  const w = Math.max(2.8, tw + 0.7 + 2 * slant + (n.type === 'sub' ? 0.5 : 0));
+  const h = Math.max(0.9, ls.length * LH + 0.4);
+  return { l: w / 2, r: w / 2, h, open: true, draw(cx, y) {
+    const x = cx - w / 2;
+    let out = slant ? poly([[x + slant, y], [x + w, y], [x + w - slant, y + h], [x, y + h]], fillOf(n, ctx)) : rect(x, y, w, h, fillOf(n, ctx));
+    if (n.type === 'sub') out += line(x + 0.22, y, x + 0.22, y + h) + line(x + w - 0.22, y, x + w - 0.22, y + h);
+    return out + textAt(n, cx, y + h / 2, ls, tw);
+  } };
+}
+
+function papDraw(st, ctx) {
+  const seq = papSeq(st.tree, '', -1, ctx, []);
+  const l = Math.max(seq.l, 1.2) + 0.15;
+  const w = Math.max(l + Math.max(seq.r, 1.2) + 0.15, textW(st.title) + 0.6);
+  const top = st.title ? 0.75 : 0.1;
+  const pill = (y, s) => `<rect x="${r3(l - 1.1)}" y="${r3(y)}" width="2.2" height="0.8" rx="0.4" fill="#fff" stroke="${INK}" stroke-width="0.035"/>${txt(l, y + 0.53, s)}`;
+  const y0 = top + 0.8;
+  const y1 = y0 + seq.h;
+  let body = pill(top, 'Start') + seq.draw(l, y0);
+  if (seq.open) body += line(l, y1, l, y1 + TAIL) + head(l, y1 + TAIL, 'd') + pill(y1 + TAIL, 'Ende');
+  return { w, h: y1 + TAIL + (seq.open ? 0.9 : 0.1), body };
+}
+
+// ==================== Bild ====================
+
+/**
+ * Bild mit allem, was die Bedienung braucht: { svg, w, h, boxes, marks }. `edit`: Lücken farbig;
+ * `canInsert(c, b)`: wo Einfügestellen erscheinen; `sel`: Auswahl (Baustein-id oder „id:Zweig“).
+ */
+export function strukturLayout(state, opts = {}) {
+  const st = stState(state);
+  const ctx = context(opts);
+  const d = st.view === 'pap' ? papDraw(st, ctx) : nsdDraw(st, ctx);
+  let body = d.body;
+  if (st.title) body += txt(0.15, 0.48, st.title, { anchor: 'start', bold: true, size: 0.42 });
+  const s = opts.sel ? ctx.boxes[opts.sel] : null;
+  if (s) body += `<rect x="${r3(s.x)}" y="${r3(s.y)}" width="${r3(s.w)}" height="${r3(s.h)}" fill="${BLUE}" fill-opacity="0.07" stroke="${BLUE}" stroke-width="0.07"/>`;
+  if (!st.tree.length && !opts.canInsert && opts.edit && st.view === 'nsd') body += txt(d.w / 2, d.h / 2 + 0.2, 'Noch leer', { fill: '#888' });
+  // Hohe Bilder (PAP) auf eine Druckseite verkleinern – breite verkleinert der Druck selbst.
+  const k = opts.edit ? 1 : Math.min(1, PAGE_H / d.h);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${r3(d.w * k)}cm" height="${r3(d.h * k)}cm" viewBox="0 0 ${r3(d.w)} ${r3(d.h)}">`
+    + `<rect x="0" y="0" width="${r3(d.w)}" height="${r3(d.h)}" fill="#ffffff"/>${body}${ctx.over}</svg>`;
+  return { svg, w: d.w, h: d.h, boxes: ctx.boxes, marks: ctx.marks };
+}
+
+export function strukturSvg(state) {
+  return strukturLayout(state).svg;
+}

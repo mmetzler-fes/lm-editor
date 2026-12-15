@@ -15,6 +15,7 @@ import { plantSvgParts, plantUpgrade, plantExample } from './plant-core.js';
 import { plcDefault, plcOverviewSvg, hmiPrintSvg, plcHmiDb, plcVars } from './plc-core.js';
 import { codeDefault, codeValidate, codeLangLabel, codeScore, checkRules, parsonsPieces, parsonsShuffled, parsonsCode } from './code-core.js';
 import { rkDefault, rkMerge, rkSvg, rkValidate } from './regel-core.js';
+import { strukturDefault, strukturMerge, strukturSvg, strukturValidate } from './struktur-core.js';
 
 export const LABS = [
   { name: 'zeiger', label: 'Zeigerlabor', icon: '↗', what: 'Zeiger als komplexe Zahlen zeichnen, verschieben und berechnen' },
@@ -24,6 +25,7 @@ export const LABS = [
   { name: 'regelkreis', label: 'Regelungstechnik-Labor', icon: '🎛', what: 'Regelkreis aus Regler und hintereinandergeschalteten Streckengliedern mit Anlage: Sprungantworten, Reglereinstellung, Zwei- und Dreipunktregler' },
   { name: 'sps', label: 'SPS-Labor', icon: '⏭', what: 'Ablaufkette (IEC 61131-3) mit Zuordnungstabelle erstellen und simulieren' },
   { name: 'spspro', label: 'SPS-Labor Pro', icon: '🧩', what: 'Bausteine OB1, FB, FC, DB in SCL und FUP mit Anlage und HMI simulieren' },
+  { name: 'struktogramm', label: 'Struktogramm / PAP', icon: '◇', what: 'Programmabläufe bauen: Struktogramm (Nassi-Shneiderman) und Programmablaufplan aus denselben Bausteinen, auch mit Lücken', group: 'it' },
   { name: 'sql', label: 'SQL-Labor', icon: '🗄', what: 'SQL-Abfragen an einer vorgegebenen Datenbank üben (MySQL-nah)', group: 'it' },
   { name: 'code', label: 'Code-Labor', icon: '⌨', what: 'Programmieren in Python oder JavaScript mit Testfällen, die das Labor selbst prüft', group: 'it' },
   { name: 'esp32', label: 'ESP32-Labor', icon: '📟', what: 'Arduino-C++ für den ESP32 auf dem Carrier-Board: Programm links, Platine rechts (LEDs, Taster, LCD, Poti, Timer, Interrupts)', group: 'it' },
@@ -1894,7 +1896,7 @@ export function spsSvg(state, { active = [], vars = {}, edit = false } = {}) {
 
 // ==================== Vorgabe + Schülerstand, Prüfen, Zeichnen ====================
 
-const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, regelkreis: rkDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }), sql: sqlDefault, code: codeDefault,
+const DEFAULTS = { zeiger: zeigerDefault, bode: bodeDefault, ortskurve: ortskurveDefault, logik: logikDefault, regelkreis: rkDefault, struktogramm: strukturDefault, sps: spsDefault, spspro: () => ({ ...plcDefault(), plant: plantExample() }), sql: sqlDefault, code: codeDefault,
   esp32: () => ({ code: ESP32_START, board: { display: 'led', analog: 'poti', backlight: 'on', speaker: 'on', bounce: false } }),
   antwort: () => ({ format: 'text', lines: 4, text: '' }), zeichnung: () => ({ template: null }) };
 /** Startcode des ESP32-Labors (ohne Vorgabe). */
@@ -1930,6 +1932,7 @@ export function labMerge(name, preset, state) {
     out.board = { ...(base.board || {}), ...(state.board || {}) };
   }
   if (name === 'regelkreis') rkMerge(base, out);
+  if (name === 'struktogramm') strukturMerge(base, out);
   for (const key of LOCKABLE[name] || []) {
     const fixed = (Array.isArray(base[key]) ? base[key] : []).filter((x) => x && x.locked);
     if (name === 'logik' && key === 'wires' && base.lockAll) {
@@ -2041,6 +2044,7 @@ export function labValidate(block) {
       }
       if (block.lab === 'code') errors.push(...codeValidate(p));
       if (block.lab === 'regelkreis') errors.push(...rkValidate(p));
+      if (block.lab === 'struktogramm') errors.push(...strukturValidate(p));
       if (block.lab === 'esp32') {
         if (p.code !== undefined && typeof p.code !== 'string') errors.push('preset.code: Arduino-Programm (C++) als Text – Startcode für die Schüler.');
         if (p.board !== undefined) {
@@ -2106,6 +2110,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'ortskurve': return ortskurveSvg(st, opts);
       case 'logik': return logikSvg(st, opts);
       case 'regelkreis': return rkSvg(st);
+      case 'struktogramm': return strukturSvg(st);
       case 'sps': return withHmi(st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts), st, opts);
       case 'spspro': return proSvg(st, opts);
       case 'sql': return sqlSvg(st, opts);

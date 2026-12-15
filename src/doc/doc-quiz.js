@@ -94,6 +94,11 @@ export function taskPointsOf(doc) {
         byModule.set(`lab:${b.id}`, local);
         tasks.set(local.key, local);
       }
+      // Struktogramm/PAP: nur in der Klassenarbeit eine Antwort (bewertet die Lehrkraft), sonst Übung ohne Punkte.
+      if (b.type === 'lab' && b.lab === 'struktogramm' && content.kind === 'klassenarbeit' && b.id && local) {
+        byModule.set(`lab:${b.id}`, local);
+        tasks.set(local.key, local);
+      }
       // Code-Labor: Tests bewerten selbst, ohne Tests die Lehrkraft – zählt immer zur Aufgabe.
       if (b.type === 'lab' && (b.lab === 'code' || (b.lab === 'sql' && b.preset?.check)) && b.id && local) {
         byModule.set(`lab:${b.id}`, local);

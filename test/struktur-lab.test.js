@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ST_TYPES, stNormalize, stFind, stMove, stInsert, stNew, stClone, stUntil, strukturLayout } from '../src/labs/struktur-core.js';
+import { labMerge, labSvg, labValidate, labPasted } from '../src/labs/lab-core.js';
+import { scoreRun } from '../src/doc/doc-quiz.js';
+
+const tree = () => [
+  { id: 'a', type: 'io', text: 'Eingabe: n' },
+  { id: 'l', type: 'for', text: 'für i = 1 bis n', children: [
+    { id: 'i', type: 'if', text: 'i > 3?', branches: [{ label: 'ja', children: [{ id: 'x', type: 'exit', text: 'raus' }] }, { label: 'nein', children: [{ id: 'g', type: 'cmd', text: '', gap: true }] }] },
+  ] },
+  { id: 's', type: 'slot' },
+  { id: 'c', type: 'case', text: 'n', branches: [{ label: '1', children: [] }, { label: 'sonst', children: [{ id: 'w', type: 'while', text: 'solange x', children: [] }, { id: 'r', type: 'repeat', text: 'bis y', children: [] }, { id: 'u', type: 'sub', text: 'f()' }] }] },
+];
+
+test('Beide Bilder: jeder Baustein hat einen Platz im Bild, nichts ist undefiniert', () => {
+  for (const view of ['nsd', 'pap']) {
+    for (const opts of [{}, { edit: true, canInsert: () => true }]) {
+      const l = strukturLayout({ title: 'T <1>', view, tree: tree() }, opts);
+      assert.doesNotMatch(l.svg, /NaN|undefined|Infinity|<1>/);
+      for (const id of ['a', 'l', 'i', 'x', 'g', 's', 'c', 'w', 'r', 'u', 'i:0', 'c:1']) {
+        const b = l.boxes[id];
+        assert.ok(b && b.x >= -0.01 && b.y >= 0 && b.x + b.w <= l.w + 0.01 && b.y + b.h <= l.h + 0.01, `${view} ${id}`);
+      }
+      // Einfügestellen: je Folge eine mehr als Bausteine (9 Folgen, 10 Bausteine)
+      assert.equal(l.marks.length, opts.canInsert ? 19 : 0);
+    }
+    assert.match(labSvg({ lab: 'struktogramm', preset: { view } }), /^<svg /);
+  }
+});
+
+test('Verschieben: nicht in sich selbst, Reihenfolge stimmt', () => {
+  const t = stNormalize(tree());
+  assert.equal(stMove(t, 'l', { c: 'i', b: 1, i: 0 }), false);
+  assert.equal(stMove(t, 'a', { c: '', b: -1, i: 1 }), false);
+  assert.equal(stMove(t, 'a', { c: '', b: -1, i: 3 }), true);
+  assert.deepEqual(t.map((n) => n.id), ['l', 's', 'a', 'c']);
+  assert.equal(stMove(t, 'a', { c: 'i', b: 1, i: 1 }), true);
+  assert.deepEqual(stFind(t, 'i').node.branches[1].children.map((n) => n.id), ['g', 'a']);
+  const k = stClone(t, stFind(t, 'l').node, 'u');
+  stInsert(t, { c: '', b: -1, i: 0 }, k);
+  const ids = []; const all = (l) => l.forEach((n) => { ids.push(n.id); all(n.children || []); (n.branches || []).forEach((b) => all(b.children)); });
+  all(t);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const type of Object.keys(ST_TYPES)) assert.equal(stNew(t, type).type, type);
+});
+
+test('Feste Vorgabe: Schüler füllen nur Text- und Baulücken', () => {
+  const preset = { title: 'P', fest: true, tree: tree(), solution: { tree: [{ id: 'a', type: 'cmd', text: 'geheim' }] } };
+  const mine = tree();
+  mine[0].text = 'geändert';
+  mine[1].children[0].branches[1].children[0].text = 'summe = summe + i';
+  mine[2].children = [{ id: 'u1', type: 'cmd', text: 'eigenes' }];
+  const out = labMerge('struktogramm', preset, { title: 'X', view: 'pap', tree: mine, solution: { tree: [] } });
+  assert.equal(out.tree[0].text, 'Eingabe: n');
+  assert.equal(stFind(out.tree, 'g').node.text, 'summe = summe + i');
+  assert.equal(stFind(out.tree, 'u1').node.text, 'eigenes');
+  assert.equal(out.title, 'P');
+  assert.equal(out.view, 'pap');
+  assert.equal(out.solution.tree[0].text, 'geheim');
+  // Fehlende und fremde Bausteine ändern die Vorgabe nicht
+  assert.equal(labMerge('struktogramm', preset, { tree: [] }).tree.length, 4);
+  assert.equal(labPasted('struktogramm', preset, { tree: [{ id: 'z', type: 'cmd', text: 'fremd' }] }).tree.length, 4);
+  // Ohne „fest“ gilt der Stand des Schülers
+  assert.equal(labMerge('struktogramm', { tree: tree() }, { tree: [] }).tree.length, 0);
+});
+
+test('Prüfen der Vorgabe', () => {
+  const v = (preset) => labValidate({ lab: 'struktogramm', preset });
+  assert.deepEqual(v({ title: 'P', view: 'pap', fest: true, tree: tree(), solution: { tree: tree() } }), []);
+  assert.match(v({ tree: [{ type: 'goto' }] })[0], /unbekannter Baustein „goto“/);
+  assert.match(v({ tree: [{ type: 'constructor' }] })[0], /unbekannter/);
+  assert.match(v({ tree: [{ id: 'a', type: 'cmd' }, { id: 'a', type: 'cmd' }] })[0], /doppelt/);
+  assert.match(v({ solution: 'x = 1' })[0], /preset\.solution/);
+  assert.match(v({ view: 'uml' })[0], /preset\.view/);
+});
+
+test('Fußgesteuert: „bis“ und „solange“', () => {
+  assert.equal(stUntil('bis x > 3'), true);
+  assert.equal(stUntil('solange x bis 3 läuft'), false);
+  assert.equal(stUntil('wiederhole solange x < 3'), false);
+});
+
+test('Klassenarbeit: zählt als Teil der Aufgabe, im Arbeitsblatt nicht', () => {
+  const doc = (kind) => ({ id: 'd', content: { kind, spec: { content: [{ type: 'task', points: 6, text: 'A' }, { type: 'lab', lab: 'struktogramm', id: 'L' }] } } });
+  assert.equal(scoreRun([{ moduleId: 'lab:L', points: 0.5 }], [doc('klassenarbeit')]).total, 6);
+  assert.equal(scoreRun([], [doc('arbeitsblatt')]).total, 0);
+});

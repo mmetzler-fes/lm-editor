@@ -147,11 +147,59 @@ test('Datei des Struktogramm-Editors laden: gleiches Programm, Unterprogramme, F
   const got = strukturFromEditorJson(file);
   assert.deepEqual(plain(got.tree), plain(src));
   assert.equal(got.title, 'P');
-  assert.deepEqual(got.lost, []);
-  const ref = Object.keys(file.subprograms)[0];
-  file.subprograms[ref] = strukturEditorJson({ tree: [{ type: 'cmd', text: 'x' }] });
-  assert.deepEqual(strukturFromEditorJson(file).lost, ['f()']);
   for (const bad of [null, {}, { nodes: [], edges: [] }, { nodes: [{ id: 'start_node_id', type: 'start' }, { id: 'a', type: 'goto' }], edges: [{ from: 'start_node_id', to: 'a' }] }]) assert.throws(() => strukturFromEditorJson(bad));
   // Kaputte Verweise und Kreise enden trotzdem
   assert.equal(strukturFromEditorJson({ nodes: [{ id: 'start_node_id', type: 'start' }, { id: 'a', type: 'command', text: 'A' }], edges: [{ from: 'start_node_id', to: 'a' }, { from: 'a', to: 'a' }, null] }).tree.length, 1);
+});
+
+test('Unterprogramme: Ablauf als eigener Abschnitt, gemeinsam für gleiche Namen', async () => {
+  const { stSubs, stHandOver, stRemove } = await import('../src/labs/struktur-core.js');
+  const { strukturDrawio } = await import('../src/labs/struktur-drawio.js');
+  const t = stNormalize([
+    { id: 'a', type: 'sub', text: 'zeige(1)', children: [{ id: 'k', type: 'cmd', text: 'INNEN' }, { id: 'n', type: 'sub', text: 'tief()', children: [{ id: 'z', type: 'cmd', text: 'TIEF' }] }] },
+    { id: 'b', type: 'sub', text: 'zeige(2)' }, { id: 'c', type: 'sub', text: 'Unterprogramm()' }, { id: 'd', type: 'sub', text: 'Unterprogramm()' }]);
+  assert.deepEqual(labValidate({ lab: 'struktogramm', preset: { tree: t } }), []);
+  const { list, of } = stSubs(t);
+  assert.deepEqual(list.map((n) => n.id), ['a', 'n', 'c', 'd']);
+  assert.equal(of.get('b').id, 'a');
+  for (const view of ['nsd', 'pap']) {
+    const st = { view, tree: t };
+    const zu = strukturLayout(st, { edit: true, emptySubs: true });
+    assert.doesNotMatch(zu.svg, /INNEN/);
+    assert.equal((zu.svg.match(/st-subhead/g) || []).length, 4);
+    const auf = strukturLayout(st, { edit: true, open: new Set(['a']), canInsert: () => true });
+    assert.match(auf.svg, /INNEN/);
+    assert.doesNotMatch(auf.svg, /TIEF|NaN|undefined/);
+    assert.ok(auf.marks.some((m) => m.c === 'a'));
+    const bild = strukturLayout(st).svg; // Druck: alles mit Inhalt offen, ohne Schalter
+    assert.match(bild, /INNEN[^]*TIEF/);
+    assert.doesNotMatch(bild, /data-sub/);
+    assert.match(strukturDrawio(st), /TIEF/);
+  }
+  assert.match(strukturMermaid({ tree: t }), /subgraph up2\["Unterprogramm: tief\(\)"\]/);
+  // Hin und zurück über die Datei des Struktogramm-Editors
+  const back = strukturFromEditorJson(JSON.parse(JSON.stringify(strukturEditorJson({ tree: t })))).tree;
+  assert.equal(back[0].children[1].children[0].text, 'TIEF');
+  assert.equal(back[1].children.length, 0);
+  // Wer sich selbst aufruft, endet trotzdem
+  const self = strukturEditorJson({ tree: [{ type: 'sub', text: 'f()', children: [{ type: 'sub', text: 'f()' }] }] });
+  assert.equal(strukturFromEditorJson(self).tree[0].children[0].children.length, 0);
+  // Kopie teilt den Ablauf; gelöscht wird nur der Aufruf
+  assert.equal(stClone(t, t[0]).children.length, 0);
+  stHandOver(t, t[0]);
+  stRemove(t, 'a');
+  assert.equal(t[0].children[0].text, 'INNEN');
+  // Lücke im Unterprogramm einer festen Vorgabe
+  const m = labMerge('struktogramm', { fest: true, tree: [{ id: 'f', type: 'sub', text: 'f()', children: [{ id: 'g', type: 'cmd', gap: true, text: '' }] }] }, { tree: [{ id: 'f', type: 'sub', text: 'x', children: [{ id: 'g', type: 'cmd', text: 'neu' }] }] });
+  assert.equal(m.tree[0].text, 'f()');
+  assert.equal(m.tree[0].children[0].text, 'neu');
+});
+
+test('Druck: je Unterprogramm ein eigenes Bild', async () => {
+  const { labPartCount } = await import('../src/labs/lab-core.js');
+  const block = { lab: 'struktogramm', preset: { view: 'pap', tree: [{ type: 'sub', text: 'f()', children: [{ type: 'cmd', text: 'INNEN' }] }, { type: 'sub', text: 'leer()' }] } };
+  assert.equal(labPartCount(block), 2);
+  assert.equal(labPartCount({ lab: 'logik' }), 1);
+  assert.doesNotMatch(labSvg(block, null, { part: 0 }), /INNEN/);
+  assert.match(labSvg(block, null, { part: 1 }), /Unterprogramm: f\(\)[^]*INNEN|INNEN[^]*Unterprogramm: f\(\)/);
 });

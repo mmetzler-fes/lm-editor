@@ -678,3 +678,5 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .st-root.sps-full > .lab-row { flex: none; }
 .st-root.sps-full .st-scroll { flex: 1 1 auto; min-height: 200px; }
 .st-root.sps-fs-touch .st-head { padding-left: 64px; }
+.st-canvas .st-sub { cursor: pointer; }
+.st-canvas .st-sub:hover polygon { fill: #16a34a; }

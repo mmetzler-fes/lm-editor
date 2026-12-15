@@ -8,7 +8,7 @@ import { h, field, svgPoint } from './labs.js';
 import { fullView } from './full.js';
 import { labSvg } from './lab-core.js';
 import { showContextMenu } from '../util/dom.js';
-import { ST_TYPES, stState, stNormalize, stFind, stNew, stInsert, stRemove, stMove, stClone, stWalk, strukturLayout, strukturSvg, strukturMermaid, strukturEditorJson, strukturFromEditorJson } from './struktur-core.js';
+import { ST_TYPES, stState, stNormalize, stFind, stNew, stInsert, stRemove, stMove, stClone, stWalk, stSubs, stHandOver, strukturLayout, strukturSvg, strukturMermaid, strukturEditorJson, strukturFromEditorJson } from './struktur-core.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
 /** Kleine Zeichen für die Palette (24 × 16). */
@@ -49,6 +49,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   let editor = null; // offenes Textfeld
   let undo = [];
   let redo = [];
+  let openSubs = new Set(); // ausgeklappte Unterprogramme
 
   el.classList.add('st-root');
   const head = h('div', { class: 'lab-row st-head' });
@@ -171,6 +172,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   }
   function toSlot(n) {
     ensureSolution();
+    stHandOver(st.tree, n);
     const f = stFind(st.tree, n.id);
     const s = stNew(st.tree, 'slot', own);
     f.list.splice(f.index, 1, s);
@@ -180,7 +182,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
 
   // ---------- Zeichnen ----------
   function draw() {
-    layout = strukturLayout({ title: st.title, view: st.view, tree: tree() }, { edit: true, sel, canInsert: armed ? (c, b) => {
+    layout = strukturLayout({ title: st.title, view: st.view, tree: tree() }, { edit: true, sel, open: openSubs, emptySubs: !fixed(), canInsert: armed ? (c, b) => {
       if (!canInsert(c)) return false;
       // Nicht in sich selbst verschieben
       return !armed.move || !c || (c !== armed.move && !stFind(tree(), c)?.parents.some((p) => p.id === armed.move));
@@ -200,7 +202,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       const t = box.t;
       const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
       for (const [k, v] of Object.entries({ x: t.x, y: t.y, width: t.w, height: t.h, fill: '#000', 'fill-opacity': 0, class: 'st-grip' })) r.setAttribute(k, v);
-      svg.append(r);
+      svg.insertBefore(r, svg.querySelector('.st-sub')); // die Schalter ▸ bleiben erreichbar
     }
   }
   const btn = (label, title, onclick, opts = {}) => h('button', { type: 'button', class: `lab-btn${opts.on ? ' lab-on' : ''}${opts.cls ? ` ${opts.cls}` : ''}`, title, onclick: (e) => { const box = e.currentTarget.getBoundingClientRect(); closeText(true); onclick(box); }, disabled: !!opts.disabled, 'aria-pressed': opts.on === undefined ? undefined : String(!!opts.on) }, label);
@@ -241,6 +243,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       const movable = canMove(n);
       bar.push(h('span', { class: 'lab-label', text: branch >= 0 ? `Zweig „${n.branches[branch]?.label}“` : ST_TYPES[n.type].label }));
       if (canText(n)) bar.push(btn('✎ Text', 'Text ändern (Doppelklick oder Enter)', () => openText(sel)));
+      const sub = branch < 0 ? subOf(n) : null;
+      if (sub) bar.push(btn(sub.open ? '▾ Ablauf einklappen' : '▸ Ablauf ausklappen', 'Das Unterprogramm als eigenes Diagramm darunter zeigen und bearbeiten', () => toggleSub(sub.id)));
       if (branch < 0 && movable) {
         bar.push(btn('Verschieben', 'An eine andere Stelle setzen – oder einfach ziehen', () => arm({ move: n.id })),
           btn('Verdoppeln', 'Kopie mit Inhalt an einer anderen Stelle einfügen', () => arm({ copy: clone(n) })));
@@ -285,9 +289,27 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     panel.innerHTML = strukturSvg({ title: st.title, view: st.view, tree: st.solution.tree });
     solBox.append(h('button', { type: 'button', class: 'lab-btn', onclick: () => { solOpen = !solOpen; panel.hidden = !solOpen; } }, '💡 Musterlösung'), panel);
   }
+  /** Unterprogramm aus- oder einklappen; beim Ausklappen ins Bild rollen. */
+  function toggleSub(id) {
+    closeText(true);
+    const open = !openSubs.has(id);
+    if (open) openSubs.add(id); else openSubs.delete(id);
+    paint();
+    if (open) [...canvas.querySelectorAll('.st-subhead')].find((g) => g.dataset.sub === id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  /** Schalter zum Aufruf `n`: { id, open } – oder null, wenn es nichts zu zeigen gibt. */
+  function subOf(n) {
+    const d = n?.type === 'sub' ? stSubs(tree()).of.get(n.id) : null;
+    return d && (d.children.length || !fixed()) ? { id: d.id, open: openSubs.has(d.id) } : null;
+  }
+  /** Schüler: Unterprogramme mit Lücken stehen gleich offen da. */
+  function openGaps() {
+    openSubs = new Set();
+    if (!teacher) stWalk(tree(), (n, _l, _i, at) => { if (n.gap || n.type === 'slot') at.parents.forEach((p) => { if (p.type === 'sub') openSubs.add(p.id); }); });
+  }
   function del() {
     const n = selNode();
-    if (n && !sel.includes(':') && canMove(n)) change(() => { stRemove(tree(), n.id); sel = ''; });
+    if (n && !sel.includes(':') && canMove(n)) change(() => { stHandOver(tree(), n); stRemove(tree(), n.id); sel = ''; });
   }
 
   // ---------- Menü: Rechtsklick oder ⋯ ----------
@@ -342,10 +364,9 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       armed = null;
       sel = '';
       change(() => {
-        if (target === 'solution') st.solution.tree = got.tree; else { st.tree = got.tree; if (got.title) st.title = got.title; }
+        if (target === 'solution') st.solution.tree = got.tree; else { st.tree = got.tree; st.title = got.title || file.name.replace(/\.json$/i, '').replace(/_+/g, ' ').trim(); }
       });
       say('Geladen – mit ↶ kommt das vorige Diagramm zurück.');
-      if (got.lost.length) alert(`Geladen. Nicht übernommen: der Inhalt von ${got.lost.map((n) => `„${n}“`).join(', ')}. Unterprogramme stehen im Labor nur als Aufruf – lege dafür ein eigenes Labor an.`);
     });
     el.append(input); // Safari öffnet die Auswahl nur für ein Feld im Dokument
     input.click();
@@ -355,6 +376,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     showContextMenu(x, y, [
       ...(n ? [
         { heading: ST_TYPES[n.type].label },
+        ...(subOf(n) ? [{ label: subOf(n).open ? '▾ Ablauf einklappen' : '▸ Ablauf ausklappen', onClick: () => toggleSub(subOf(n).id) }] : []),
         ...(canText(n) ? [{ label: '✎ Text ändern', onClick: () => openText(n.id) }] : []),
         ...(canMove(n) ? [{ label: 'Verschieben', onClick: () => arm({ move: n.id }) }, { label: 'Verdoppeln', onClick: () => arm({ copy: clone(n) }) }, { label: 'Löschen', danger: true, onClick: del }] : []),
         '-'] : []),
@@ -452,6 +474,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   }
   function tap(e) {
     const mark = e.target.closest?.('.st-ins');
+    const sub = mark ? null : e.target.closest?.('.st-sub')?.dataset.sub;
+    if (sub) { toggleSub(sub); return; } // auch beim Einfügen: so kommt man an die Stellen darin
     if (armed) {
       if (mark) { const [c, b, i] = mark.dataset.ins.split('|'); place({ c, b: Number(b), i: Number(i) }); } else { armed = null; paint(); }
       return;
@@ -509,6 +533,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     armed = null;
     sel = '';
     if (!st.solution) target = 'tree';
+    openGaps();
     paint();
   }
   /** Klassenarbeit: Bild des Diagramms – die Punkte vergibt die Lehrkraft. Sonst zählt das Labor nicht. */
@@ -524,6 +549,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   }
 
   if (st.solution) st.solution.tree = stNormalize(st.solution.tree);
+  openGaps();
   paint();
   return { getState, setState, answer, destroy() { stopDrag?.(); full.destroy(); } };
 }

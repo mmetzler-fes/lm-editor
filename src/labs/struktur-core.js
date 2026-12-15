@@ -6,6 +6,7 @@
 //
 // Stand: { title, view: 'nsd'|'pap', views: 'beide'|'nsd'|'pap', fest, tree: [Baustein], solution: { tree } }
 // Baustein: { id, type, text, children?, branches?: [{ label, children }], gap? }
+// sub: children = Ablauf des Unterprogramms. Er steht beim ersten Aufruf; weitere Aufrufe mit gleichem Namen zeigen ihn.
 // gap: Textlücke (Schüler füllen den Text aus). type 'slot': Baulücke (Schüler setzen dort Bausteine ein).
 // fest: Vorgegebenes ist fest, Schüler füllen nur Lücken; sonst dürfen sie alles ändern.
 // Maße in cm.
@@ -19,7 +20,7 @@ export const ST_TYPES = {
   while: { label: 'Schleife, kopfgesteuert', icon: '↻', text: 'solange Bedingung', kids: true },
   for: { label: 'Zählschleife', icon: '#', text: 'für i = 1 bis 10', kids: true },
   repeat: { label: 'Schleife, fußgesteuert', icon: '↺', text: 'solange Bedingung', kids: true },
-  sub: { label: 'Unterprogramm', icon: '‖', text: 'Unterprogramm()' },
+  sub: { label: 'Unterprogramm', icon: '‖', text: 'Unterprogramm()', body: true },
   exit: { label: 'Aussprung', icon: '⤶', text: 'Schleife verlassen' },
   slot: { label: 'Baulücke', icon: '⬚', text: '', kids: true },
 };
@@ -59,7 +60,7 @@ export function stNormalize(tree) {
       const node = { id: idFor(n, p), type: n.type };
       if (n.type !== 'slot') node.text = str(n.text).slice(0, 500);
       if (n.gap === true && n.type !== 'slot') node.gap = true;
-      if (t.kids) node.children = seq(n.children, p, depth + 1);
+      if (t.kids || t.body) node.children = seq(n.children, p, depth + 1);
       if (t.cases) {
         const labels = n.type === 'if' ? ['ja', 'nein'] : ['1', '2', 'sonst'];
         let br = Array.isArray(n.branches) ? n.branches.slice(0, n.type === 'if' ? 2 : 12) : [];
@@ -129,11 +130,40 @@ export function stMove(tree, id, at) {
   list.splice(i, 0, f.node);
   return true;
 }
-/** Kopie eines Bausteins mit neuen ids. */
+/** Name eines Unterprogramms ohne Klammern: zeige(a) und zeige(b) rufen dasselbe auf. Ohne eigenen Namen: nur es selbst. */
+function subKey(n) {
+  const name = str(n.text).split('(')[0].trim().toLowerCase();
+  return !name || str(n.text).trim() === ST_TYPES.sub.text ? `#${n.id}` : name;
+}
+const stSubTitle = (n) => `Unterprogramm: ${str(n.text).trim().replace(/\s*\n\s*/g, ' ') || '…'}`;
+/** Unterprogramme: `list` = Aufrufe, die einen eigenen Abschnitt haben; `of` = Aufruf-id → Aufruf mit dem Ablauf. */
+export function stSubs(tree) {
+  const calls = [];
+  stWalk(tree, (n) => { if (n.type === 'sub') calls.push(n); });
+  const main = new Map();
+  for (const n of calls) { const k = subKey(n); if (!main.has(k) || (!main.get(k).children.length && n.children.length)) main.set(k, n); }
+  const of = new Map(calls.map((n) => [n.id, n.children.length ? n : main.get(subKey(n))]));
+  return { list: calls.filter((n) => of.get(n.id) === n), of };
+}
+/** Vor dem Löschen: Den Ablauf eines Unterprogramms bekommt ein anderer Aufruf mit gleichem Namen, falls es einen gibt. */
+export function stHandOver(tree, node) {
+  const gone = new Set();
+  stWalk([node], (n) => gone.add(n.id));
+  const left = [];
+  stWalk(tree, (n) => { if (n.type === 'sub' && !gone.has(n.id)) left.push(n); });
+  stWalk([node], (n) => {
+    if (n.type !== 'sub' || !n.children.length) return;
+    const same = left.filter((x) => subKey(x) === subKey(n));
+    if (same.length && same.every((x) => !x.children.length)) same[0].children = copy(n.children);
+  });
+}
+
+/** Kopie eines Bausteins mit neuen ids; Aufrufe eines benannten Unterprogramms teilen sich weiter denselben Ablauf. */
 export function stClone(tree, node, own = 'b') {
   const ids = new Set();
   stWalk(tree, (n) => ids.add(n.id));
   const out = copy(node);
+  stWalk([out], (n) => { if (n.type === 'sub' && !subKey(n).startsWith('#')) n.children = []; });
   let k = 1;
   stWalk([out], (n) => { while (ids.has(`${own}${k}`)) k++; n.id = `${own}${k}`; ids.add(n.id); });
   return out;
@@ -205,7 +235,7 @@ export function strukturValidate(p) {
         n++;
         if (x.text !== undefined && typeof x.text !== 'string') bad = 'text ist ein Text';
         if (x.id !== undefined) { if (ids.has(x.id)) bad = `id „${x.id}“ kommt doppelt vor`; ids.add(x.id); }
-        if (x.children !== undefined) { if (!Array.isArray(x.children) || !ST_TYPES[x.type].kids) bad ||= `children gibt es nur als Liste bei ${Object.keys(ST_TYPES).filter((t) => ST_TYPES[t].kids).join(', ')}`; else go(x.children, depth + 1); }
+        if (x.children !== undefined) { if (!Array.isArray(x.children) || !(ST_TYPES[x.type].kids || ST_TYPES[x.type].body)) bad ||= `children gibt es nur als Liste bei ${Object.keys(ST_TYPES).filter((t) => ST_TYPES[t].kids || ST_TYPES[t].body).join(', ')}`; else go(x.children, depth + 1); }
         if (x.branches !== undefined) {
           if (!Array.isArray(x.branches) || !ST_TYPES[x.type].cases || x.branches.length > (x.type === 'if' ? 2 : 12)) bad ||= 'branches: [{ label, children }] nur bei if (zwei: ja, nein) und case (höchstens 12)';
           else for (const b of x.branches) { if (b && b.children !== undefined && !Array.isArray(b.children)) bad ||= 'branches[].children ist eine Liste'; else go(b?.children || [], depth + 1); }
@@ -301,6 +331,12 @@ function context(opts) {
   ctx.close = () => { ctx.stack.pop(); return ''; };
   ctx.allowed = (c, b) => !!ctx.can && ctx.can(c, b);
   ctx.box = (key, x, y, w, h, t) => { ctx.boxes[key] = { x, y, w, h, t: t || { x, y, w, h } }; };
+  /** Schalter ▸/▾ eines Unterprogramms bei (x, y); Fläche zum Antippen ab (ax, ay). */
+  ctx.toggle = (id, x, y, ax, ay, w, h, isHead = false) => {
+    const p = ctx.isOpen(id) ? [[-0.13, -0.07], [0.13, -0.07], [0, 0.12]] : [[-0.07, -0.13], [-0.07, 0.13], [0.12, 0]];
+    ctx.over += `<g class="st-sub${isHead ? ' st-subhead' : ''}" data-sub="${escX(id)}"><rect x="${r3(ax)}" y="${r3(ay)}" width="${r3(w)}" height="${r3(h)}" fill="#000" fill-opacity="0"/>`
+      + `<polygon points="${p.map(([u, v]) => `${r3(x + u)},${r3(y + v)}`).join(' ')}" fill="${BLUE}"/></g>`;
+  };
   ctx.mark = (c, b, i, x, y, w) => {
     ctx.marks.push({ c, b, i, x, y });
     const g = w ? line(x - w / 2, y, x + w / 2, y, 0.05, BLUE, DASH) : '';
@@ -324,7 +360,7 @@ function nsdWidth(n, full) {
   if (n.type === 'slot') return Math.max(full ? 4 : 1.8, kids(n.children));
   if (ST_TYPES[n.type].kids) return Math.max(own + 2 * PAD, BAR + kids(n.children));
   if (ST_TYPES[n.type].cases) return Math.max(own / 0.54 + PAD, sum(n.branches.map((b) => Math.max(kids(b.children), Math.min(textW(b.label), full ? 5 : 1.6) + 2 * PAD))));
-  return Math.max(full ? 2.4 : 1.8, own + 2 * PAD + (n.type === 'sub' ? 0.5 : n.type === 'exit' ? 0.6 : 0));
+  return Math.max(full ? 2.4 : 1.8, own + 2 * PAD + (n.type === 'sub' ? 0.8 : n.type === 'exit' ? 0.6 : 0));
 }
 
 function nsdSeq(list, c, b, w, ctx) {
@@ -427,7 +463,7 @@ function nsdNode(n, w, ctx) {
       },
     };
   }
-  const pl = n.type === 'exit' ? 0.75 : n.type === 'sub' ? 0.5 : PAD;
+  const pl = n.type === 'exit' ? 0.75 : n.type === 'sub' ? (ctx.edit ? 0.8 : 0.5) : PAD;
   const pr = n.type === 'sub' ? 0.5 : PAD;
   const { tw, ls, h } = plain(pl, pr);
   return {
@@ -436,22 +472,22 @@ function nsdNode(n, w, ctx) {
       ctx.rec({ x, y, w, h, text: n.text, type: n.type });
       let out = rect(x, y, w, h, fill);
       if (n.type === 'sub') out += line(x + 0.25, y, x + 0.25, y + h) + line(x + w - 0.25, y, x + w - 0.25, y + h);
+      if (ctx.edit && n.type === 'sub' && ctx.shown(n)) ctx.toggle(ctx.shown(n).id, x + 0.5, y + h / 2, x, y, 0.8, h);
       if (n.type === 'exit') out += line(x + 0.5, y, x, y + h / 2) + line(x, y + h / 2, x + 0.5, y + h);
       return out + textAt(n, x + pl + tw / 2, y + h / 2, ls, Math.min(tw, GAP_TEXT_W));
     },
   };
 }
 
-function nsdDraw(st, ctx) {
-  const want = Math.max(6, textW(st.title) + 0.5, ...st.tree.map((n) => nsdWidth(n, true)));
+/** `c`: Unterprogramm, dessen Ablauf gezeichnet wird ('' = Hauptprogramm). */
+function nsdDraw(st, ctx, c = '') {
+  const want = Math.max(6, textW(st.title) * 1.2 + 0.5, ...st.tree.map((n) => nsdWidth(n, true)));
   const least = Math.max(0, ...st.tree.map((n) => nsdWidth(n, false)));
   const w = Math.max(Math.min(PAGE_W - 0.2, want), least);
-  const seq = nsdSeq(st.tree, '', -1, w, ctx);
+  const seq = nsdSeq(st.tree, c, -1, w, ctx);
   const top = st.title ? 0.75 : 0.1;
   const h = Math.max(seq.h, st.tree.length ? 0 : 1.4);
-  let body = seq.draw(0.1, top, h);
-  body += `<rect x="0.1" y="${r3(top)}" width="${r3(w)}" height="${r3(h)}" fill="none" stroke="${INK}" stroke-width="0.06"/>`;
-  return { w: w + 0.2, h: top + h + 0.1, body };
+  return { w: w + 0.2, h: top + h + 0.1, draw: (ox, oy) => `${seq.draw(ox + 0.1, oy + top, h)}<rect x="${r3(ox + 0.1)}" y="${r3(oy + top)}" width="${r3(w)}" height="${r3(h)}" fill="none" stroke="${INK}" stroke-width="0.06"/>` };
 }
 
 // ==================== Programmablaufplan (PAP) ====================
@@ -627,47 +663,93 @@ function papNode(n, ctx, loops) {
   const ls = stWrap(n.text, 5.2);
   const slant = n.type === 'io' ? 0.45 : 0;
   const tw = emptyGap(n) ? GAP_TEXT_W : Math.max(...ls.map((l) => stTextW(l)));
-  const w = Math.max(2.8, tw + 0.7 + 2 * slant + (n.type === 'sub' ? 0.5 : 0));
+  const w = Math.max(2.8, tw + 0.7 + 2 * slant + (n.type === 'sub' ? (ctx.edit ? 1.1 : 0.5) : 0));
   const h = Math.max(0.9, ls.length * LH + 0.4);
   return { l: w / 2, r: w / 2, h, open: true, draw(cx, y) {
     const x = cx - w / 2;
     ctx.geo[n.id] = { cx, x, y, w, h, slant };
     let out = slant ? poly([[x + slant, y], [x + w, y], [x + w - slant, y + h], [x, y + h]], fillOf(n, ctx)) : rect(x, y, w, h, fillOf(n, ctx));
     if (n.type === 'sub') out += line(x + 0.22, y, x + 0.22, y + h) + line(x + w - 0.22, y, x + w - 0.22, y + h);
+    if (ctx.edit && n.type === 'sub' && ctx.shown(n)) ctx.toggle(ctx.shown(n).id, x + 0.45, y + h / 2, x, y, 0.75, h);
     return out + textAt(n, cx, y + h / 2, ls, tw);
   } };
 }
 
-function papDraw(st, ctx) {
-  const seq = papSeq(st.tree, '', -1, ctx, []);
+/** `c`: Unterprogramm, dessen Ablauf gezeichnet wird ('' = Hauptprogramm). */
+function papDraw(st, ctx, c = '') {
+  const seq = papSeq(st.tree, c, -1, ctx, []);
   const l = Math.max(seq.l, 1.2) + 0.15;
-  const w = Math.max(l + Math.max(seq.r, 1.2) + 0.15, textW(st.title) + 0.6);
+  const w = Math.max(l + Math.max(seq.r, 1.2) + 0.15, textW(st.title) * 1.2 + 0.8);
   const top = st.title ? 0.75 : 0.1;
-  const pill = (y, s) => `<rect x="${r3(l - 1.1)}" y="${r3(y)}" width="2.2" height="0.8" rx="0.4" fill="#fff" stroke="${INK}" stroke-width="0.035"/>${txt(l, y + 0.53, s)}`;
-  const y0 = top + 0.8;
-  const y1 = y0 + seq.h;
-  ctx.geo['#start'] = { cx: l, x: l - 1.1, y: top, w: 2.2, h: 0.8 };
-  ctx.geo['#end'] = { cx: l, x: l - 1.1, y: y1 + TAIL, w: 2.2, h: 0.8 };
-  let body = pill(top, 'Start') + seq.draw(l, y0);
-  if (seq.open) body += line(l, y1, l, y1 + TAIL) + head(l, y1 + TAIL, 'd') + pill(y1 + TAIL, 'Ende');
-  return { w, h: y1 + TAIL + (seq.open ? 0.9 : 0.1), body };
+  const h = top + 0.8 + seq.h + TAIL + (seq.open ? 0.9 : 0.1);
+  return { w, h, draw(ox, oy) {
+    const x = ox + l;
+    const y0 = oy + top + 0.8;
+    const y1 = y0 + seq.h;
+    const pill = (y, s) => `<rect x="${r3(x - 1.1)}" y="${r3(y)}" width="2.2" height="0.8" rx="0.4" fill="#fff" stroke="${INK}" stroke-width="0.035"/>${txt(x, y + 0.53, s)}`;
+    ctx.geo[`${c}#start`] = { cx: x, x: x - 1.1, y: oy + top, w: 2.2, h: 0.8 };
+    ctx.geo[`${c}#end`] = { cx: x, x: x - 1.1, y: y1 + TAIL, w: 2.2, h: 0.8 };
+    return pill(oy + top, 'Start') + seq.draw(x, y0) + (seq.open ? line(x, y1, x, y1 + TAIL) + head(x, y1 + TAIL, 'd') + pill(y1 + TAIL, 'Ende') : '');
+  } };
 }
 
 // ==================== Bild ====================
 
+const GAP = 0.5; // Abstand zwischen Hauptprogramm und Unterprogrammen
+
+/**
+ * Hauptprogramm und darunter je Unterprogramm ein Abschnitt. Beim Bearbeiten sind die Abschnitte einklappbar
+ * (`opts.open`: Menge der offenen), im fertigen Bild stehen alle mit Inhalt offen da. PAPs stehen im fertigen
+ * Bild nebeneinander, soweit die Breite reicht.
+ */
+function compose(st, ctx, opts) {
+  ctx.subs = stSubs(st.tree);
+  ctx.shown = (n) => { const d = ctx.subs.of.get(n.id); return d && (d.children.length || (ctx.edit && opts.emptySubs)) ? d : null; };
+  ctx.isOpen = (id) => !ctx.edit || !!opts.open?.has(id);
+  const draw = st.view === 'pap' ? papDraw : nsdDraw;
+  const parts = [{ id: '', title: st.title, tree: st.tree }, ...ctx.subs.list.filter((n) => ctx.shown(n)).map((n) => ({ id: n.id, title: stSubTitle(n), tree: n.children }))];
+  // Druck: je Ablauf ein eigenes Bild (opts.part = Nummer), sonst würde alles zusammen zu klein
+  if (opts.part !== undefined) parts.splice(0, parts.length, ...parts.slice(opts.part, opts.part + 1));
+  ctx.titles = [];
+  let body = '';
+  let W = 0;
+  let H = 0;
+  let x = 0;
+  let y = 0;
+  for (const p of parts) {
+    const closed = p.id && !ctx.isOpen(p.id);
+    const arrow = p.id && ctx.edit ? 0.4 : 0;
+    const d = closed ? { w: textW(p.title) * 1.2 + 0.9, h: 0.7, draw: () => '' } : draw(p, ctx, p.id);
+    d.w += arrow;
+    if (p.id && H) {
+      if (st.view === 'pap' && !ctx.edit && x + GAP + d.w <= PAGE_W) x += GAP; else { x = 0; y = H + GAP; }
+    }
+    body += d.draw(x, y);
+    if (p.title) {
+      ctx.titles.push({ text: p.title, x, y });
+      body += txt(x + 0.15 + arrow, y + 0.48, p.title, { anchor: 'start', bold: true, size: 0.42 });
+    }
+    if (arrow) ctx.toggle(p.id, x + 0.3, y + 0.34, x, y, d.w, 0.7, true);
+    if (!p.tree.length && !opts.canInsert && ctx.edit && !closed && st.view === 'nsd') body += txt(x + (d.w - arrow) / 2, y + d.h / 2 + 0.45, 'Noch leer', { fill: '#888' });
+    x += d.w;
+    W = Math.max(W, x);
+    H = Math.max(H, y + d.h);
+  }
+  return { w: W, h: H, body };
+}
+
 /**
  * Bild mit allem, was die Bedienung braucht: { svg, w, h, boxes, marks }. `edit`: Lücken farbig;
- * `canInsert(c, b)`: wo Einfügestellen erscheinen; `sel`: Auswahl (Baustein-id oder „id:Zweig“).
+ * `canInsert(c, b)`: wo Einfügestellen erscheinen; `sel`: Auswahl (Baustein-id oder „id:Zweig“);
+ * `open`: ausgeklappte Unterprogramme (Set), `emptySubs`: auch leere zeigen. Schalter tragen data-sub.
  */
 export function strukturLayout(state, opts = {}) {
   const st = stState(state);
   const ctx = context(opts);
-  const d = st.view === 'pap' ? papDraw(st, ctx) : nsdDraw(st, ctx);
+  const d = compose(st, ctx, opts);
   let body = d.body;
-  if (st.title) body += txt(0.15, 0.48, st.title, { anchor: 'start', bold: true, size: 0.42 });
   const s = opts.sel ? ctx.boxes[opts.sel] : null;
   if (s) body += `<rect x="${r3(s.x)}" y="${r3(s.y)}" width="${r3(s.w)}" height="${r3(s.h)}" fill="${BLUE}" fill-opacity="0.07" stroke="${BLUE}" stroke-width="0.07"/>`;
-  if (!st.tree.length && !opts.canInsert && opts.edit && st.view === 'nsd') body += txt(d.w / 2, d.h / 2 + 0.2, 'Noch leer', { fill: '#888' });
   // Hohe Bilder (PAP) auf eine Druckseite verkleinern – breite verkleinert der Druck selbst.
   const k = opts.edit ? 1 : Math.min(1, PAGE_H / d.h);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${r3(d.w * k)}cm" height="${r3(d.h * k)}cm" viewBox="0 0 ${r3(d.w)} ${r3(d.h)}">`
@@ -675,16 +757,23 @@ export function strukturLayout(state, opts = {}) {
   return { svg, w: d.w, h: d.h, boxes: ctx.boxes, marks: ctx.marks };
 }
 
-/** Lage aller Teile in cm für draw.io: { st, cells } (Struktogramm) bzw. { st, geo } (PAP). */
+/**
+ * Lage aller Teile in cm für draw.io: cells (Struktogramm) bzw. geo (PAP), titles (Überschriften) und
+ * parts (Abläufe: Hauptprogramm '' und Unterprogramme mit Inhalt).
+ */
 export function strukturParts(state) {
   const st = stState(state);
   const ctx = context({});
-  if (st.view === 'pap') papDraw(st, ctx); else nsdDraw(st, ctx);
-  return { st, cells: ctx.cells, geo: ctx.geo };
+  compose(st, ctx, {});
+  return { st, cells: ctx.cells, geo: ctx.geo, titles: ctx.titles, parts: [{ id: '', tree: st.tree }, ...ctx.subs.list.filter((n) => ctx.shown(n)).map((n) => ({ id: n.id, tree: n.children }))] };
 }
 
-export function strukturSvg(state) {
-  return strukturLayout(state).svg;
+export function strukturSvg(state, opts = {}) {
+  return strukturLayout(state, opts.part === undefined ? {} : { part: opts.part }).svg;
+}
+/** Anzahl der Bilder im Druck: Hauptprogramm und Unterprogramme mit Inhalt. */
+export function strukturPartCount(state) {
+  return 1 + stSubs(stState(state).tree).list.filter((n) => n.children.length).length;
 }
 
 // ==================== Mermaid ====================
@@ -750,9 +839,16 @@ export function strukturMermaid(state) {
     }
     return { first: id, ends: [{ id }] };
   };
-  const start = node('end', 'Start', []);
-  const { ends } = seq(st.tree, [{ id: start }], []);
-  if (ends.length) node('end', 'Ende', ends);
+  const run = (tree) => {
+    const { ends } = seq(tree, [{ id: node('end', 'Start', []) }], []);
+    if (ends.length) node('end', 'Ende', ends);
+  };
+  run(st.tree);
+  stSubs(st.tree).list.filter((n) => n.children.length).forEach((n, i) => {
+    out.push(`  subgraph up${i + 1}["${mmText(stSubTitle(n))}"]`);
+    run(n.children);
+    out.push('  end');
+  });
   return `${out.join('\n')}\n`;
 }
 
@@ -768,9 +864,10 @@ const SE_LOOPS = ['for_loop', 'while_loop', 'repeat_loop'];
  */
 export function strukturEditorJson(state) {
   const st = stState(state);
-  const nodes = [{ id: 'start_node_id', type: 'start', text: 'Start' }, { id: 'end_node_id', type: 'end', text: 'End' }];
-  const edges = [];
-  const subs = new Map(); // Text → Schlüssel: gleiches Unterprogramm nur einmal
+  let nodes;
+  let edges;
+  const { list: defs, of } = stSubs(st.tree);
+  const refs = new Map(defs.map((n, i) => [n.id, `up${i + 1}`])); // jedes Unterprogramm nur einmal
   let k = 0;
   const flat = (list) => list.flatMap((n) => (n.type === 'slot' && n.children.length ? flat(n.children) : [n]));
   const join = (id) => nodes.push({ id, type: 'join', text: ' ' });
@@ -791,7 +888,7 @@ export function strukturEditorJson(state) {
     const type = SE_TYPE[n.type];
     const text = str(n.text).trim() || '…';
     const node = { id, type, text };
-    if (type === 'subprogram') { if (!subs.has(text)) subs.set(text, id); node.subRef = subs.get(text); }
+    if (type === 'subprogram') node.subRef = refs.get(of.get(n.id).id);
     nodes.push(node);
     if (SE_LOOPS.includes(type)) {
       join(`${id}_body_dummy`);
@@ -820,74 +917,82 @@ export function strukturEditorJson(state) {
     }
     return { id, end, loop: false };
   };
-  seq(st.tree, 'start_node_id', 'end_node_id');
-  const empty = () => ({ nodes: [{ id: 'start_node_id', type: 'start', text: 'Start' }, { id: 'end_node_id', type: 'end', text: 'End' }], edges: [{ from: 'start_node_id', to: 'end_node_id' }] });
-  return { programName: st.title, nodes, edges, subprograms: Object.fromEntries([...subs.values()].map((id) => [id, empty()])) };
+  const graph = (tree) => {
+    nodes = [{ id: 'start_node_id', type: 'start', text: 'Start' }, { id: 'end_node_id', type: 'end', text: 'End' }];
+    edges = [];
+    seq(tree, 'start_node_id', 'end_node_id');
+    return { nodes, edges };
+  };
+  return { programName: st.title, ...graph(st.tree), subprograms: Object.fromEntries(defs.map((n) => [refs.get(n.id), graph(n.children)])) };
 }
 
 const SE_FROM = { command: 'cmd', if_else: 'if', case: 'case', for_loop: 'for', while_loop: 'while', repeat_loop: 'repeat', subprogram: 'sub', exit: 'exit' };
 
 /**
- * Datei des Struktogramm-Editors lesen. Liefert { title, tree, lost }:
- * `lost` = Namen der Unterprogramme mit Inhalt – den kennt das Labor nicht. Anweisungen, die mit „Eingabe“ oder
+ * Datei des Struktogramm-Editors lesen. Liefert { title, tree }; der Ablauf eines
+ * Unterprogramms steht danach beim ersten Aufruf. Anweisungen, die mit „Eingabe“ oder
  * „Ausgabe“ beginnen, werden Ein-/Ausgaben. Wirft einen Fehler, wenn die Datei nicht passt.
  */
-export function strukturFromEditorJson(data) {
-  if (!Array.isArray(data?.nodes) || !Array.isArray(data?.edges)) throw new Error('Das ist keine Datei des Struktogramm-Editors.');
-  const nodes = new Map(data.nodes.filter((n) => n && n.id !== undefined).map((n) => [String(n.id), n]));
-  const next = new Map();
-  for (const e of data.edges) {
-    if (!e) continue;
-    const from = String(e.from);
-    if (!next.has(from)) next.set(from, []);
-    next.get(from).push({ to: String(e.to), label: str(e.label) });
-  }
-  if (!nodes.has('start_node_id')) throw new Error('In der Datei fehlt der Start des Programms.');
-  const after = (id) => next.get(id) || [];
+export function strukturFromEditorJson(data0) {
   let count = 0;
-  const seq = (start, stop, depth) => {
-    const out = [];
-    const seen = new Set();
-    if (depth > MAX_DEPTH) throw new Error(`Das Programm ist tiefer als ${MAX_DEPTH} Ebenen verschachtelt.`);
-    for (let cur = start; cur && !stop.has(cur) && !seen.has(cur);) {
-      seen.add(cur);
-      const n = nodes.get(cur);
-      if (!n || n.type === 'end') break;
-      const outs = after(cur);
-      if (n.type === 'start' || n.type === 'join') { cur = outs[0]?.to; continue; }
-      let type = Object.hasOwn(SE_FROM, n.type) ? SE_FROM[n.type] : null;
-      if (!type) throw new Error(`Unbekannter Baustein „${n.type}“ in der Datei.`);
-      if (++count > ST_MAX_NODES) throw new Error(`Das Programm hat mehr als ${ST_MAX_NODES} Bausteine.`);
-      const text = str(n.text).trim();
-      if (type === 'cmd' && /^(eingabe|ausgabe)(?![\p{L}\d_(])/iu.test(text)) type = 'io';
-      const node = { id: cur, type, text };
-      out.push(node);
-      const inner = (to, end) => seq(to, new Set([...stop, end]), depth + 1);
-      if (ST_TYPES[type].kids) {
-        const exit = outs.find((e) => /exit/i.test(e.label));
-        const body = outs.find((e) => e !== exit);
-        node.children = body ? inner(body.to, cur) : [];
-        cur = exit?.to;
-      } else if (ST_TYPES[type].cases) {
-        const merge = `${cur}_merge`;
-        let list = outs;
-        if (type === 'if') {
-          const yes = outs.find((e) => /^(ja|yes|true)$/i.test(e.label.trim())) || outs[0];
-          list = [yes, outs.find((e) => e !== yes)];
-        }
-        node.branches = list.map((e, i) => ({ label: type === 'if' ? ['ja', 'nein'][i] : /^default$/i.test(e.label.trim()) ? 'sonst' : e.label, children: e ? inner(e.to, merge) : [] }));
-        if (node.branches.length > 12) throw new Error('Eine Fallauswahl hat mehr als 12 Fälle.');
-        cur = merge;
-      } else cur = outs[0]?.to;
+  const done = new Set(); // schon gelesene Unterprogramme
+  const read = (data, depth0) => {
+    if (!Array.isArray(data?.nodes) || !Array.isArray(data?.edges)) throw new Error('Das ist keine Datei des Struktogramm-Editors.');
+    const nodes = new Map(data.nodes.filter((n) => n && n.id !== undefined).map((n) => [String(n.id), n]));
+    const next = new Map();
+    for (const e of data.edges) {
+      if (!e) continue;
+      const from = String(e.from);
+      if (!next.has(from)) next.set(from, []);
+      next.get(from).push({ to: String(e.to), label: str(e.label) });
     }
-    return out;
+    if (!nodes.has('start_node_id')) throw new Error('In der Datei fehlt der Start des Programms.');
+    const after = (id) => next.get(id) || [];
+    const seq = (start, stop, depth) => {
+      const out = [];
+      const seen = new Set();
+      if (depth > MAX_DEPTH) throw new Error(`Das Programm ist tiefer als ${MAX_DEPTH} Ebenen verschachtelt.`);
+      for (let cur = start; cur && !stop.has(cur) && !seen.has(cur);) {
+        seen.add(cur);
+        const n = nodes.get(cur);
+        if (!n || n.type === 'end') break;
+        const outs = after(cur);
+        if (n.type === 'start' || n.type === 'join') { cur = outs[0]?.to; continue; }
+        let type = Object.hasOwn(SE_FROM, n.type) ? SE_FROM[n.type] : null;
+        if (!type) throw new Error(`Unbekannter Baustein „${n.type}“ in der Datei.`);
+        if (++count > ST_MAX_NODES) throw new Error(`Das Programm hat mehr als ${ST_MAX_NODES} Bausteine.`);
+        const text = str(n.text).trim();
+        if (type === 'cmd' && /^(eingabe|ausgabe)(?![\p{L}\d_(])/iu.test(text)) type = 'io';
+        const node = { id: cur, type, text };
+        out.push(node);
+        const inner = (to, end) => seq(to, new Set([...stop, end]), depth + 1);
+        if (ST_TYPES[type].kids) {
+          const exit = outs.find((e) => /exit/i.test(e.label));
+          const body = outs.find((e) => e !== exit);
+          node.children = body ? inner(body.to, cur) : [];
+          cur = exit?.to;
+        } else if (ST_TYPES[type].cases) {
+          const merge = `${cur}_merge`;
+          let list = outs;
+          if (type === 'if') {
+            const yes = outs.find((e) => /^(ja|yes|true)$/i.test(e.label.trim())) || outs[0];
+            list = [yes, outs.find((e) => e !== yes)];
+          }
+          node.branches = list.map((e, i) => ({ label: type === 'if' ? ['ja', 'nein'][i] : /^default$/i.test(e.label.trim()) ? 'sonst' : e.label, children: e ? inner(e.to, merge) : [] }));
+          if (node.branches.length > 12) throw new Error('Eine Fallauswahl hat mehr als 12 Fälle.');
+          cur = merge;
+        } else {
+          if (type === 'sub') {
+            const ref = str(n.subRef || n.id);
+            const sub = Object.hasOwn(data0.subprograms || {}, ref) ? data0.subprograms[ref] : null;
+            if (sub && !done.has(ref)) { done.add(ref); node.children = read(sub, depth + 1); }
+          }
+          cur = outs[0]?.to;
+        }
+      }
+      return out;
+    };
+    return seq('start_node_id', new Set(['end_node_id']), depth0);
   };
-  const tree = stNormalize(seq('start_node_id', new Set(['end_node_id']), 0));
-  const lost = [];
-  for (const [ref, sub] of Object.entries(data.subprograms || {})) {
-    if (!Array.isArray(sub?.nodes) || !sub.nodes.some((n) => n && Object.hasOwn(SE_FROM, n.type))) continue;
-    const call = data.nodes.find((n) => n && n.type === 'subprogram' && (n.subRef || n.id) === ref);
-    lost.push(str(call?.text).trim() || ref);
-  }
-  return { title: str(data.programName).trim().slice(0, 200), tree, lost };
+  return { title: str(data0?.programName).trim().slice(0, 200), tree: stNormalize(read(data0, 0)) };
 }

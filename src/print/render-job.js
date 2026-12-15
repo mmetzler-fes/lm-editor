@@ -8,7 +8,7 @@
 // Ohne DOM – testbar in Node.
 
 import { resolveDocRefs, withFormulaMathml } from '../doc/docspec.js';
-import { labSvg, labSvgWidthCm } from '../labs/lab-core.js';
+import { labPartCount, labSvg, labSvgWidthCm } from '../labs/lab-core.js';
 
 const PRINTABLE = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/svg+xml': 'svg' };
 const BY_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', svg: 'image/svg+xml', gif: 'image/gif', webp: 'image/webp' };
@@ -147,10 +147,14 @@ export function renderJob(spec, { title = '', media = {}, modules = {}, outputs 
         // Labor: Bild der Vorgabe (lab-core.js), wie der Server es druckt.
         // Blatt quer: SPS-Kette und Anlage nebeneinander, und die Textbreite ist größer.
         const landscape = spec?.orientation === 'landscape';
-        const svg = labSvg(block, null, { landscape });
-        const name = `labor/labor-${++labCount}.svg`;
-        files[name] = base64(new TextEncoder().encode(svg));
-        out.push({ type: 'image', file: name, width: `${Math.min(labSvgWidthCm(svg), landscape ? 24.5 : TEXT_WIDTH_CM).toFixed(2)}cm`, ...(block.id ? { id: block.id } : {}) });
+        // Struktogramm/PAP: je Unterprogramm ein eigenes Bild.
+        const parts = labPartCount(block);
+        for (let part = 0; part < parts; part++) {
+          const svg = labSvg(block, null, { landscape, ...(parts > 1 ? { part } : {}) });
+          const name = `labor/labor-${++labCount}.svg`;
+          files[name] = base64(new TextEncoder().encode(svg));
+          out.push({ type: 'image', file: name, width: `${Math.min(labSvgWidthCm(svg), landscape ? 24.5 : TEXT_WIDTH_CM).toFixed(2)}cm`, ...(block.id && !part ? { id: block.id } : {}) });
+        }
       } else if ((block.type === 'code' && block.file !== undefined && block.code === undefined) || (block.type === 'image' && block.file !== undefined)) {
         warnings.push(`„${block.file}“ gibt es nur im Kurs-Projekt – im Druck steht ein Hinweis.`);
         out.push({ type: 'note', text: `[${block.file}]` });

@@ -13,11 +13,11 @@ const FONT = 'html=0;whiteSpace=wrap;fontFamily=Liberation Sans;fontSize=14;font
 const geo = (x, y, w, h) => `<mxGeometry x="${x}" y="${y}" width="${w}" height="${h}" as="geometry"/>`;
 const vertex = (id, text, style, g, parent = '1') => `<mxCell id="${esc(id)}" value="${esc(text)}" style="${esc(style + FONT)}" vertex="1" parent="${esc(parent)}">${g}</mxCell>`;
 const point = (x, y, as = '') => `<mxPoint x="${x}" y="${y}"${as ? ` as="${as}"` : ''}/>`;
-const heading = (st) => (st.title ? vertex('title', st.title, 'text;align=left;verticalAlign=middle;fontStyle=1;strokeColor=none;fillColor=none;', geo(px(0.1), px(0), u(Math.max(4, stTextW(st.title) * 1.4)), u(0.65))).replace('strokeColor=#111111;', '') : '');
+const heading = (titles) => titles.map((t, i) => vertex(`title${i}`, t.text, 'text;align=left;verticalAlign=middle;fontStyle=1;strokeColor=none;fillColor=none;', geo(px(t.x + 0.1), px(t.y), u(Math.max(4, stTextW(t.text) * 1.4)), u(0.65))).replace('strokeColor=#111111;', '')).join('');
 
 /** Struktogramm: verschachtelt – wer eine Schleife verschiebt, nimmt ihren Inhalt mit. */
-function nsdCells({ st, cells }) {
-  return heading(st) + cells.map((c) => {
+function nsdCells({ titles, cells }) {
+  return heading(titles) + cells.map((c) => {
     const parent = c.parent?.id || '1';
     // Lage im Behälter, sonst auf der Seite
     const X = (v) => (c.parent ? u(v - c.parent.x) : px(v));
@@ -39,7 +39,7 @@ const SHAPES = { cmd: 'rounded=0;', slot: 'rounded=0;dashed=1;', if: 'rhombus;',
 const SPOT = 'ellipse;aspect=fixed;';
 
 /** Programmablaufplan: Symbole und Verbindungen. Offenes Ende: { id, side, pts, label, at } – `at` Mitte der Beschriftung. */
-function papCells({ st, geo: G }) {
+function papCells({ titles, parts, geo: G }) {
   const nodes = [];
   const edges = [];
   const add = (key, text, style) => { const g = G[key]; const pad = style === 'rhombus;' ? Math.round(u((g.w - (g.w - 0.9) / 1.5) / 2 - 0.1)) : 0; nodes.push(vertex(`n-${key}`, text, pad ? `${style}spacingLeft=${pad};spacingRight=${pad};` : style, geo(px(g.x), px(g.y), u(g.w), u(g.h)))); };
@@ -109,10 +109,13 @@ function papCells({ st, geo: G }) {
     }
     return { first: n.id, ends: [{ key: n.id, side: 'b', pts: [] }] };
   };
-  add('#start', 'Start', END);
-  const { ends } = seq(st.tree, [{ key: '#start', side: 'b', pts: [] }], 0);
-  if (ends.length) { add('#end', 'Ende', END); link(ends, '#end'); }
-  return heading(st) + edges.join('') + nodes.join('');
+  for (const p of parts) {
+    const [start, end] = [`${p.id}#start`, `${p.id}#end`];
+    add(start, 'Start', END);
+    const { ends } = seq(p.tree, [{ key: start, side: 'b', pts: [] }], 0);
+    if (ends.length) { add(end, 'Ende', END); link(ends, end); }
+  }
+  return heading(titles) + edges.join('') + nodes.join('');
 }
 
 /** Die gerade gewählte Ansicht (state.view) als mxfile. */

@@ -15,7 +15,7 @@ import { plantSvgParts, plantUpgrade, plantExample } from './plant-core.js';
 import { plcDefault, plcOverviewSvg, hmiPrintSvg, plcHmiDb, plcVars } from './plc-core.js';
 import { codeDefault, codeValidate, codeLangLabel, codeScore, checkRules, parsonsPieces, parsonsShuffled, parsonsCode } from './code-core.js';
 import { rkDefault, rkMerge, rkSvg, rkValidate } from './regel-core.js';
-import { strukturDefault, strukturMerge, strukturSvg, strukturValidate } from './struktur-core.js';
+import { strukturDefault, strukturMerge, strukturPartCount, strukturSvg, strukturValidate } from './struktur-core.js';
 
 export const LABS = [
   { name: 'zeiger', label: 'Zeigerlabor', icon: '↗', what: 'Zeiger als komplexe Zahlen zeichnen, verschieben und berechnen' },
@@ -2110,7 +2110,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'ortskurve': return ortskurveSvg(st, opts);
       case 'logik': return logikSvg(st, opts);
       case 'regelkreis': return rkSvg(st);
-      case 'struktogramm': return strukturSvg(st);
+      case 'struktogramm': return strukturSvg(st, opts);
       case 'sps': return withHmi(st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts), st, opts);
       case 'spspro': return proSvg(st, opts);
       case 'sql': return sqlSvg(st, opts);
@@ -2208,6 +2208,11 @@ function withHmi(main, st, opts = {}) {
   const W = opts.landscape ? px + w2 * sc : Math.max(W1, w2 * sc);
   const H = opts.landscape ? Math.max(H1, h2 * sc) : py + h2 * sc;
   return `${svgOpen(W, H)}<g>${inner(main)}</g><g transform="translate(${r3(px)} ${r3(py)}) scale(${r3(sc)})">${inner(hmi)}</g></svg>`;
+}
+
+/** Bilder eines Labors im Druck (labSvg mit opts.part = 0, 1 …): Struktogramm/PAP je Unterprogramm eins, sonst 1. */
+export function labPartCount(block) {
+  return block?.lab === 'struktogramm' ? strukturPartCount(labMerge(block.lab, block.preset, null)) : 1;
 }
 
 /** Breite des Bildes in cm (aus dem SVG). */

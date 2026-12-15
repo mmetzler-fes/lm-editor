@@ -44,9 +44,11 @@
 //   Kolbenplatte eines Zylinders als Bild, auf die Größe des Kastens gezogen. Physik unverändert (Kasten).
 //
 // Behälter (Seitenansicht, wie „Mischbehälter“ in PLC-Lab): Flüssigkeit statt Körper.
-//   { type: 'tank', x, y, w, h, in1: 'Q1', in2?: 'Q2', drain: 'Q3', heat?: 'Q4', stir?: 'Q5',
+//   { type: 'tank', x, y, w, h, in1: 'Q1', in2?: 'Q2', drain: 'Q3', heat?: 'Q4', stir?: 'Q5', reset?: 'Q6',
 //     empty?: 'B1', mid?: 'B2', full?: 'B3', temp?: 'xTemp', level?: 'iFuellstand', levelMax?: 27648,
 //     rate?: 0.05, drainRate?: 0.1, emptyAt?: 0.005, midAt?: 0.5, fullAt?: 0.95, startLevel?: 0, tempTarget?: 60, heatRate?: 5, label? }
+//   reset: solange das Signal ansteht, springt der Behälter sofort auf startLevel/Umgebungstemperatur zurück
+//   (anders als drain: kein Abfließen über Zeit, sondern ein harter Rücksprung – für eine eigene RESET-Taste).
 //   Zuläufe und Ablass ändern den Füllstand (Anteil 0…1 je Sekunde), die Heizung die Temperatur (K/s,
 //   nur mit Flüssigkeit; ohne Heizung kühlt sie langsam ab). Eingänge: empty (leer), mid (Niveau midAt
 //   erreicht), full (fullAt erreicht – „voll = 0“ als Öffner in der Zuordnungstabelle), temp (tempTarget
@@ -305,6 +307,7 @@ const tankState = (it, world) => (world ? (world.tank ||= {})[it.id] ||= tankSta
 
 /** Füllstand und Temperatur eines Behälters über `h` Sekunden. */
 function tankStep(it, st, out, h) {
+  if (sig(out, it.reset)) { const s0 = tankStart(it); st.level = s0.level; st.temp = s0.temp; return; }
   const rate = Math.max(0, num(it.rate, 0.05));
   let d = (sig(out, it.in1) ? rate : 0) + (sig(out, it.in2) ? rate : 0);
   if (sig(out, it.drain)) d -= Math.max(0, num(it.drainRate, 0.1));
@@ -1105,7 +1108,7 @@ export const PLANT_SIGNALS = {
   sensor: [['in', 'in']],
   creator: [['out', 'any']],
   gate: [['open', 'out'], ['close', 'out'], ['isOpen', 'in'], ['isClosed', 'in'], ['bar', 'in']],
-  tank: [['in1', 'out'], ['in2', 'out'], ['drain', 'out'], ['heat', 'out'], ['stir', 'out'], ['empty', 'in'], ['mid', 'in'], ['full', 'in'], ['temp', 'in'], ['level', 'in']],
+  tank: [['in1', 'out'], ['in2', 'out'], ['drain', 'out'], ['heat', 'out'], ['stir', 'out'], ['reset', 'out'], ['empty', 'in'], ['mid', 'in'], ['full', 'in'], ['temp', 'in'], ['level', 'in']],
   poti: [['in', 'in']],
   dial: [['in', 'in']],
   temp: [['in', 'in']],

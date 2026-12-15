@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ST_TYPES, stNormalize, stFind, stMove, stInsert, stNew, stClone, stUntil, strukturLayout, strukturMermaid, strukturEditorJson } from '../src/labs/struktur-core.js';
+import { ST_TYPES, stNormalize, stFind, stMove, stInsert, stNew, stClone, stUntil, strukturLayout, strukturMermaid, strukturEditorJson, strukturFromEditorJson } from '../src/labs/struktur-core.js';
 import { labMerge, labSvg, labValidate, labPasted } from '../src/labs/lab-core.js';
 import { scoreRun } from '../src/doc/doc-quiz.js';
 
@@ -134,4 +134,24 @@ test('draw.io: gültige Bezüge, jede Verbindung hat Anfang und Ende, Text ist m
   const pap = strukturDrawio({ view: 'pap', tree: tree() });
   for (const t of ['rhombus', 'hexagon', 'parallelogram', 'shape=process', 'ellipse']) assert.ok(pap.includes(t), t);
   assert.ok([...pap.matchAll(/edge="1"[^>]*>/g)].every((m) => /source=.*target=/.test(m[0])));
+});
+
+test('Datei des Struktogramm-Editors laden: gleiches Programm, Unterprogramme, Fehler', () => {
+  const src = stNormalize([
+    { type: 'io', text: 'Eingabe: n' }, { type: 'cmd', text: 'ausgabe_löschen()' },
+    { type: 'for', text: 'i', children: [{ type: 'while', text: 'w', children: [] }, { type: 'if', text: 'a', branches: [{ label: 'ja', children: [{ type: 'exit', text: 'raus' }] }, { label: 'nein', children: [] }] }] },
+    { type: 'case', text: 'x', branches: [{ label: '1', children: [] }, { label: 'sonst', children: [{ type: 'repeat', text: 'bis y', children: [{ type: 'sub', text: 'f()' }] }] }] },
+  ]);
+  const plain = (l) => l.map((n) => ({ type: n.type, text: n.text, ...(n.children ? { children: plain(n.children) } : {}), ...(n.branches ? { branches: n.branches.map((b) => ({ label: b.label, children: plain(b.children) })) } : {}) }));
+  const file = JSON.parse(JSON.stringify(strukturEditorJson({ title: 'P', tree: src })));
+  const got = strukturFromEditorJson(file);
+  assert.deepEqual(plain(got.tree), plain(src));
+  assert.equal(got.title, 'P');
+  assert.deepEqual(got.lost, []);
+  const ref = Object.keys(file.subprograms)[0];
+  file.subprograms[ref] = strukturEditorJson({ tree: [{ type: 'cmd', text: 'x' }] });
+  assert.deepEqual(strukturFromEditorJson(file).lost, ['f()']);
+  for (const bad of [null, {}, { nodes: [], edges: [] }, { nodes: [{ id: 'start_node_id', type: 'start' }, { id: 'a', type: 'goto' }], edges: [{ from: 'start_node_id', to: 'a' }] }]) assert.throws(() => strukturFromEditorJson(bad));
+  // Kaputte Verweise und Kreise enden trotzdem
+  assert.equal(strukturFromEditorJson({ nodes: [{ id: 'start_node_id', type: 'start' }, { id: 'a', type: 'command', text: 'A' }], edges: [{ from: 'start_node_id', to: 'a' }, { from: 'a', to: 'a' }, null] }).tree.length, 1);
 });

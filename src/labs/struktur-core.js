@@ -824,3 +824,70 @@ export function strukturEditorJson(state) {
   const empty = () => ({ nodes: [{ id: 'start_node_id', type: 'start', text: 'Start' }, { id: 'end_node_id', type: 'end', text: 'End' }], edges: [{ from: 'start_node_id', to: 'end_node_id' }] });
   return { programName: st.title, nodes, edges, subprograms: Object.fromEntries([...subs.values()].map((id) => [id, empty()])) };
 }
+
+const SE_FROM = { command: 'cmd', if_else: 'if', case: 'case', for_loop: 'for', while_loop: 'while', repeat_loop: 'repeat', subprogram: 'sub', exit: 'exit' };
+
+/**
+ * Datei des Struktogramm-Editors lesen. Liefert { title, tree, lost }:
+ * `lost` = Namen der Unterprogramme mit Inhalt – den kennt das Labor nicht. Anweisungen, die mit „Eingabe“ oder
+ * „Ausgabe“ beginnen, werden Ein-/Ausgaben. Wirft einen Fehler, wenn die Datei nicht passt.
+ */
+export function strukturFromEditorJson(data) {
+  if (!Array.isArray(data?.nodes) || !Array.isArray(data?.edges)) throw new Error('Das ist keine Datei des Struktogramm-Editors.');
+  const nodes = new Map(data.nodes.filter((n) => n && n.id !== undefined).map((n) => [String(n.id), n]));
+  const next = new Map();
+  for (const e of data.edges) {
+    if (!e) continue;
+    const from = String(e.from);
+    if (!next.has(from)) next.set(from, []);
+    next.get(from).push({ to: String(e.to), label: str(e.label) });
+  }
+  if (!nodes.has('start_node_id')) throw new Error('In der Datei fehlt der Start des Programms.');
+  const after = (id) => next.get(id) || [];
+  let count = 0;
+  const seq = (start, stop, depth) => {
+    const out = [];
+    const seen = new Set();
+    if (depth > MAX_DEPTH) throw new Error(`Das Programm ist tiefer als ${MAX_DEPTH} Ebenen verschachtelt.`);
+    for (let cur = start; cur && !stop.has(cur) && !seen.has(cur);) {
+      seen.add(cur);
+      const n = nodes.get(cur);
+      if (!n || n.type === 'end') break;
+      const outs = after(cur);
+      if (n.type === 'start' || n.type === 'join') { cur = outs[0]?.to; continue; }
+      let type = Object.hasOwn(SE_FROM, n.type) ? SE_FROM[n.type] : null;
+      if (!type) throw new Error(`Unbekannter Baustein „${n.type}“ in der Datei.`);
+      if (++count > ST_MAX_NODES) throw new Error(`Das Programm hat mehr als ${ST_MAX_NODES} Bausteine.`);
+      const text = str(n.text).trim();
+      if (type === 'cmd' && /^(eingabe|ausgabe)(?![\p{L}\d_(])/iu.test(text)) type = 'io';
+      const node = { id: cur, type, text };
+      out.push(node);
+      const inner = (to, end) => seq(to, new Set([...stop, end]), depth + 1);
+      if (ST_TYPES[type].kids) {
+        const exit = outs.find((e) => /exit/i.test(e.label));
+        const body = outs.find((e) => e !== exit);
+        node.children = body ? inner(body.to, cur) : [];
+        cur = exit?.to;
+      } else if (ST_TYPES[type].cases) {
+        const merge = `${cur}_merge`;
+        let list = outs;
+        if (type === 'if') {
+          const yes = outs.find((e) => /^(ja|yes|true)$/i.test(e.label.trim())) || outs[0];
+          list = [yes, outs.find((e) => e !== yes)];
+        }
+        node.branches = list.map((e, i) => ({ label: type === 'if' ? ['ja', 'nein'][i] : /^default$/i.test(e.label.trim()) ? 'sonst' : e.label, children: e ? inner(e.to, merge) : [] }));
+        if (node.branches.length > 12) throw new Error('Eine Fallauswahl hat mehr als 12 Fälle.');
+        cur = merge;
+      } else cur = outs[0]?.to;
+    }
+    return out;
+  };
+  const tree = stNormalize(seq('start_node_id', new Set(['end_node_id']), 0));
+  const lost = [];
+  for (const [ref, sub] of Object.entries(data.subprograms || {})) {
+    if (!Array.isArray(sub?.nodes) || !sub.nodes.some((n) => n && Object.hasOwn(SE_FROM, n.type))) continue;
+    const call = data.nodes.find((n) => n && n.type === 'subprogram' && (n.subRef || n.id) === ref);
+    lost.push(str(call?.text).trim() || ref);
+  }
+  return { title: str(data.programName).trim().slice(0, 200), tree, lost };
+}

@@ -8,7 +8,7 @@ import { h, field, svgPoint } from './labs.js';
 import { fullView } from './full.js';
 import { labSvg } from './lab-core.js';
 import { showContextMenu } from '../util/dom.js';
-import { ST_TYPES, stState, stNormalize, stFind, stNew, stInsert, stRemove, stMove, stClone, stWalk, strukturLayout, strukturSvg, strukturMermaid, strukturEditorJson } from './struktur-core.js';
+import { ST_TYPES, stState, stNormalize, stFind, stNew, stInsert, stRemove, stMove, stClone, stWalk, strukturLayout, strukturSvg, strukturMermaid, strukturEditorJson, strukturFromEditorJson } from './struktur-core.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
 /** Kleine Zeichen für die Palette (24 × 16). */
@@ -323,6 +323,33 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     } catch (e) { say(`draw.io ließ sich nicht öffnen: ${e.message}`); }
   }
   const saveEditor = () => download(JSON.stringify(strukturEditorJson({ title: st.title, tree: tree() }), null, 2), 'json', 'application/json');
+  /** Datei des Struktogramm-Editors laden: ersetzt das Diagramm, das gerade offen ist (↶ holt das alte zurück). */
+  function loadEditor() {
+    const input = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      input.remove();
+      if (!file) return;
+      let got;
+      try {
+        if (file.size > 2e6) throw new Error('Die Datei ist zu groß.');
+        let data;
+        try { data = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); } catch (_) { throw new Error('Die Datei ist kein lesbares JSON.'); }
+        got = strukturFromEditorJson(data);
+      } catch (e) { alert(`Laden nicht möglich: ${e.message}`); return; }
+      if (!got.tree.length) { alert('In der Datei steht kein Baustein – das Diagramm bleibt, wie es ist.'); return; }
+      closeText(true);
+      armed = null;
+      sel = '';
+      change(() => {
+        if (target === 'solution') st.solution.tree = got.tree; else { st.tree = got.tree; if (got.title) st.title = got.title; }
+      });
+      say('Geladen – mit ↶ kommt das vorige Diagramm zurück.');
+      if (got.lost.length) alert(`Geladen. Nicht übernommen: der Inhalt von ${got.lost.map((n) => `„${n}“`).join(', ')}. Unterprogramme stehen im Labor nur als Aufruf – lege dafür ein eigenes Labor an.`);
+    });
+    el.append(input); // Safari öffnet die Auswahl nur für ein Feld im Dokument
+    input.click();
+  }
   function menu(x, y) {
     const n = sel.includes(':') ? null : selNode();
     showContextMenu(x, y, [
@@ -335,6 +362,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       ...(window.lmDrawio?.url ? [{ label: `${st.view === 'pap' ? 'PAP' : 'Struktogramm'} in draw.io öffnen…`, onClick: openDrawio }] : []),
       { label: `${st.view === 'pap' ? 'PAP' : 'Struktogramm'} als SVG speichern`, onClick: saveSvg },
       { label: 'Für den Struktogramm-Editor speichern (.json)', onClick: saveEditor },
+      ...(fixed() ? [] : [{ label: 'Aus dem Struktogramm-Editor laden (.json)…', onClick: loadEditor }]),
       '-',
       { label: 'Mermaid-Code kopieren', onClick: copyMermaid },
       { label: 'Mermaid-Code speichern (.mmd)', onClick: saveMermaid },

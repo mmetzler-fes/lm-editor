@@ -2142,6 +2142,9 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         starter('▢ Kasten', 'Neuer Kasten', { type: 'box', title: 'Merke', blocks: [{ type: 'text', text: '…' }] }),
         starter('▥ Spalten (nebeneinander)', 'Neue Spalten', { type: 'columns', blocks: [{ type: 'column', blocks: [{ type: 'text', text: 'Links' }] }, { type: 'column', blocks: [{ type: 'text', text: 'Rechts' }] }] }),
         { label: '⤓ Seitenumbruch', onClick: () => { void blocksIn(after, [{ type: 'pagebreak' }]); } },
+        { label: '◇ Struktogramm / PAP', onClick: () => { void insertStruktogramm(after); } },
+        // Nur, wo es draw.io gibt (window.lmDrawio, editor/drawio.js)
+        ...(window.lmDrawio?.url ? [{ label: '📐 Grafik zeichnen (draw.io)', onClick: () => { void insertDrawio(after); } }] : []),
       );
     }
     for (const item of paper.insertItems?.() || []) {
@@ -2233,6 +2236,20 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     const { openBlockDialog } = await import('../editor/block-dialog.js');
     const block = await new Promise((resolve) => openBlockDialog({ type: 'formula', latex: '' }, { apply: resolve, remove: () => resolve(null), cancel: () => resolve(null) }));
     if (block && String(block.latex || '').trim()) await blocksIn(after, [block]);
+  }
+  /** Struktogramm/PAP: erst im Vorgabe-Dialog aufbauen, dann als Baustein ins Dokument. */
+  async function insertStruktogramm(after) {
+    const { openLabDialog } = await import('../labs/labs.js');
+    const block = await openLabDialog({ type: 'lab', lab: 'struktogramm' });
+    if (block) await blocksIn(after, [block]);
+  }
+  /** Neue Grafik im Vollbild mit draw.io; sie bleibt dort bearbeitbar. */
+  async function insertDrawio(after) {
+    try {
+      const { drawioToBlock } = await import('../editor/drawio.js');
+      const next = await drawioToBlock([], { page: { landscape: !!paper.landscape } });
+      if (next) await blocksIn(after, [{ type: 'image', align: 'center', alt: 'Grafik', ...next }]);
+    } catch (err) { notice(`⚠️ ${err.message}`); }
   }
   async function insertImage(after, file) {
     if (paper.insertBlock) {

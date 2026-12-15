@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ST_TYPES, stNormalize, stFind, stMove, stInsert, stNew, stClone, stUntil, strukturLayout, strukturMermaid, strukturEditorJson, strukturFromEditorJson } from '../src/labs/struktur-core.js';
+import { ST_TYPES, stNormalize, stFind, stMove, stInsert, stNew, stClone, stTextW, stUntil, strukturLayout, strukturMermaid, strukturEditorJson, strukturFromEditorJson } from '../src/labs/struktur-core.js';
 import { labMerge, labSvg, labValidate, labPasted } from '../src/labs/lab-core.js';
 import { scoreRun } from '../src/doc/doc-quiz.js';
 
@@ -202,4 +202,11 @@ test('Druck: je Unterprogramm ein eigenes Bild', async () => {
   assert.equal(labPartCount({ lab: 'logik' }), 1);
   assert.doesNotMatch(labSvg(block, null, { part: 0 }), /INNEN/);
   assert.match(labSvg(block, null, { part: 1 }), /Unterprogramm: f\(\)[^]*INNEN|INNEN[^]*Unterprogramm: f\(\)/);
+});
+
+test('PAP: „nein“ an der fußgesteuerten Schleife steht rechts der Rückführung', () => {
+  const { svg } = strukturLayout({ view: 'pap', tree: [{ id: 'r', type: 'repeat', text: 'bis tipp = geheim', children: [{ type: 'cmd', text: 'x' }] }] });
+  const x = Number(/<text x="([\d.]+)"[^>]*>(?:<tspan[^>]*>)?nein/.exec(svg)[1]);
+  const back = Math.min(...[...svg.matchAll(/<line x1="([\d.]+)" y1="[\d.]+" x2="\1"/g)].map((m) => Number(m[1])));
+  assert.ok(x - stTextW('nein') > back, `${x} ${back}`);
 });

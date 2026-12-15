@@ -625,7 +625,8 @@ function papNode(n, ctx, loops) {
       ? poly([[cx - d.w / 2, y + d.h / 2], [cx - d.w / 2 + 0.45, y], [cx + d.w / 2 - 0.45, y], [cx + d.w / 2, y + d.h / 2], [cx + d.w / 2 - 0.45, y + d.h], [cx - d.w / 2 + 0.45, y + d.h]], fillOf(n, ctx)) + textAt(n, cx, y + d.h / 2, d.ls, d.tw)
       : drawDiamond(n, d, cx, y, ctx));
     const out1 = loop.letter ? 0.75 : 0.3; // Platz für die Übergangsstelle
-    const back = Math.max(body.l, d.w / 2) + 0.45;
+    // Fußgesteuert: neben der Raute steht „nein“ bzw. „ja“ – es muss vor die Rückführung passen.
+    const back = Math.max(body.l + 0.45, d.w / 2 + (n.type === 'repeat' ? textW('nein') + 0.2 : 0.45));
     const exitAt = (cx, y) => (loop.letter ? spot(cx - 1.1, y, loop.letter) + line(cx - 0.8, y, cx, y) + head(cx, y, 'r') : '');
     if (n.type === 'repeat') {
       const until = stUntil(n.text);

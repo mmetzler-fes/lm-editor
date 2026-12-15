@@ -22,6 +22,7 @@ export const drawioAvailable = () => !!window.lmDrawio?.url;
 const U_CM = 100 / 2.54;
 const CSS_TO_U = 100 / 96;
 const A4 = { w: 827, h: 1169 };
+const PNG_SCALE = 3;
 
 /**
  * Seite und Raster für neue Grafiken: A4 hoch oder quer, Raster in mm (Vorgabe 1 mm – feine Verschiebungen). `page` vom Aufrufer
@@ -285,8 +286,9 @@ async function startModel(images, page) {
 /**
  * Vollbild mit draw.io. `images`: Bilder, mit denen es losgeht ([] = leere Grafik).
  * Liefert das neue SVG als data:-URL samt Breite in px – oder null (abgebrochen).
+ * `png`: statt des SVG ein PNG (dreifach aufgelöst) und die Zeichnung selbst als `xml`.
  */
-export async function editInDrawio({ images = [], title = 'Grafik', page = {}, model = null, prepare = null } = {}) {
+export async function editInDrawio({ images = [], title = 'Grafik', page = {}, model = null, prepare = null, png = false } = {}) {
   const base = window.lmDrawio?.url;
   if (!base) throw new Error('draw.io ist auf diesem Server nicht eingerichtet.');
   const xml = model || await startModel(images, pageOf(page));
@@ -329,10 +331,19 @@ export async function editInDrawio({ images = [], title = 'Grafik', page = {}, m
         const ready = prepare ? await prepare(msg.xml).catch(() => null) : null;
         if (prepare && !ready) { finish(null); return; }
         kept = ready?.keep ?? null;
+        if (png) { kept = String(msg.xml || ''); post({ action: 'export', format: 'png', xml: msg.xml, spinKey: 'export', border: 4, scale: PNG_SCALE, background: '#ffffff' }); return; }
         post({ action: 'export', format: 'xmlsvg', xml: ready ? ready.xml : msg.xml, spinKey: 'export', border: ready ? 0 : 4, ...(ready ? {} : { background: '#ffffff' }), embedImages: true });
       }
       else if (msg.event === 'export') {
         const data = String(msg.data || '');
+        if (png) {
+          if (!/^data:image\/png;base64,/i.test(data)) { finish(null); return; }
+          const img = new Image();
+          img.onload = () => finish({ src: data, xml: kept, widthCm: Math.round((img.naturalWidth / PNG_SCALE / U_CM) * 10) / 10 });
+          img.onerror = () => finish(null);
+          img.src = data;
+          return;
+        }
         if (!/^data:image\/svg\+xml/i.test(data)) { finish(null); return; }
         // Breite des SVG in px – für die Breite im Dokument.
         const svg = svgTextOf(data) || '';

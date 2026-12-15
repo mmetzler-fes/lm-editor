@@ -161,6 +161,24 @@ async function imageFromFile(file) {
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   return { src: canvas.toDataURL(png ? 'image/png' : 'image/jpeg', 0.82), wPx: canvas.width, hPx: canvas.height };
 }
+/** SVG als PNG (dreifach aufgelöst, höchstens 3000 px), weißer Grund. */
+async function svgToPng(svg) {
+  const img = new Image();
+  await new Promise((resolve, reject) => {
+    img.onload = resolve;
+    img.onerror = () => reject(new Error('Das Bild ließ sich nicht erzeugen.'));
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  });
+  const k = Math.min(3, 3000 / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * k));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * k));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/png');
+}
 // „Dateien“: nur Endungen – so öffnet das iPad eher gleich die Dateien-App; „Fotos“: image/* bietet Mediathek und Kamera an.
 const IMAGE_ACCEPT = { files: '.png,.jpg,.jpeg,.gif,.webp', photo: 'image/*' };
 const pickImageFile = (from) => new Promise((resolve) => {
@@ -2147,6 +2165,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         ...(window.lmDrawio?.url ? [{ label: '📐 Grafik zeichnen (draw.io)', onClick: () => { void insertDrawio(after); } }] : []),
       );
     }
+    // Eigene Ebene (Schüler, Lehrerlösung): das Diagramm kommt als Bild ins Blatt und bleibt bearbeitbar.
+    if (ownBlocks()) {
+      entries.push({ label: '◇ Struktogramm / PAP', onClick: () => { void insertOwnDrawing(after, 'struktogramm'); } });
+      if (window.lmDrawio?.url) entries.push({ label: '📐 Grafik zeichnen (draw.io)', onClick: () => { void insertOwnDrawing(after, 'drawio'); } });
+    }
     for (const item of paper.insertItems?.() || []) {
       entries.push({ label: item.label, onClick: () => runInsert(() => item.run(after)) });
     }
@@ -2193,6 +2216,16 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   async function editOwnBlock(bid) {
     const ins = ownInsert(bid);
     if (!ins) return;
+    if (ins.content.length === 1 && ins.content[0]?.draw) {
+      const next = await ownDrawing(ins.content[0].draw.kind, ins.content[0].draw.data);
+      if (!next) return;
+      const clean = safeInsertContent([next]);
+      if (!clean) { notice('⚠️ Die Zeichnung ist zu groß für das Blatt.'); return; }
+      snapshot();
+      inserts = inserts.map((i) => (i.id === bid ? { ...i, content: clean } : i));
+      void runInsert(async () => { changed(); });
+      return;
+    }
     const result = await openEditor({ title: 'Eingefügtes bearbeiten', spec: { content: structuredClone(ins.content) }, formula: true }, { bid });
     if (!result) return;
     if (!result.content.length) { removeOwnBlock(bid); return; }
@@ -2236,6 +2269,35 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     const { openBlockDialog } = await import('../editor/block-dialog.js');
     const block = await new Promise((resolve) => openBlockDialog({ type: 'formula', latex: '' }, { apply: resolve, remove: () => resolve(null), cancel: () => resolve(null) }));
     if (block && String(block.latex || '').trim()) await blocksIn(after, [block]);
+  }
+  /**
+   * Zeichnung der eigenen Ebene neu anlegen oder (mit `data`) wieder öffnen. Liefert den Bildbaustein: ein PNG wie
+   * jedes eingefügte Bild, dazu `draw` = { kind, data } als Quelle zum Weiterbearbeiten – oder null (abgebrochen).
+   */
+  async function ownDrawing(kind, data = null) {
+    try {
+      if (kind === 'struktogramm') {
+        const [{ openLabDialog }, { labSvg, labSvgWidthCm }] = await Promise.all([import('../labs/labs.js'), import('../labs/lab-core.js')]);
+        const block = await openLabDialog({ type: 'lab', lab: 'struktogramm', ...(data ? { preset: JSON.parse(data) } : {}) }, { own: true });
+        if (!block?.preset?.tree?.length) return null;
+        const svg = labSvg(block);
+        const cm = Math.min(16.5, labSvgWidthCm(svg));
+        return { type: 'image', src: await svgToPng(svg), width: `${cm.toFixed(1)}cm`, alt: 'Struktogramm / PAP', draw: { kind, data: JSON.stringify(block.preset) } };
+      }
+      if (kind === 'drawio') {
+        if (!window.lmDrawio?.url) { notice('⚠️ draw.io gibt es hier gerade nicht.'); return null; }
+        const { editInDrawio } = await import('../editor/drawio.js');
+        const res = await editInDrawio({ model: data, page: { landscape: !!paper.landscape }, png: true });
+        if (!res) return null;
+        if (!/<mxCell[^>]*\b(vertex|edge)=/.test(res.xml) && /<mxGraphModel/.test(res.xml)) { notice('Die Grafik ist leer – es wurde nichts übernommen.'); return null; }
+        return { type: 'image', src: res.src, width: `${Math.min(16.5, Math.max(1, res.widthCm)).toFixed(1)}cm`, alt: 'Grafik', draw: { kind, data: res.xml } };
+      }
+    } catch (err) { notice(`⚠️ ${err.message}`); }
+    return null;
+  }
+  async function insertOwnDrawing(after, kind) {
+    const block = await ownDrawing(kind);
+    if (block) addOwnBlock(after, [block]);
   }
   /** Struktogramm/PAP: erst im Vorgabe-Dialog aufbauen, dann als Baustein ins Dokument. */
   async function insertStruktogramm(after) {
@@ -5115,7 +5177,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   document.addEventListener('paste', onPaste);
   const onKey = (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'v') pasteKeyAt = Date.now();
-    if (state.editing) return; // Der offene Texteditor hat die Tastatur für sich.
+    if (state.editing || document.querySelector('.lab-overlay, .lm-drawio')) return; // Der offene Texteditor oder Dialog hat die Tastatur für sich.
     // Tippen in Textfeldern und Quizzen (Dokument) bleibt Tippen.
     const t = e.target;
     if (t.closest?.('.ink-text, .lab-live') || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return;

@@ -504,8 +504,9 @@ export function openLabViewer(block, { title = '' } = {}) {
  * Vorgabe bearbeiten (Lehrkraft, Doppelklick im Editor): Labor im Dialog, „Übernehmen“ liefert den neuen
  * Baustein, „Abbrechen“ null. `extras`: weitere Knöpfe links [{ label, action, title, danger }] – sie
  * liefern { action, block } (block mit dem Stand im Dialog), z. B. „Entfernen“ oder „Als YAML“.
+ * `own`: für die eigene Ebene im Stift-Editor (auch Schüler) – ohne Musterlösung und Vorgabe-Schalter.
  */
-export function openLabDialog(block, { extras = [] } = {}) {
+export function openLabDialog(block, { extras = [], own = false } = {}) {
   return new Promise((resolve) => {
     const info = labInfo(block.lab);
     const box = h('div', { class: 'lab-dialog' });
@@ -525,16 +526,16 @@ export function openLabDialog(block, { extras = [] } = {}) {
     const say = (t) => { status.textContent = t; };
     box.append(
       h('div', { class: 'lab-dialog-head' },
-        h('strong', { text: `${info.icon} ${info.label} – Vorgabe` }),
+        h('strong', { text: `${info.icon} ${info.label}${own ? '' : ' – Vorgabe'}` }),
         h('span', { class: 'lab-row' }, ...clipButtons(block.lab, () => (api ? api.getState() : labMerge(block.lab, block.preset, null)), (st) => api?.setState(labPasted(block.lab, block.preset, st, true)), say), status),
-        h('span', { class: 'lab-hint', text: 'Hier stellst du ein, wie die Schüler das Labor zu Beginn sehen. Ausprobieren ist erlaubt. „Als Vorgabe übernehmen“ speichert den jetzigen Stand (z. B. Programm, Einstellungen) im Blatt, „Abbrechen“ verwirft alle Änderungen. Mit 🔒 legst du Teile fest, die Schüler nicht ändern können.' })),
+        h('span', { class: 'lab-hint', text: own ? '„Ins Blatt übernehmen“ setzt das Diagramm als Bild in dein Blatt. Ein Doppelklick darauf öffnet es später wieder.' : 'Hier stellst du ein, wie die Schüler das Labor zu Beginn sehen. Ausprobieren ist erlaubt. „Als Vorgabe übernehmen“ speichert den jetzigen Stand (z. B. Programm, Einstellungen) im Blatt, „Abbrechen“ verwirft alle Änderungen. Mit 🔒 legst du Teile fest, die Schüler nicht ändern können.' })),
       host,
       h('div', { class: 'lab-dialog-foot' },
         ...extras.map((x) => h('button', { type: 'button', class: `lab-btn${x.danger ? ' lab-btn-danger' : ''}`, title: x.title, onclick: () => close({ action: x.action, block: { ...block, preset: api ? api.getState() : block.preset } }) }, x.label)),
         h('span', { class: 'lab-dialog-gap' }),
         h('button', { type: 'button', class: 'lab-btn', onclick: () => close(null) }, 'Abbrechen'),
-        h('button', { type: 'button', class: 'lab-btn lab-btn-primary', title: 'Diesen Stand als Anfang für die Schüler ins Blatt übernehmen', onclick: () => close({ ...block, preset: api ? api.getState() : block.preset }) }, 'Als Vorgabe übernehmen')));
+        h('button', { type: 'button', class: 'lab-btn lab-btn-primary', title: own ? 'In dein Blatt setzen' : 'Diesen Stand als Anfang für die Schüler ins Blatt übernehmen', onclick: () => close({ ...block, preset: api ? api.getState() : block.preset }) }, own ? 'Ins Blatt übernehmen' : 'Als Vorgabe übernehmen')));
     document.body.append(overlay);
-    void mountLab(host, block, { mode: 'teacher', saved: null, tools: false }).then((a) => { api = a; });
+    void mountLab(host, block, { mode: own ? 'student' : 'teacher', saved: null, tools: false }).then((a) => { api = a; });
   });
 }

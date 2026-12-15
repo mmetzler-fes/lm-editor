@@ -117,7 +117,8 @@ export function applyInkToSpec(spec, { karo = [], overlays = [], inserts = [] } 
   const targets = inserts.map((ins, n) => {
     let blocks;
     if (ins.content !== undefined) {
-      blocks = safeInsertContent(ins.content);
+      // `draw` ist nur die Quelle zum Weiterbearbeiten (ink-editor.js) – gedruckt wird das Bild.
+      blocks = safeInsertContent(ins.content)?.map((b) => { if (!b?.draw) return b; const { draw: _d, ...image } = b; return image; }) ?? null;
       if (!blocks) return null;
     } else {
       const block = { type: 'karo', lines: 1 };

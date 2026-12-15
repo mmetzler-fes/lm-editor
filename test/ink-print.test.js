@@ -70,3 +70,18 @@ describe('Bereich hoch/quer: volle Breite eines Felds', () => {
     expect(full.content[1].blocks[0].width).toBe(undefined);
   });
 });
+
+describe('Zeichnung in der eigenen Ebene (Struktogramm, draw.io)', () => {
+  it('bleibt als Bild mit Quelle erhalten, gedruckt wird nur das Bild', async () => {
+    const { applyInkToSpec, safeInsertContent } = await import('../src/ink/ink-print.js');
+    const { strukturSvg } = await import('../src/labs/struktur-core.js');
+    const data = JSON.stringify({ view: 'nsd', tree: [{ id: 'a', type: 'cmd', text: 'x = 1' }] });
+    const block = { type: 'image', src: 'data:image/png;base64,AAAA', width: '6.0cm', draw: { kind: 'struktogramm', data } };
+    const clean = safeInsertContent([block]);
+    expect(clean).toEqual([block]);
+    expect(strukturSvg(JSON.parse(clean[0].draw.data))).toMatch(/x = 1/);
+    const out = applyInkToSpec({ content: [{ type: 'text', text: 'A' }] }, { inserts: [{ id: 'ins1', after: '0', content: [block] }] });
+    expect(out.content[1].src).toBe(block.src);
+    expect(out.content[1].draw).toBe(undefined);
+  });
+});

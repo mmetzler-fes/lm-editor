@@ -14,6 +14,7 @@ const CORE = [
   'src/vendor/temml/temml.mjs', 'src/vendor/temml/temml.css', 'src/vendor/markdown-it/markdown-it.mjs',
   // Text bearbeiten und In LearningModules öffnen (test/sw-core.test.js prüft, dass nichts fehlt).
   'src/app/editor-styles.js',
+  'src/app/drawio-offline.js',
   'src/app/send-to-lm.js',
   'src/app/text-editor.js',
   'src/doc/docspec-html.js',
@@ -100,6 +101,37 @@ const CORE = [
   'src/vendor/tiptap/tiptap.mjs',
   'src/zlm/zlm.js',
   'src/css/text-editor.css',
+  // Alles Übrige der App, damit sie schon nach dem ersten Besuch ohne Netz startet.
+  'icons/apple-touch-icon.png',
+  'icons/favicon-32.png',
+  'src/doc/block-ops.js',
+  'src/doc/include.js',
+  'src/doc/latex.js',
+  'src/doc/page-breaks.js',
+  'src/doc/page-layout.js',
+  'src/doc/page-map.js',
+  'src/import/import.js',
+  'src/import/odt-core.js',
+  'src/import/odt.js',
+  'src/ink/ink-editor.js',
+  'src/ink/ink-geometry.js',
+  'src/ink/ink-print.js',
+  'src/ink/ink-rich-editor.js',
+  'src/ink/ink-rich.js',
+  'src/ink/ink-ruler.js',
+  'src/ink/ink-shapes.js',
+  'src/ink/ink-view.js',
+  'src/modules/answer-eval.js',
+  'src/modules/branching.js',
+  'src/modules/dictation.js',
+  'src/modules/formula.js',
+  'src/modules/h5p-renderer.js',
+  'src/modules/puzzle-views.js',
+  'src/modules/puzzles.js',
+  'src/modules/seeded-order.js',
+  'src/modules/video.js',
+  'src/print/render-job.js',
+  'src/vendor/modern-screenshot/index.mjs',
   // Schrift des Blatts, sonst springen offline die Zeilen.
   'src/fonts/LiberationMono-Bold.woff2',
   'src/fonts/LiberationMono-Regular.woff2',
@@ -143,6 +175,8 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  // Auskünfte des Servers nie aus dem Cache: ohne Netz soll die Frage danach scheitern.
+  if (url.pathname.startsWith('/api/')) return;
   // Python (vendor/pyodide/, gut 25 MB): Dateien mit fester Version – einmal geholt, dann aus dem Cache
   // (auch online, das spart jedes Mal den Abgleich). Geholt wird erst beim ersten Python-Block.
   if (url.pathname.includes('/vendor/pyodide/')) {

@@ -83,6 +83,7 @@ mit dem Dokument-Editor aus LearningModules.
 Reine ES-Module ohne Build-Schritt. Tests mit Node 22:
 
 ```sh
+npm ci                 # nur für die Tests (linkedom)
 npm test
 npm run css            # src/css/modules.css aus styles.css von LearningModules neu erzeugen
 ```

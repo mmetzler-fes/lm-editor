@@ -10,5 +10,8 @@
     "start": "node tools/serve.mjs",
     "test": "node --test test/*.test.js",
     "css": "node tools/extract-css.mjs ../LearningModules/src/renderer/css/styles.css"
+  },
+  "devDependencies": {
+    "linkedom": "0.18.5"
   }
 }

@@ -18,6 +18,7 @@ import { openInkEditor } from '../ink/ink-editor.js';
 import { H5pRenderer } from '../modules/h5p-renderer.js';
 import { sniff, importOdt, importPdfPages } from '../import/import.js';
 import { applyInkToSpec } from '../ink/ink-print.js';
+import { checkDrawio, loadDrawioOffline } from './drawio-offline.js';
 import { renderJob, base64 } from '../print/render-job.js';
 
 const GENERATOR = 'lm-editor 0.1.0';
@@ -494,6 +495,31 @@ btnInstall.addEventListener('click', async () => {
   $('#installHint').innerHTML = installHowTo();
   $('#installHint').hidden = false;
 });
+
+// draw.io (app/drawio-offline.js): nur, wenn der Server eines hat – oder wenn es schon auf dem Gerät liegt.
+async function showDrawio() {
+  const { ready, server, canWork } = await checkDrawio();
+  const el = $('#drawioOffline');
+  el.hidden = !ready && !(server && canWork);
+  if (el.hidden) return;
+  if (ready) { el.textContent = '📐 draw.io liegt auf diesem Gerät und geht auch ohne Netz.'; return; }
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn btn-secondary';
+  btn.textContent = '📐 draw.io für offline laden (rund 40 MB)';
+  btn.title = 'Einmal herunterladen – danach lassen sich Zeichnungen auch ohne Netz bearbeiten';
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    btn.textContent = '📐 draw.io wird geladen … bitte die Seite offen lassen';
+    try { await loadDrawioOffline(); } catch (err) { toast(`⚠️ draw.io ließ sich nicht laden: ${err.message}`, true); }
+    void showDrawio();
+  });
+  el.replaceChildren(btn);
+}
+void showDrawio();
+// Netz weg oder wieder da: Ohne Netz gibt es draw.io nur, wenn es auf dem Gerät liegt.
+window.addEventListener('offline', () => void checkDrawio());
+window.addEventListener('online', () => void checkDrawio());
 
 // Installierte App: Rechte Maustaste → „Öffnen mit“ bzw. Doppelklick (Chrome/Edge,
 // manifest.webmanifest: file_handlers). Bei einer .zlm bleibt der Ort zum Speichern.

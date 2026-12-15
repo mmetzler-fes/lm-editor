@@ -22,3 +22,11 @@ test('Offline: Text bearbeiten ist mit allen Dateien im Service Worker', () => {
   assert.ok(files.size > 10);
   for (const f of files) assert.ok(core.includes(`'${relative(root, f)}'`), `fehlt in sw.js: ${relative(root, f)}`);
 });
+
+test('Offline: die App startet schon nach dem ersten Besuch', () => {
+  const html = readFileSync(join(root, 'index.html'), 'utf8');
+  const linked = [...html.matchAll(/(?:href|src)="([^"#:]+)"/g)].map((m) => resolve(root, m[1])).filter((f) => existsSync(f));
+  const files = new Set([...importsOf('src/app/app.js'), ...linked]);
+  assert.ok(files.size > 60);
+  for (const f of files) assert.ok(core.includes(`'${relative(root, f)}'`), `fehlt in sw.js: ${relative(root, f)}`);
+});

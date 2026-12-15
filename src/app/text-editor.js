@@ -10,6 +10,7 @@ import { escapeAttr } from '../util/dom.js';
 import { mountTiptapSurface, openImageDialog } from '../editor/pm-toolbar.js';
 import { askTable, openBlockDialog } from '../editor/block-dialog.js';
 import { openTableProps } from '../editor/table-props.js';
+import { drawioAvailable, drawioToBlock } from '../editor/drawio.js';
 import { loadEditorStyles } from './editor-styles.js';
 
 const fileToDataUrl = (file) => new Promise((ok, no) => {
@@ -58,6 +59,8 @@ export function openTextEditor(doc, { onDone }) {
       const sel = pm.selectedBlock();
       if (sel) editBlock(sel.block, sel.apply);
     };
+    const marked = pm.selectedBlock();
+    const drawioPage = { landscape: doc.spec.orientation === 'landscape' };
     return [
       ...Object.values(doc.modules).filter((m) => m?.id).map((m) => ({ label: `🧩 ${m.title || m.type}`, onClick: () => put([{ type: 'quiz', module: m.id, title: m.title || 'Quiz' }]) })),
       { label: '¶ Textabsatz', onClick: () => put([{ type: 'text', text: '' }]) },
@@ -85,7 +88,7 @@ export function openTextEditor(doc, { onDone }) {
         { label: '✍ Textantwort', onClick: () => putAndEdit({ type: 'lab', lab: 'antwort', preset: { format: 'text', lines: 4 } }) },
         { label: '🔑 Relationenmodell (PK/FK markieren)', onClick: () => putAndEdit({ type: 'lab', lab: 'antwort', preset: { format: 'relation', lines: 5 } }) },
         { label: '⌨ Code-Antwort', onClick: () => putAndEdit({ type: 'lab', lab: 'antwort', preset: { format: 'code', lines: 6 } }) },
-        { label: '📐 Zeichnung (draw.io)', onClick: () => putAndEdit({ type: 'lab', lab: 'zeichnung' }) },
+        ...(drawioAvailable() ? [{ label: '📐 Zeichnung (draw.io)', onClick: () => putAndEdit({ type: 'lab', lab: 'zeichnung' }) }] : []),
       ] },
       { label: '▤ Tabelle…', onClick: async () => { const block = await askTable(); if (block) put([block]); } },
       { label: '▢ Kasten', onClick: () => put([{ type: 'box', title: 'Merke', blocks: [{ type: 'text', text: '…' }] }]) },
@@ -96,6 +99,15 @@ export function openTextEditor(doc, { onDone }) {
         ? { label: '⟲ Hochformat-Bereich', title: 'Eigene Seiten im Hochformat, gleiche Kopf- und Fußzeile', onClick: () => pm.insertArea('portrait') }
         : { label: '⟲ Querformat-Bereich', title: 'Eigene Seiten im Querformat, gleiche Kopf- und Fußzeile', onClick: () => pm.insertArea('landscape') },
       { label: '🖼 Bild…', onClick: () => pickImage().then((b) => { if (b) put([b]); }) },
+      // Wie in LearningModules: markiertes Bild bearbeiten oder neue Grafik – nur, wo es draw.io gibt.
+      ...(drawioAvailable() && marked?.block.type === 'image' ? [{ label: '📐 Markierte Grafik in draw.io bearbeiten…', onClick: async () => {
+        const next = await drawioToBlock([marked.block], { page: drawioPage, store: null });
+        if (next) marked.apply({ ...marked.block, ...next });
+      } }] : []),
+      ...(drawioAvailable() ? [{ label: '📐 Neue Grafik zeichnen (draw.io)…', onClick: async () => {
+        const next = await drawioToBlock([], { page: drawioPage, store: null });
+        if (next) put([{ type: 'image', align: 'center', alt: 'Grafik', ...next }]);
+      } }] : []),
     ];
   };
 

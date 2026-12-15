@@ -516,3 +516,11 @@ describe('Wie im Druck: Schriftgröße am Absatz, Höhe der Schreibfelder', asyn
     expect(karoHeightCm(3)).toBe(1.5);
   });
 });
+
+describe('Auszeichnung einzelner Zeichen', () => {
+  it('endet am nächsten Zeichenpaar', () => {
+    expect(ds.inlineHtml('Mit **▶** läuft es **in Zeitlupe** ab')).toBe('Mit <strong>▶</strong> läuft es <strong>in Zeitlupe</strong> ab');
+    expect(ds.inlineHtml('*a* und *b c*')).toBe('<em>a</em> und <em>b c</em>');
+    expect(ds.inlineHtml('++x++ und ++y z++')).toBe('<u>x</u> und <u>y z</u>');
+  });
+});

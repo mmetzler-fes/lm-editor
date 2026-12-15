@@ -415,6 +415,10 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const udts = blocks().filter((b) => b.type === 'UDT');
     nav.replaceChildren(
       item('Übersicht', { kind: 'overview' }, { icon: '🧭', title: 'Bausteinstruktur: wer ruft wen auf' }),
+      h('div', { class: 'pro-nav-head' }, h('span', { text: 'Schnittstellen' })),
+      item('Anlage ↔ SPS', { kind: 'io' }, { icon: '🔌', bad: errorsOf('io').length > 0, title: 'PLC-Variablen: Eingänge, Ausgänge, Merker der Anlage' }),
+      item('SPS ↔ HMI', { kind: 'hmi' }, { icon: '🖥', title: 'Variablen des HMI (Datenbaustein) und ihre Bedienelemente' }),
+      ...(teacher || st.mes ? [item('SPS ↔ MES', { kind: 'mes' }, { icon: '🏭', lock: !!st.mes?.locked, title: 'Auftragstabelle des MES: Was ist an welchem Werkstückträger zu tun?' })] : []),
       h('div', { class: 'pro-nav-head' }, h('span', { text: 'Programmbausteine' }),
         h('button', { type: 'button', class: 'lab-mini', title: 'Baustein hinzufügen', onclick: (e) => popNewBlock(e) }, '+')),
       ...list.map((b) => item(plcBlockLabel(b), { kind: 'block', id: b.id }, {
@@ -428,11 +432,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
           changed(false);
           go({ kind: 'block', id: b.id });
         } }, '+')),
-      ...udts.map((b) => item(b.name, { kind: 'block', id: b.id }, { icon: TYPE_ICON.UDT, bad: errorsOf(b.id).length > 0, lock: !!b.locked, title: b.comment || 'PLC-Datentyp (Struktur)' })),
-      h('div', { class: 'pro-nav-head' }, h('span', { text: 'Schnittstellen' })),
-      item('Anlage ↔ SPS', { kind: 'io' }, { icon: '🔌', bad: errorsOf('io').length > 0, title: 'PLC-Variablen: Eingänge, Ausgänge, Merker der Anlage' }),
-      item('SPS ↔ HMI', { kind: 'hmi' }, { icon: '🖥', title: 'Variablen des HMI (Datenbaustein) und ihre Bedienelemente' }),
-      ...(teacher || st.mes ? [item('SPS ↔ MES', { kind: 'mes' }, { icon: '🏭', lock: !!st.mes?.locked, title: 'Auftragstabelle des MES: Was ist an welchem Werkstückträger zu tun?' })] : []));
+      ...udts.map((b) => item(b.name, { kind: 'block', id: b.id }, { icon: TYPE_ICON.UDT, bad: errorsOf(b.id).length > 0, lock: !!b.locked, title: b.comment || 'PLC-Datentyp (Struktur)' })));
   }
 
   function popNewBlock(e) {

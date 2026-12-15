@@ -119,3 +119,19 @@ test('Datei für den Struktogramm-Editor: Knoten, Kanten, Ja/Nein, Unterprogramm
   assert.equal(Object.keys(d.subprograms).length, 1);
   assert.equal(d.nodes.filter((n) => /_case_/.test(n.id)).length, 2);
 });
+
+test('draw.io: gültige Bezüge, jede Verbindung hat Anfang und Ende, Text ist maskiert', async () => {
+  const { strukturDrawio } = await import('../src/labs/struktur-drawio.js');
+  for (const view of ['nsd', 'pap']) {
+    const xml = strukturDrawio({ title: 'T & <1>', view, tree: [...tree(), { type: 'repeat', text: 'bis "q"', children: [] }, { type: 'if', text: 'z', branches: [{ children: [{ type: 'exit', text: 'fertig' }] }, { children: [{ type: 'exit', text: 'fertig' }] }] }] });
+    assert.doesNotMatch(xml, /NaN|undefined|<1>/);
+    const ids = [...xml.matchAll(/<mxCell id="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(new Set(ids).size, ids.length);
+    for (const m of xml.matchAll(/ (?:parent|source|target)="([^"]+)"/g)) assert.ok(ids.includes(m[1]), `${view}: ${m[1]}`);
+    assert.equal((xml.match(/<mxCell /g) || []).length, (xml.match(/<\/mxCell>/g) || []).length + 2);
+    assert.match(strukturDrawio({ view }), /<\/mxfile>$/);
+  }
+  const pap = strukturDrawio({ view: 'pap', tree: tree() });
+  for (const t of ['rhombus', 'hexagon', 'parallelogram', 'shape=process', 'ellipse']) assert.ok(pap.includes(t), t);
+  assert.ok([...pap.matchAll(/edge="1"[^>]*>/g)].every((m) => /source=.*target=/.test(m[0])));
+});

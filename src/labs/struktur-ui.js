@@ -216,7 +216,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       btn('↶', 'Rückgängig (Strg+Z)', () => { closeText(true); step(undo, redo); }, { disabled: !undo.length }),
       btn('↷', 'Wiederholen (Strg+Y)', () => step(redo, undo), { disabled: !redo.length }),
       fullBtn,
-      exam ? null : btn('⋯', 'Weitere Befehle, z. B. als SVG speichern, Mermaid-Code kopieren (auch mit Rechtsklick ins Diagramm)', (box) => menu(box.left, box.bottom + 4))].filter(Boolean));
+      exam ? null : btn('⋯', 'Weitere Befehle, z. B. in draw.io öffnen, als SVG speichern, Mermaid-Code kopieren (auch mit Rechtsklick ins Diagramm)', (box) => menu(box.left, box.bottom + 4))].filter(Boolean));
 
     let hasSlot = free;
     if (!free) stWalk(tree(), (n) => { if (n.type === 'slot') hasSlot = true; });
@@ -307,6 +307,21 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   }
   const saveMermaid = () => download(mermaid(), 'mmd', 'text/plain');
   const saveSvg = () => download(labSvg({ lab: 'struktogramm', preset: { title: st.title, view: st.view, tree: tree() } }), 'svg', 'image/svg+xml');
+  /** In draw.io öffnen: eine Kopie zum Weiterzeichnen. „Speichern und beenden“ legt sie aufs Blatt (Stift-Editor), sonst als Datei ab. */
+  async function openDrawio() {
+    const name = st.title || (st.view === 'pap' ? 'Programmablaufplan' : 'Struktogramm');
+    try {
+      const [{ editInDrawio, svgFile }, { strukturDrawio }] = await Promise.all([import('../editor/drawio.js'), import('./struktur-drawio.js')]);
+      const model = strukturDrawio({ title: st.title, view: st.view, tree: tree() });
+      full.leave(); // im Vollbild läge draw.io unsichtbar dahinter
+      const res = await editInDrawio({ model, title: name });
+      if (!res?.src) return;
+      const file = svgFile(res.src, `${name.replace(/[\\/:*?"<>|]+/g, '_')}.drawio.svg`);
+      if (!el.dispatchEvent(new CustomEvent('lm-figure-to-sheet', { bubbles: true, cancelable: true, detail: { file } }))) { say('Die Zeichnung liegt auf dem Blatt; das Labor bleibt unverändert.'); return; }
+      download(file, 'drawio.svg', 'image/svg+xml');
+      say('Zeichnung als Datei gespeichert; das Labor bleibt unverändert.');
+    } catch (e) { say(`draw.io ließ sich nicht öffnen: ${e.message}`); }
+  }
   const saveEditor = () => download(JSON.stringify(strukturEditorJson({ title: st.title, tree: tree() }), null, 2), 'json', 'application/json');
   function menu(x, y) {
     const n = sel.includes(':') ? null : selNode();
@@ -316,6 +331,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
         ...(canText(n) ? [{ label: '✎ Text ändern', onClick: () => openText(n.id) }] : []),
         ...(canMove(n) ? [{ label: 'Verschieben', onClick: () => arm({ move: n.id }) }, { label: 'Verdoppeln', onClick: () => arm({ copy: clone(n) }) }, { label: 'Löschen', danger: true, onClick: del }] : []),
         '-'] : []),
+      // Nur, wo draw.io eingerichtet ist (window.lmDrawio, siehe editor/drawio.js)
+      ...(window.lmDrawio?.url ? [{ label: `${st.view === 'pap' ? 'PAP' : 'Struktogramm'} in draw.io öffnen…`, onClick: openDrawio }] : []),
       { label: `${st.view === 'pap' ? 'PAP' : 'Struktogramm'} als SVG speichern`, onClick: saveSvg },
       { label: 'Für den Struktogramm-Editor speichern (.json)', onClick: saveEditor },
       '-',

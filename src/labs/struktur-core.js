@@ -292,6 +292,13 @@ function textAt(n, x, y, ls, w) {
 /** Zeichenumgebung: merkt sich Kästen (Auswahl, Textfeld) und Einfügestellen. */
 function context(opts) {
   const ctx = { edit: !!opts.edit, can: opts.canInsert || null, boxes: {}, marks: [], lab: opts.canInsert ? 0.35 : 0.15, over: '', letters: 0 };
+  // Für draw.io (struktur-drawio.js): Struktogramm als verschachtelte Kästen und Linien, PAP als Lage der Symbole
+  ctx.cells = [];
+  ctx.geo = {};
+  ctx.stack = [];
+  ctx.rec = (o) => { ctx.cells.push({ ...o, id: `c${ctx.cells.length + 1}`, parent: ctx.stack[ctx.stack.length - 1] || null }); return ''; };
+  ctx.open = (o) => { ctx.rec(o); ctx.stack.push(ctx.cells[ctx.cells.length - 1]); return ''; };
+  ctx.close = () => { ctx.stack.pop(); return ''; };
   ctx.allowed = (c, b) => !!ctx.can && ctx.can(c, b);
   ctx.box = (key, x, y, w, h, t) => { ctx.boxes[key] = { x, y, w, h, t: t || { x, y, w, h } }; };
   ctx.mark = (c, b, i, x, y, w) => {
@@ -334,6 +341,7 @@ function nsdSeq(list, c, b, w, ctx) {
       mark(0);
       items.forEach(({ n, l }, i) => { out += l.draw(x, at, l.h); ctx.box(n.id, x, at, w, l.h, l.text?.(x, at)); at += l.h; mark(i + 1); });
       // Kürzerer Zweig: Rest bis unten als leeres Feld
+      if (y + h - at > 0.01) ctx.rec({ x, y: at, w, h: y + h - at });
       if (y + h - at > 0.01) out += rect(x, at, w, y + h - at) + (empty && !ins ? txt(x + w / 2, y + h / 2 + 0.13, '∅', { fill: '#888' }) : '');
       return out;
     },
@@ -352,7 +360,7 @@ function nsdNode(n, w, ctx) {
     const s = nsdSeq(n.children, n.id, -1, w, ctx);
     const empty = !n.children.length;
     return { h: empty ? Math.max(ctx.edit ? 1.4 : 3, s.h) : s.h, draw: (x, y, h) => (empty
-      ? rect(x, y, w, h, ctx.edit ? '#fff7d6' : '#fff', '#777', DASH) + (ctx.allowed(n.id, -1) ? (ctx.mark(n.id, -1, 0, x + w / 2, y + h / 2, w - 0.4), '') : ctx.edit ? txt(x + w / 2, y + h / 2 + 0.13, 'Hier fehlen Bausteine', { fill: '#8a6d00' }) : '')
+      ? ctx.rec({ x, y, w, h, dash: true }) + rect(x, y, w, h, ctx.edit ? '#fff7d6' : '#fff', '#777', DASH) + (ctx.allowed(n.id, -1) ? (ctx.mark(n.id, -1, 0, x + w / 2, y + h / 2, w - 0.4), '') : ctx.edit ? txt(x + w / 2, y + h / 2 + 0.13, 'Hier fehlen Bausteine', { fill: '#8a6d00' }) : '')
       : s.draw(x, y, h)) };
   }
   if (ST_TYPES[n.type].kids) {
@@ -365,7 +373,8 @@ function nsdNode(n, w, ctx) {
       draw(x, y) {
         const ty = foot ? y + body.h : y;
         return rect(x, y, w, hh + body.h, fill) + textAt(n, x + w / 2, ty + hh / 2, ls, Math.min(tw, GAP_TEXT_W))
-          + body.draw(x + BAR, foot ? y : y + hh, body.h);
+          + ctx.open({ x, y, w, h: hh + body.h, text: n.text, valign: foot ? 'bottom' : 'top', box: true })
+          + body.draw(x + BAR, foot ? y : y + hh, body.h) + ctx.close();
       },
     };
   }
@@ -390,11 +399,19 @@ function nsdNode(n, w, ctx) {
       text: (x, y) => ({ x: x + w * 0.2, y, w: w * 0.6, h: Math.min(hTop, ls.length * LH + 0.4) }),
       draw(x, y) {
         const t = (0.12 + (ls.length * LH) / 2) / hTop;
+        ctx.open({ x, y, w, h: hh + hb, box: true });
+        ctx.rec({ x1: x, y1: y, x2: x + split, y2: y + hTop });
+        ctx.rec({ x1: x + w, y1: y, x2: x + split, y2: y + hTop });
+        ctx.rec({ x1: x, y1: y + hh, x2: x + w, y2: y + hh });
+        if (!isIf) ctx.rec({ x1: x, y1: y + hTop, x2: x + w, y2: y + hTop });
         const mid = x + (w * (1 + ((2 * split) / w - 1) * t)) / 2;
         let out = rect(x, y, w, hh, fill) + line(x, y, x + split, y + hTop) + line(x + w, y, x + split, y + hTop)
           + textAt(n, mid, y + 0.12 + (ls.length * LH) / 2, ls, Math.min(w * 0.5, GAP_TEXT_W));
+        ctx.rec({ x: mid - w * 0.29, y: y + 0.05, w: w * 0.58, h: ls.length * LH + 0.15, text: n.text, plain: true });
         n.branches.forEach((b, i) => {
           const bx = x + xs[i];
+          if (isIf) ctx.rec({ x: i ? x + w - ws[i] * 0.5 - 0.1 : x + 0.1, y: y + hh - hLab - 0.12, w: ws[i] * 0.5, h: hLab + 0.1, text: b.label, plain: true, align: i ? 'right' : 'left' });
+          else ctx.rec({ x: bx, y: y + hTop, w: ws[i], h: hLab, text: b.label });
           if (isIf) {
             out += lines(i ? x + w - 0.2 : x + 0.2, y + hh - 0.1 - (lab[i].length * LH) / 2, lab[i], { anchor: i ? 'end' : 'start' });
             ctx.box(`${n.id}:${i}`, i ? bx + ws[i] / 2 : bx, y + hh - hLab - 0.2, ws[i] / 2, hLab + 0.2);
@@ -405,6 +422,7 @@ function nsdNode(n, w, ctx) {
           out += seqs[i].draw(bx, y + hh, hb);
         });
         // Trennung der Zweige, auch wo Einfügezeilen stehen
+        ctx.close();
         return out + xs.slice(1).map((v) => line(x + v, y + hh, x + v, y + hh + hb)).join('');
       },
     };
@@ -415,6 +433,7 @@ function nsdNode(n, w, ctx) {
   return {
     h,
     draw(x, y) {
+      ctx.rec({ x, y, w, h, text: n.text, type: n.type });
       let out = rect(x, y, w, h, fill);
       if (n.type === 'sub') out += line(x + 0.25, y, x + 0.25, y + h) + line(x + w - 0.25, y, x + w - 0.25, y + h);
       if (n.type === 'exit') out += line(x + 0.5, y, x, y + h / 2) + line(x, y + h / 2, x + 0.5, y + h);
@@ -494,6 +513,7 @@ function papNode(n, ctx, loops) {
     return { l: 2, r: 2, h: ctx.edit ? 1.4 : 3, open: true, draw(cx, y) {
       const ok = ctx.allowed(n.id, -1);
       if (ok) ctx.mark(n.id, -1, 0, cx, y + 0.7);
+      ctx.geo[n.id] = { cx, x: cx - 2, y, w: 4, h: ctx.edit ? 1.4 : 3 };
       return rect(cx - 2, y, 4, ctx.edit ? 1.4 : 3, ctx.edit ? '#fff7d6' : '#fff', '#777', DASH) + (ctx.edit && !ok ? txt(cx, y + 0.83, 'Hier fehlen Bausteine', { fill: '#8a6d00', size: 0.33 }) : '');
     } };
   }
@@ -505,12 +525,12 @@ function papNode(n, ctx, loops) {
       const tw = emptyGap(n) ? 2.6 : Math.max(...ls.map((l) => stTextW(l)));
       const h = Math.max(0.6, ls.length * LH);
       return { l: 0.4, r: 0.5 + tw, h, open: false, text: (cx, y) => ({ x: cx + 0.35, y: y - 0.1, w: tw + 0.3, h: h + 0.2 }),
-        draw: (cx, y) => spot(cx, y + 0.3, loop.letter) + (emptyGap(n) ? textAt(n, cx + 0.45 + tw / 2, y + 0.3, ls, tw) : lines(cx + 0.45, y + 0.3 + ((ls.length - 1) * LH) / 2, ls, { anchor: 'start', fill: '#444' })) };
+        draw: (cx, y) => ((ctx.geo[n.id] = { cx, x: cx - 0.3, y, w: 0.6, h: 0.6, spot: loop.letter, noteW: tw + 0.4, noteH: h }), '') + spot(cx, y + 0.3, loop.letter) + (emptyGap(n) ? textAt(n, cx + 0.45 + tw / 2, y + 0.3, ls, tw) : lines(cx + 0.45, y + 0.3 + ((ls.length - 1) * LH) / 2, ls, { anchor: 'start', fill: '#444' })) };
     }
     const ls = stWrap(n.text, 4);
     const w = Math.max(2.2, (emptyGap(n) ? 2.6 : Math.max(...ls.map((l) => stTextW(l)))) + 0.9);
     const h = Math.max(0.8, ls.length * LH + 0.35);
-    return { l: w / 2, r: w / 2, h, open: false, draw: (cx, y) => rect(cx - w / 2, y, w, h, fillOf(n, ctx), INK, ` rx="${r3(Math.min(0.45, h / 2))}"`) + textAt(n, cx, y + h / 2, ls, w - 1) };
+    return { l: w / 2, r: w / 2, h, open: false, draw: (cx, y) => ((ctx.geo[n.id] = { cx, x: cx - w / 2, y, w, h }), '') + rect(cx - w / 2, y, w, h, fillOf(n, ctx), INK, ` rx="${r3(Math.min(0.45, h / 2))}"`) + textAt(n, cx, y + h / 2, ls, w - 1) };
   }
   if (n.type === 'if') {
     const d = diamond(n);
@@ -524,6 +544,7 @@ function papNode(n, ctx, loops) {
       text: (cx, y) => ({ x: cx - d.w / 2, y, w: d.w, h: d.h }),
       draw(cx, y) {
         const ym = y + d.h / 2;
+        ctx.geo[n.id] = { cx, x: cx - d.w / 2, y, w: d.w, h: d.h, xs: [cx - offL, cx + offR], yEnd: y + yEnd };
         const side = (S, x, sx) => line(sx, ym, x, ym) + line(x, ym, x, y + y0) + S.draw(x, y + y0)
           + (S.open ? line(x, y + y0 + S.h, x, y + yEnd) + line(x, y + yEnd, cx, y + yEnd) : '');
         n.branches.forEach((b, i) => ctx.box(`${n.id}:${i}`, i ? cx + d.w / 2 : cx - d.w / 2 - lw[0], ym - 0.6, lw[i], 0.55));
@@ -546,6 +567,7 @@ function papNode(n, ctx, loops) {
     return { l: Math.max(d.w / 2, total / 2), r: Math.max(d.w / 2, total / 2), h: yEnd, open,
       text: (cx, y) => ({ x: cx - d.w / 2, y, w: d.w, h: d.h }),
       draw(cx, y) {
+        ctx.geo[n.id] = { cx, x: cx - d.w / 2, y, w: d.w, h: d.h, xs: xs.map((v) => cx + v), y0: y + y0, yEnd: y + yEnd };
         let out = line(cx, y + d.h, cx, y + y0) + line(cx + Math.min(0, xs[0]), y + y0, cx + Math.max(0, xs[xs.length - 1]), y + y0) + drawDiamond(n, d, cx, y, ctx);
         S.forEach((s, i) => {
           const x = cx + xs[i];
@@ -577,6 +599,7 @@ function papNode(n, ctx, loops) {
         text: (cx, y) => ({ x: cx - d.w / 2, y: y + yD, w: d.w, h: d.h }),
         draw(cx, y) {
           const ym = y + yD + d.h / 2;
+          ctx.geo[n.id] = { cx, x: cx - d.w / 2, y: y + yD, w: d.w, h: d.h, back: cx - back, yBack: y + 0.15, letter: loop.letter, yE: y + yD + d.h + 0.55 };
           return line(cx, y, cx, y + yB) + body.draw(cx, y + yB)
             + (body.open ? line(cx, y + yB + body.h, cx, y + yD) + head(cx, y + yD, 'd') : '') + shape(cx, y + yD)
             + line(cx - d.w / 2, ym, cx - back, ym) + line(cx - back, ym, cx - back, y + 0.15) + line(cx - back, y + 0.15, cx, y + 0.15) + head(cx, y + 0.15, 'r')
@@ -593,6 +616,7 @@ function papNode(n, ctx, loops) {
       text: (cx, y) => ({ x: cx - d.w / 2, y: y + yH, w: d.w, h: d.h }),
       draw(cx, y) {
         const ym = y + yH + d.h / 2;
+        ctx.geo[n.id] = { cx, x: cx - d.w / 2, y: y + yH, w: d.w, h: d.h, back: cx - back, yBack: y + 0.15, yK: y + yK, right: cx + right, yE: y + yE, letter: loop.letter };
         return line(cx, y, cx, y + yH) + head(cx, y + yH, 'd') + shape(cx, y + yH) + body.draw(cx, y + yB)
           + (body.open ? line(cx, y + yB + body.h, cx, y + yK) + line(cx, y + yK, cx - back, y + yK) + line(cx - back, y + yK, cx - back, y + 0.15) + line(cx - back, y + 0.15, cx, y + 0.15) + head(cx, y + 0.15, 'r') : '')
           + line(cx + d.w / 2, ym, cx + right, ym) + line(cx + right, ym, cx + right, y + yE) + line(cx + right, y + yE, cx, y + yE)
@@ -607,6 +631,7 @@ function papNode(n, ctx, loops) {
   const h = Math.max(0.9, ls.length * LH + 0.4);
   return { l: w / 2, r: w / 2, h, open: true, draw(cx, y) {
     const x = cx - w / 2;
+    ctx.geo[n.id] = { cx, x, y, w, h, slant };
     let out = slant ? poly([[x + slant, y], [x + w, y], [x + w - slant, y + h], [x, y + h]], fillOf(n, ctx)) : rect(x, y, w, h, fillOf(n, ctx));
     if (n.type === 'sub') out += line(x + 0.22, y, x + 0.22, y + h) + line(x + w - 0.22, y, x + w - 0.22, y + h);
     return out + textAt(n, cx, y + h / 2, ls, tw);
@@ -621,6 +646,8 @@ function papDraw(st, ctx) {
   const pill = (y, s) => `<rect x="${r3(l - 1.1)}" y="${r3(y)}" width="2.2" height="0.8" rx="0.4" fill="#fff" stroke="${INK}" stroke-width="0.035"/>${txt(l, y + 0.53, s)}`;
   const y0 = top + 0.8;
   const y1 = y0 + seq.h;
+  ctx.geo['#start'] = { cx: l, x: l - 1.1, y: top, w: 2.2, h: 0.8 };
+  ctx.geo['#end'] = { cx: l, x: l - 1.1, y: y1 + TAIL, w: 2.2, h: 0.8 };
   let body = pill(top, 'Start') + seq.draw(l, y0);
   if (seq.open) body += line(l, y1, l, y1 + TAIL) + head(l, y1 + TAIL, 'd') + pill(y1 + TAIL, 'Ende');
   return { w, h: y1 + TAIL + (seq.open ? 0.9 : 0.1), body };
@@ -646,6 +673,14 @@ export function strukturLayout(state, opts = {}) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${r3(d.w * k)}cm" height="${r3(d.h * k)}cm" viewBox="0 0 ${r3(d.w)} ${r3(d.h)}">`
     + `<rect x="0" y="0" width="${r3(d.w)}" height="${r3(d.h)}" fill="#ffffff"/>${body}${ctx.over}</svg>`;
   return { svg, w: d.w, h: d.h, boxes: ctx.boxes, marks: ctx.marks };
+}
+
+/** Lage aller Teile in cm für draw.io: { st, cells } (Struktogramm) bzw. { st, geo } (PAP). */
+export function strukturParts(state) {
+  const st = stState(state);
+  const ctx = context({});
+  if (st.view === 'pap') papDraw(st, ctx); else nsdDraw(st, ctx);
+  return { st, cells: ctx.cells, geo: ctx.geo };
 }
 
 export function strukturSvg(state) {

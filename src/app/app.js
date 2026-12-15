@@ -396,6 +396,24 @@ async function openExample() {
   await openSession(doc);
 }
 
+/**
+ * Broschüre zum Ausprobieren (examples/broschuere.zlm, gebaut mit tools/broschuere.mjs). Wer sie schon offen
+ * hatte, bekommt seinen Entwurf mit den eigenen Eingaben wieder.
+ */
+async function openBrochure() {
+  const busy = toast('Broschüre wird geladen …');
+  try {
+    const res = await fetch(new URL('../../examples/broschuere.zlm', import.meta.url));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const { id } = readZlm(bytes).manifest;
+    const draft = (await listDrafts()).find((d) => d.id === id);
+    await openBytes(draft ? draft.bytes : bytes, { fileName: 'Interaktives Lernen mit LearningModules.zlm' });
+  } catch (err) {
+    toast(`⚠️ Die Broschüre ließ sich nicht laden: ${err.message}`, true);
+  } finally { busy.remove(); }
+}
+
 /** Leeres Dokument, gleich im Text. */
 function newDocument() {
   const doc = createZlm({ title: 'Neues Dokument' });
@@ -435,6 +453,7 @@ $('#btnOpen').addEventListener('click', async () => {
   // Den Ort zum Speichern merken – nur bei einer .zlm, nie bei .odt oder .pdf.
   if (f) await openBytes(f.bytes, { fileName: f.name, handle: sniff(f.bytes) === 'zlm' ? f.handle : null });
 });
+$('#btnBrochure').addEventListener('click', () => openBrochure());
 $('#btnExample').addEventListener('click', () => openExample());
 $('#btnKaro').addEventListener('click', () => newKaroSheet());
 $('#btnNew').addEventListener('click', () => newDocument());
@@ -450,6 +469,8 @@ document.addEventListener('drop', async (e) => {
 });
 
 showStart();
+// Link von außen: …/lm-editor/?beispiel=broschuere
+if (new URLSearchParams(location.search).get('beispiel') === 'broschuere') void openBrochure();
 
 // ---------- Installieren ----------
 //

@@ -720,3 +720,72 @@ export function strukturMermaid(state) {
   if (ends.length) node('end', 'Ende', ends);
   return `${out.join('\n')}\n`;
 }
+
+// ==================== Datei für den eigenständigen Struktogramm-Editor ====================
+
+const SE_TYPE = { cmd: 'command', io: 'command', if: 'if_else', case: 'case', while: 'while_loop', for: 'for_loop', repeat: 'repeat_loop', sub: 'subprogram', exit: 'exit', slot: 'command' };
+const SE_LOOPS = ['for_loop', 'while_loop', 'repeat_loop'];
+
+/**
+ * Stand als Objekt für die .json-Datei des Struktogramm-Editors: { programName, nodes, edges, subprograms }.
+ * Kanten und Hilfsknoten wie in dessen TreeState.toGraphFormat(). Verzweigungen heißen dort immer Ja/Nein,
+ * eine Fallauswahl braucht mindestens zwei Fälle; Ein-/Ausgaben werden Anweisungen, Lücken „…“.
+ */
+export function strukturEditorJson(state) {
+  const st = stState(state);
+  const nodes = [{ id: 'start_node_id', type: 'start', text: 'Start' }, { id: 'end_node_id', type: 'end', text: 'End' }];
+  const edges = [];
+  const subs = new Map(); // Text → Schlüssel: gleiches Unterprogramm nur einmal
+  let k = 0;
+  const flat = (list) => list.flatMap((n) => (n.type === 'slot' && n.children.length ? flat(n.children) : [n]));
+  const join = (id) => nodes.push({ id, type: 'join', text: ' ' });
+  const seq = (list, from, to, back = false) => {
+    let prev = from;
+    let loop = false;
+    const edge = (target, label) => edges.push({ from: prev, to: target, ...(label ? { label: 'Exit' } : {}) });
+    for (const n of flat(list)) {
+      const r = one(n);
+      edge(r.id, loop);
+      prev = r.end;
+      loop = r.loop;
+    }
+    edge(to, loop && !back);
+  };
+  const one = (n) => {
+    const id = `lm${++k}`;
+    const type = SE_TYPE[n.type];
+    const text = str(n.text).trim() || '…';
+    const node = { id, type, text };
+    if (type === 'subprogram') { if (!subs.has(text)) subs.set(text, id); node.subRef = subs.get(text); }
+    nodes.push(node);
+    if (SE_LOOPS.includes(type)) {
+      join(`${id}_body_dummy`);
+      edges.push({ from: id, to: `${id}_body_dummy` });
+      seq(n.children, `${id}_body_dummy`, id, true);
+      return { id, end: id, loop: true };
+    }
+    if (!n.branches) return { id, end: id, loop: false };
+    const end = `${id}_merge`;
+    join(end);
+    let list;
+    if (type === 'if_else') {
+      // Steht „nein“ links, den Ja-Zweig trotzdem als Ja schreiben
+      const [a, b] = n.branches;
+      const no = (x) => /^(nein|no|false|falsch|n)$/i.test(x.label.trim());
+      const [y, f] = no(a) && !no(b) ? [b, a] : [a, b];
+      list = [[`${id}_true_dummy`, 'Ja', y], [`${id}_false_dummy`, 'Nein', f]];
+    } else {
+      const all = n.branches.length > 1 ? n.branches : [...n.branches, { label: 'sonst', children: [] }];
+      list = all.map((b, i) => [`${id}_case_${i}`, b.label, b]);
+    }
+    for (const [dummy, label, b] of list) {
+      join(dummy);
+      edges.push({ from: id, to: dummy, label });
+      seq(b.children, dummy, end);
+    }
+    return { id, end, loop: false };
+  };
+  seq(st.tree, 'start_node_id', 'end_node_id');
+  const empty = () => ({ nodes: [{ id: 'start_node_id', type: 'start', text: 'Start' }, { id: 'end_node_id', type: 'end', text: 'End' }], edges: [{ from: 'start_node_id', to: 'end_node_id' }] });
+  return { programName: st.title, nodes, edges, subprograms: Object.fromEntries([...subs.values()].map((id) => [id, empty()])) };
+}

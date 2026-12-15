@@ -6,8 +6,9 @@
 
 import { h, field, svgPoint } from './labs.js';
 import { fullView } from './full.js';
+import { labSvg } from './lab-core.js';
 import { showContextMenu } from '../util/dom.js';
-import { ST_TYPES, stState, stNormalize, stFind, stNew, stInsert, stRemove, stMove, stClone, stWalk, strukturLayout, strukturSvg, strukturMermaid } from './struktur-core.js';
+import { ST_TYPES, stState, stNormalize, stFind, stNew, stInsert, stRemove, stMove, stClone, stWalk, strukturLayout, strukturSvg, strukturMermaid, strukturEditorJson } from './struktur-core.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
 /** Kleine Zeichen für die Palette (24 × 16). */
@@ -215,7 +216,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       btn('↶', 'Rückgängig (Strg+Z)', () => { closeText(true); step(undo, redo); }, { disabled: !undo.length }),
       btn('↷', 'Wiederholen (Strg+Y)', () => step(redo, undo), { disabled: !redo.length }),
       fullBtn,
-      exam ? null : btn('⋯', 'Weitere Befehle, z. B. Mermaid-Code kopieren (auch mit Rechtsklick ins Diagramm)', (box) => menu(box.left, box.bottom + 4))].filter(Boolean));
+      exam ? null : btn('⋯', 'Weitere Befehle, z. B. als SVG speichern, Mermaid-Code kopieren (auch mit Rechtsklick ins Diagramm)', (box) => menu(box.left, box.bottom + 4))].filter(Boolean));
 
     let hasSlot = free;
     if (!free) stWalk(tree(), (n) => { if (n.type === 'slot') hasSlot = true; });
@@ -294,14 +295,19 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   async function copyMermaid() {
     try { await navigator.clipboard.writeText(mermaid()); say('Mermaid-Code kopiert.'); } catch (_) { saveMermaid(); say('Kopieren geht hier nicht – der Code wurde als Datei gespeichert.'); }
   }
-  function saveMermaid() {
-    const url = URL.createObjectURL(new Blob([mermaid()], { type: 'text/plain;charset=utf-8' }));
-    const a = h('a', { href: url, download: `${(st.title || 'Programmablaufplan').replace(/[\\/:*?"<>|]+/g, '_')}.mmd` });
+  /** Als Datei speichern; Name aus dem Programmnamen. */
+  function download(text, ext, type) {
+    const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+    const name = st.title.replace(/[\\/:*?"<>|]+/g, '_').trim() || (st.view === 'pap' ? 'Programmablaufplan' : 'Struktogramm');
+    const a = h('a', { href: url, download: `${name}.${ext}` });
     el.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
+  const saveMermaid = () => download(mermaid(), 'mmd', 'text/plain');
+  const saveSvg = () => download(labSvg({ lab: 'struktogramm', preset: { title: st.title, view: st.view, tree: tree() } }), 'svg', 'image/svg+xml');
+  const saveEditor = () => download(JSON.stringify(strukturEditorJson({ title: st.title, tree: tree() }), null, 2), 'json', 'application/json');
   function menu(x, y) {
     const n = sel.includes(':') ? null : selNode();
     showContextMenu(x, y, [
@@ -310,6 +316,9 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
         ...(canText(n) ? [{ label: '✎ Text ändern', onClick: () => openText(n.id) }] : []),
         ...(canMove(n) ? [{ label: 'Verschieben', onClick: () => arm({ move: n.id }) }, { label: 'Verdoppeln', onClick: () => arm({ copy: clone(n) }) }, { label: 'Löschen', danger: true, onClick: del }] : []),
         '-'] : []),
+      { label: `${st.view === 'pap' ? 'PAP' : 'Struktogramm'} als SVG speichern`, onClick: saveSvg },
+      { label: 'Für den Struktogramm-Editor speichern (.json)', onClick: saveEditor },
+      '-',
       { label: 'Mermaid-Code kopieren', onClick: copyMermaid },
       { label: 'Mermaid-Code speichern (.mmd)', onClick: saveMermaid },
     ]);

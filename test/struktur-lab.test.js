@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ST_TYPES, stNormalize, stFind, stMove, stInsert, stNew, stClone, stUntil, strukturLayout, strukturMermaid } from '../src/labs/struktur-core.js';
+import { ST_TYPES, stNormalize, stFind, stMove, stInsert, stNew, stClone, stUntil, strukturLayout, strukturMermaid, strukturEditorJson } from '../src/labs/struktur-core.js';
 import { labMerge, labSvg, labValidate, labPasted } from '../src/labs/lab-core.js';
 import { scoreRun } from '../src/doc/doc-quiz.js';
 
@@ -101,4 +101,21 @@ test('Mermaid-Code: Formen, Schleifen, Aussprung hinter die Schleife, Sonderzeic
   assert.match(r, /n3 -->\|"ja"\| n4/);
   assert.match(r, /bis x = #34;q#34;/);
   assert.equal(strukturMermaid({}), 'flowchart TD\n  n1(["Start"])\n  n2(["Ende"])\n  n1 --> n2\n');
+});
+
+test('Datei für den Struktogramm-Editor: Knoten, Kanten, Ja/Nein, Unterprogramme', () => {
+  const d = strukturEditorJson({ title: 'P', tree: [
+    { type: 'if', text: 'a?', branches: [{ label: 'nein', children: [{ type: 'cmd', text: 'N' }] }, { label: 'ja', children: [{ type: 'io', text: 'J' }] }] },
+    { type: 'for', text: 'i', children: [] }, { type: 'sub', text: 'f()' }, { type: 'sub', text: 'f()' },
+    { type: 'case', text: 'x', branches: [{ label: '1', children: [] }] }] });
+  assert.equal(d.programName, 'P');
+  const ids = new Set(d.nodes.map((n) => n.id));
+  assert.equal(ids.size, d.nodes.length);
+  assert.ok(d.edges.every((e) => ids.has(e.from) && ids.has(e.to)));
+  const yes = d.edges.find((e) => e.label === 'Ja').to;
+  assert.equal(d.nodes.find((n) => n.id === d.edges.find((e) => e.from === yes).to).text, 'J');
+  assert.equal(d.edges.filter((e) => e.label === 'Exit').length, 1);
+  assert.equal(new Set(d.nodes.filter((n) => n.type === 'subprogram').map((n) => n.subRef)).size, 1);
+  assert.equal(Object.keys(d.subprograms).length, 1);
+  assert.equal(d.nodes.filter((n) => /_case_/.test(n.id)).length, 2);
 });

@@ -363,7 +363,7 @@ function nsdWidth(n, full) {
   return Math.max(full ? 2.4 : 1.8, own + 2 * PAD + (n.type === 'sub' ? 0.8 : n.type === 'exit' ? 0.6 : 0));
 }
 
-function nsdSeq(list, c, b, w, ctx) {
+function nsdSeq(list, c, b, w, ctx, none = '∅') {
   const items = list.map((n) => ({ n, l: nsdNode(n, w, ctx) }));
   const ins = ctx.allowed(c, b);
   const h0 = sum(items.map((i) => i.l.h)) + (ins ? INS_H * (items.length + 1) : 0);
@@ -378,7 +378,7 @@ function nsdSeq(list, c, b, w, ctx) {
       items.forEach(({ n, l }, i) => { out += l.draw(x, at, l.h); ctx.box(n.id, x, at, w, l.h, l.text?.(x, at)); at += l.h; mark(i + 1); });
       // Kürzerer Zweig: Rest bis unten als leeres Feld
       if (y + h - at > 0.01) ctx.rec({ x, y: at, w, h: y + h - at });
-      if (y + h - at > 0.01) out += rect(x, at, w, y + h - at) + (empty && !ins ? txt(x + w / 2, y + h / 2 + 0.13, '∅', { fill: '#888' }) : '');
+      if (y + h - at > 0.01) out += rect(x, at, w, y + h - at) + (empty && !ins ? txt(x + w / 2, y + h / 2 + 0.13, none, { fill: '#888' }) : '');
       return out;
     },
   };
@@ -484,7 +484,7 @@ function nsdDraw(st, ctx, c = '') {
   const want = Math.max(6, textW(st.title) * 1.2 + 0.5, ...st.tree.map((n) => nsdWidth(n, true)));
   const least = Math.max(0, ...st.tree.map((n) => nsdWidth(n, false)));
   const w = Math.max(Math.min(PAGE_W - 0.2, want), least);
-  const seq = nsdSeq(st.tree, c, -1, w, ctx);
+  const seq = nsdSeq(st.tree, c, -1, w, ctx, ctx.edit ? 'Noch leer' : '∅');
   const top = st.title ? 0.75 : 0.1;
   const h = Math.max(seq.h, st.tree.length ? 0 : 1.4);
   return { w: w + 0.2, h: top + h + 0.1, draw: (ox, oy) => `${seq.draw(ox + 0.1, oy + top, h)}<rect x="${r3(ox + 0.1)}" y="${r3(oy + top)}" width="${r3(w)}" height="${r3(h)}" fill="none" stroke="${INK}" stroke-width="0.06"/>` };
@@ -730,7 +730,6 @@ function compose(st, ctx, opts) {
       body += txt(x + 0.15 + arrow, y + 0.48, p.title, { anchor: 'start', bold: true, size: 0.42 });
     }
     if (arrow) ctx.toggle(p.id, x + 0.3, y + 0.34, x, y, d.w, 0.7, true);
-    if (!p.tree.length && !opts.canInsert && ctx.edit && !closed && st.view === 'nsd') body += txt(x + (d.w - arrow) / 2, y + d.h / 2 + 0.45, 'Noch leer', { fill: '#888' });
     x += d.w;
     W = Math.max(W, x);
     H = Math.max(H, y + d.h);

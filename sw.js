@@ -104,7 +104,7 @@ const CORE = [
   // Alles Übrige der App, damit sie schon nach dem ersten Besuch ohne Netz startet.
   'icons/apple-touch-icon.png',
   'icons/favicon-32.png',
-  'src/doc/block-ops.js',
+  'src/doc/block-ops.js', 'src/doc/block-space.js',
   'src/doc/include.js',
   'src/doc/latex.js',
   'src/doc/page-breaks.js',

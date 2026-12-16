@@ -419,13 +419,14 @@ export function mountLabs(root, { moduleId = '', mode = 'student', exam = false 
       .then((api) => {
         if (!api) return;
         if (!saved && !teacher) initHash = work(api.getState());
+        if (saved) el._lmSpace?.personal(); // Höhe mit eigenem Stand gilt nur auf diesem Gerät
         el._lab = {
           getState: () => api.getState(),
           // Bewertbare Antwort (SQL-Labor mit Musterlösung) für Durchlauf und Klassenarbeit – sonst null.
           answer: () => api.answer?.(block.id || el.closest('[data-bid]')?.dataset.bid || key) ?? null,
           // Stift-Editor: Die Anlage gilt so, wie sie im Dokument steht (dort wird sie nur bedient) – auch wenn ein
           // gespeicherter Stand sie verschoben hatte.
-          setState: (s) => { api.setState(labMergeHere(el, block, s)); persist(s); },
+          setState: (s) => { el._lmSpace?.personal(); api.setState(labMergeHere(el, block, s)); persist(s); },
           setPreset: (next) => {
             block = next || block;
             api.setState(labMerge(block.lab, block.preset, null));

@@ -1,3 +1,4 @@
+import { reserveBlockSpace } from '../doc/block-space.js';
 import { videoSourceOf } from './video.js';
 import { normalizeBranching } from './branching.js';
 import { dtwAlternatives, dtwMatches, dndExpectedMappings, dndIsPairs, dndIsTable, dndTableGrid } from './answer-eval.js';
@@ -1935,6 +1936,7 @@ export class H5pRenderer {
       case 'htmlAppUnit':
       case 'htmlAppTask':
       case 'htmlAppInfo': {
+        div.dataset.htmlApp = '1';
         if (this.host.htmlApp) this.host.htmlApp({ el: div, moduleId: options.moduleId, title: options.title, content, options });
         else div.textContent = 'HTML-Apps laufen nur in LearningModules.';
         break;
@@ -1945,6 +1947,8 @@ export class H5pRenderer {
         // blockIds: Hüllen mit der ID jedes Bausteins (für die Stift-Ebene) – auch in der
         // Ansicht, wenn es den Stift-Editor gibt: Dort erscheint die Beschriftung (ink-view.js).
         div.innerHTML = renderDocSpecHtml(spec, { blockIds: !!(options.blockIds || options.inkEdit) });
+        // Platz für alles, was nachlädt (Darstellungen, Labore, Quizze) – sonst springt das Blatt danach.
+        reserveBlockSpace(div, { moduleId: options.moduleId, host: this.host });
         // Eingebettete Quizze: im Durchlauf liefert options.embedModule das Modul
         // (views/quiz.js). Jedes läuft in einem eigenen <form> – so stören sich
         // gleichnamige Optionsfelder zweier Quizze nicht.

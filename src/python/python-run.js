@@ -298,6 +298,9 @@ function mountBlock(pre, ns, storeKey) {
     <pre class="py-out" hidden></pre>`;
   const code = box.querySelector('.py-code');
   code.value = startCode;
+  const space = pre._lmSpace; // freigehaltener Platz (doc/block-space.js)
+  if (startCode !== original) space?.personal();
+  pre.style.minHeight = '';
   const style = pre.getAttribute('style');
   if (style) code.setAttribute('style', style);
   const out = box.querySelector('.py-out');
@@ -306,13 +309,14 @@ function mountBlock(pre, ns, storeKey) {
   const btnStop = box.querySelector('.py-stop');
   const btnRestore = box.querySelector('.py-restore');
   pre.replaceWith(box);
+  space?.moveTo(box);
 
   const fit = () => {
     if (box.classList.contains('py-full')) return; // groß: die Fläche bestimmt die Höhe (CSS)
     code.style.height = 'auto';
     code.style.height = `${code.scrollHeight + 2}px`;
   };
-  requestAnimationFrame(fit);
+  requestAnimationFrame(() => { fit(); space?.ready(); });
   const block = outputView({ out, status, btnRun, btnStop });
   const btnCopy = box.querySelector('.py-copy');
   const btnSheet = box.querySelector('.py-to-sheet');
@@ -551,7 +555,10 @@ function mountResultBlock(pre, ns, storeKey) {
   const btnStop = $('.py-stop');
   const btnRestore = $('.py-restore');
   const btnResetValues = $('.py-reset-values');
+  const space = pre._lmSpace; // freigehaltener Platz (doc/block-space.js)
+  if (startCode !== original) space?.personal();
   pre.replaceWith(box);
+  space?.moveTo(box);
   const btnCopy = $('.py-copy');
   const btnSheet = $('.py-to-sheet');
   watchFigure(out, btnCopy, btnSheet);
@@ -594,6 +601,7 @@ function mountResultBlock(pre, ns, storeKey) {
       base.done(ok);
       if (out.querySelector('.py-offline')) out.classList.remove('py-failed');
       busy = false;
+      if (ok) space?.ready(); else space?.failed();
       if (ok) {
         // Bedienelemente, die der Code nicht mehr anlegt, verschwinden.
         for (const [name, el] of elements) if (!seen.has(name)) { el.remove(); elements.delete(name); delete values[name]; }

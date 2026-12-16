@@ -35,6 +35,8 @@ jobs:
       - run: mkdir site && cp -r index.html manifest.webmanifest sw.js icons src examples LICENSE site/
       # Python für die Python-Blöcke (Pyodide, numpy, matplotlib) – von hier statt von einem fremden Dienst.
       - run: node tools/fetch-pyodide.mjs site/vendor/pyodide
+      # draw.io zum Zeichnen im Blatt
+      - run: node tools/fetch-drawio.mjs site/vendor/drawio
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

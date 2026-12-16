@@ -177,6 +177,8 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
   // Auskünfte des Servers nie aus dem Cache: ohne Netz soll die Frage danach scheitern.
   if (url.pathname.startsWith('/api/')) return;
+  // draw.io neben dem Editor hat seinen eigenen Service Worker (app/drawio-offline.js).
+  if (url.pathname.includes('/vendor/drawio/')) return;
   // Python (vendor/pyodide/, gut 25 MB): Dateien mit fester Version – einmal geholt, dann aus dem Cache
   // (auch online, das spart jedes Mal den Abgleich). Geholt wird erst beim ersten Python-Block.
   if (url.pathname.includes('/vendor/pyodide/')) {

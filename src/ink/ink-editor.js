@@ -2167,6 +2167,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     }
     // Eigene Ebene (Schüler, Lehrerlösung): das Diagramm kommt als Bild ins Blatt und bleibt bearbeitbar.
     if (ownBlocks()) {
+      entries.push({ label: '∑ Formel', onClick: () => { void insertFormula(after); } });
       entries.push({ label: '◇ Struktogramm / PAP', onClick: () => { void insertOwnDrawing(after, 'struktogramm'); } });
       if (window.lmDrawio?.url) entries.push({ label: '📐 Grafik zeichnen (draw.io)', onClick: () => { void insertOwnDrawing(after, 'drawio'); } });
     }
@@ -2268,7 +2269,9 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   async function insertFormula(after) {
     const { openBlockDialog } = await import('../editor/block-dialog.js');
     const block = await new Promise((resolve) => openBlockDialog({ type: 'formula', latex: '' }, { apply: resolve, remove: () => resolve(null), cancel: () => resolve(null) }));
-    if (block && String(block.latex || '').trim()) await blocksIn(after, [block]);
+    if (!block || !String(block.latex || '').trim()) return;
+    if (paper.insertBlock) await blocksIn(after, [block]);
+    else addOwnBlock(after, [block]);
   }
   /**
    * Zeichnung der eigenen Ebene neu anlegen oder (mit `data`) wieder öffnen. Liefert den Bildbaustein: ein PNG wie

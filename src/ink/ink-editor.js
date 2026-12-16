@@ -360,6 +360,8 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
   const tool = (name, ico, label) => `<button type="button" class="ink-btn" data-tool="${name}" title="${label}" aria-label="${label}">${icon(ico)}</button>`;
   const btn = (cls, ico, label, extra = '') => `<button type="button" class="ink-btn ${cls}" title="${label}" aria-label="${label}"${extra}>${icon(ico)}</button>`;
   // Oben die Werkzeuge (wie in GoodNotes), darunter schwebend die Einstellungen des gewählten Werkzeugs.
+  // Kopfzeile der Vorlage: als fertiges Bild (paper.headStrip, aus der .zlm) oder als PDF vom Renderer.
+  const hasHead = !!(paper?.headStrip || paper?.headerPdf);
   overlay.innerHTML = `
     <div class="ink-toolbar" role="toolbar">
       ${btn('ink-close', 'close', store ? 'Schließen' : 'Schließen – die Beschriftung bleibt auf diesem Gerät gespeichert')}
@@ -397,7 +399,7 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
           <option value="file">🖼 Bild oder PDF …</option>
         </select>
         ${btn('ink-add-page', 'page', 'Seite anfügen')}
-        ${paper?.headerPdf ? btn('ink-head', 'head', 'Kopfzeile der Vorlage zeigen (Logo, Titel – wie im Druck)') : ''}
+        ${hasHead ? btn('ink-head', 'head', 'Kopfzeile der Vorlage zeigen (Logo, Titel – wie im Druck)') : ''}
         ${paper && !noExport ? btn('ink-print', 'print', 'Drucken oder als PDF speichern – Arbeitsblatt oder Lösungsblatt, mit oder ohne Beschriftung') : ''}
         ${paper?.share && paper?.printPdf && !noExport ? btn('ink-share', 'share', escapeAttrInk(paper.share.title || 'Als PDF teilen')) : ''}
       </span>
@@ -1670,8 +1672,9 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       sheet.addEventListener('input', changed);
       sheet.addEventListener('change', changed);
     }
-    if (headOn && paper.headerPdf) {
-      try { placeHead(sheet, await headStrip()); } catch (err) { status(`Kopfzeile: ${err.message}`); }
+    let headError = '';
+    if (headOn && hasHead) {
+      try { placeHead(sheet, await headStrip()); } catch (err) { headError = `⚠️ Kopfzeile der Vorlage fehlt: ${err.message}`; }
     }
     // Bereich im anderen Format: ragt rechts über das Blatt hinaus, die Zeichenfläche wächst mit.
     el.classList.toggle('ink-has-turned', prepareTurned(sheet, { landscape: !!paper.landscape, page: paper.page }));
@@ -1721,7 +1724,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         if (box.isConnected) box.src = strip.src;
       }
     }).catch(() => {});
-    status('');
+    status(headError); // stehen lassen – sonst fehlte die Kopfzeile ohne ein Wort
     paintToolbar();
   }
 
@@ -2399,6 +2402,9 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       if (r.bottom > bottom) bottom = r.bottom;
     }
     if (!(right > left)) return null;
+    // Kopfzeile der Vorlage gehört zum Blatt: sonst rollt das Einpassen beim Öffnen an ihr vorbei.
+    const head = paperView.el.querySelector('.ink-template-head')?.getBoundingClientRect();
+    if (head?.height && head.top < top) top = head.top;
     const unit = base.width / page.w; // Bildschirmpixel je Seiteneinheit
     const pad = 6;
     return {
@@ -4944,7 +4950,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   /** Streifen der Kopfzeile: { src, cm } – Höhe in cm ab der Blattkante. */
   async function headStrip() {
     if (headCache) return headCache;
-    headCache = await headStripFromPdf(await paper.headerPdf());
+    headCache = paper.headStrip ? await paper.headStrip() : await headStripFromPdf(await paper.headerPdf());
     return headCache;
   }
 

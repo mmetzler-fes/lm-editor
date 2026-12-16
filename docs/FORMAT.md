@@ -39,6 +39,9 @@ sie als `worksheet`.
 und das Programm zeigt dafür keine Lampe. Quizze prüfen selbst und haben ihre Antworten weiter in der Datei.
 `source` (optional): Adresse des Dokuments in LearningModules. Was nur online läuft (eine HTML-App ohne
 Datei, Python ohne Netz beim ersten Mal), zeigt einen Hinweis mit diesem Link statt Quelltext.
+`templateHead` (optional): Kopfzeile der Druckvorlage als Bild über die ganze Blattbreite,
+`{ "src": "media/vorlage-kopfzeile.png", "cm": 3.1 }` (`cm`: Höhe ab der Blattkante). Nur zur Ansicht, Stand beim
+Herunterladen aus LearningModules.
 `id`: erkennt das Dokument wieder (z. B. seinen Entwurf im Browser); fehlt
 sie, vergibt das Programm beim Öffnen eine.
 

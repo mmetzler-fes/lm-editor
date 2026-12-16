@@ -195,3 +195,15 @@ test('Bilder in Laboren (Vorlage, Musterlösung) und Tabellenzellen: aus media/ 
   assert.ok(job.files[job.spec.content[0].file]);
   assert.equal(job.spec.content[1].type, 'solution');
 });
+
+test('Kopfzeile der Vorlage: in die Datei, zurück und auch in der Schülerfassung', async () => {
+  const { setTemplateHead, templateHeadOf } = await import('../src/zlm/zlm.js');
+  const src = 'data:image/png;base64,AQIDBA==';
+  const doc = createZlm({ title: 'KA', now });
+  assert.equal(templateHeadOf(doc), null);
+  setTemplateHead(doc, { src, cm: 3.12345 });
+  assert.deepEqual(templateHeadOf(readZlm(writeZlm(doc, { now }))), { src, cm: 3.123 });
+  assert.deepEqual(templateHeadOf(readZlm(writeZlm(studentVersionOf(doc), { now }))), { src, cm: 3.123 });
+  doc.manifest.templateHead.cm = 'x';
+  assert.equal(templateHeadOf(doc), null);
+});

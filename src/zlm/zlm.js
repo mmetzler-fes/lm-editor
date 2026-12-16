@@ -107,7 +107,8 @@ export function studentVersionOf(doc) {
   const modules = Object.fromEntries(Object.entries(doc.modules || {}).filter(([id]) => quizIds.has(id)));
   const used = JSON.stringify([spec, modules]);
   const mentioned = (name) => new RegExp(`media/${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`).test(used);
-  const media = Object.fromEntries(Object.entries(doc.media || {}).filter(([name]) => mentioned(name)));
+  const head = doc.manifest?.templateHead?.src; // Kopfzeile der Vorlage: bleibt auch in der Schülerfassung
+  const media = Object.fromEntries(Object.entries(doc.media || {}).filter(([name]) => mentioned(name) || head === `media/${name}`));
   const { preview: _preview, ...rest } = doc;
   return {
     ...rest,
@@ -230,6 +231,27 @@ export function specForView(doc) {
 }
 
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg' };
+
+/**
+ * Kopfzeile der Druckvorlage (Logo, Titel, Punkte) als Bild über die ganze Blattbreite, so wie LearningModules
+ * sie beim Herunterladen mitgibt: { src: data:…, cm } – cm ist die Höhe ab der Blattkante. Ohne: null.
+ */
+export function templateHeadOf(doc) {
+  const head = doc?.manifest?.templateHead;
+  const name = typeof head?.src === 'string' && head.src.startsWith('media/') ? head.src.slice(6) : '';
+  const cm = Number(head?.cm);
+  if (!doc?.media?.[name] || !/\.png$/i.test(name) || !(cm > 0 && cm < 20)) return null;
+  return { src: dataUrl(doc.media[name], name), cm };
+}
+
+/** Kopfzeile ({ src: data:image/png…, cm }) in die Datei legen. */
+export function setTemplateHead(doc, { src, cm }) {
+  const m = /^data:image\/png;base64,(.+)$/.exec(String(src));
+  if (!m) throw new ZlmError('Die Kopfzeile ist kein PNG.');
+  doc.media['vorlage-kopfzeile.png'] = Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0));
+  doc.manifest.templateHead = { src: 'media/vorlage-kopfzeile.png', cm: Math.round(cm * 1000) / 1000 };
+  return doc;
+}
 
 /**
  * Gegenstück zu specForView nach dem Bearbeiten: data:-Bilder wieder nach media/. Was es dort schon gibt,

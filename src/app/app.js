@@ -9,7 +9,7 @@
 // PDF mit Vorlage drucken und Word/PowerPoint übernehmen (LibreOffice).
 
 import { captureForms, restoreForms } from '../ink/form-state.js';
-import { studentVersionOf, createZlm, readZlm, writeZlm, editorStateOf, layerOf, specForView, specFromView, ZlmError } from '../zlm/zlm.js';
+import { studentVersionOf, createZlm, readZlm, writeZlm, editorStateOf, layerOf, specForView, specFromView, templateHeadOf, ZlmError } from '../zlm/zlm.js';
 import { findBlock, insertBlocks, removeBlocks, moveBlocks, replaceBlock } from '../doc/block-ops.js';
 import { stampBlockIds } from '../doc/ids.js';
 import '../doc/latex.js'; // LaTeX-Formeln
@@ -296,6 +296,11 @@ function offlineHost(doc) {
   };
 }
 
+const headSetting = {
+  get: () => { try { return localStorage.getItem('lm_ink_head') !== '0'; } catch (_) { return true; } },
+  set: (on) => { try { localStorage.setItem('lm_ink_head', on ? '1' : '0'); } catch (_) { /* gilt nur jetzt */ } },
+};
+
 async function openSession(doc, { fileName = null, handle = null } = {}) {
   // Feste IDs, damit die Striche auch nach Änderungen beim richtigen Baustein bleiben
   // (fehlende nach der Position, wie die Striche sie bisher kennen).
@@ -307,6 +312,7 @@ async function openSession(doc, { fileName = null, handle = null } = {}) {
   const renderer = new H5pRenderer({ host: offlineHost(doc) });
   // Mit Renderer zusätzlich „PDF mit Vorlage“ im Druckmenü.
   const withRenderer = await rendererAvailable();
+  const templateHead = templateHeadOf(doc);
   $('#start').hidden = true;
   await openInkEditor({
     title: doc.manifest.title,
@@ -320,6 +326,8 @@ async function openSession(doc, { fileName = null, handle = null } = {}) {
         el.appendChild(renderer.createTypePreview('document', { spec: specForView(doc), kind: doc.manifest.kind }, { blockIds: true, quizMode: true, embedModule }));
         if (solutions) el.querySelector('.docspec')?.classList.remove('ds-hide-solutions');
       },
+      // Kopfzeile der Druckvorlage, wenn LearningModules sie mitgegeben hat – ein/aus merkt sich dieses Gerät.
+      ...(templateHead ? { headStrip: async () => templateHead, head: headSetting } : {}),
       ...(withRenderer ? { printPdf: (data, opts) => printPdf(doc, data, opts) } : {}),
       // Eingaben in Quizzen und Laboren: mit der Ebene in der Datei (`forms`).
       capture: (el) => captureForms(el),

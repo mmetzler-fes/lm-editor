@@ -209,18 +209,23 @@ function dataUrl(bytes, name) {
   return `data:${MIME[name.split('.').pop().toLowerCase()] || 'application/octet-stream'};base64,${btoa(bin)}`;
 }
 
+/**
+ * Jedes Bild im Dokument (`src`, wo immer es steht: Bild, Bildgruppe, Tabellenzelle, Vorlage und Musterlösung
+ * der Zeichnung in einem Labor) – dieselben Stellen, die der Export von LearningModules nach media/ legt.
+ */
+function eachSrc(v, fn) {
+  if (Array.isArray(v)) { v.forEach((x) => eachSrc(x, fn)); return; }
+  if (!v || typeof v !== 'object') return;
+  if (typeof v.src === 'string') fn(v);
+  Object.values(v).forEach((x) => eachSrc(x, fn));
+}
+
 /** Spec zum Anzeigen: Bilder aus media/ als data:-Adresse (die Anzeige nimmt nur data: und https). */
 export function specForView(doc) {
   const spec = structuredClone(doc.spec);
-  const walk = (blocks) => (Array.isArray(blocks) ? blocks : []).forEach((b) => {
-    if (b && typeof b === 'object') {
-      const view = (it) => { if (typeof it?.src === 'string' && it.src.startsWith('media/') && doc.media[it.src.slice(6)]) it.src = dataUrl(doc.media[it.src.slice(6)], it.src); };
-      if (b.type === 'image') view(b);
-      if (b.type === 'group' && Array.isArray(b.items)) b.items.forEach(view);
-      walk(b.blocks);
-    }
+  eachSrc(spec.content, (it) => {
+    if (it.src.startsWith('media/') && doc.media[it.src.slice(6)]) it.src = dataUrl(doc.media[it.src.slice(6)], it.src);
   });
-  walk(spec.content);
   return spec;
 }
 
@@ -248,19 +253,11 @@ export function specFromView(doc, spec) {
     known.set(src, name);
     return name;
   };
-  const back = (it) => {
-    if (typeof it?.src !== 'string' || !it.src.startsWith('data:')) return;
+  eachSrc(out.content, (it) => {
+    if (!it.src.startsWith('data:')) return;
     const name = store(it.src);
     if (name) it.src = `media/${name}`;
-  };
-  const walk = (blocks) => (Array.isArray(blocks) ? blocks : []).forEach((b) => {
-    if (b && typeof b === 'object') {
-      if (b.type === 'image') back(b);
-      if (b.type === 'group' && Array.isArray(b.items)) b.items.forEach(back);
-      walk(b.blocks);
-    }
   });
-  walk(out.content);
   return out;
 }
 

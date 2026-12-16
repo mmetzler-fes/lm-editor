@@ -143,7 +143,13 @@ export function renderJob(spec, { title = '', media = {}, modules = {}, outputs 
       else if (block.type === 'table') out.push(tableCells(block));
       else if (block.type === 'image' && block.src !== undefined) out.push(imageBlock(block));
       else if (block.type === 'group') out.push(groupBlock(block));
-      else if (block.type === 'lab') {
+      else if (block.type === 'lab' && block.lab === 'zeichnung' && block.preset?.template?.src) {
+        // Zeichnung (draw.io): Vorlage als Bild, Musterlösung als Lösungskasten – wie der Server.
+        const cm = (p) => `${Math.min(TEXT_WIDTH_CM, ((Number(p?.w) || 600) / 96) * 2.54).toFixed(2)}cm`;
+        const { template, solution } = block.preset;
+        out.push({ ...imageBlock({ type: 'image', src: template.src, width: cm(template), alt: 'Zeichnung' }), ...(block.id ? { id: block.id } : {}) });
+        if (solution?.src) out.push({ type: 'solution', blocks: [imageBlock({ type: 'image', src: solution.src, width: cm(solution), alt: 'Musterlösung' })] });
+      } else if (block.type === 'lab') {
         // Labor: Bild der Vorgabe (lab-core.js), wie der Server es druckt.
         // Blatt quer: SPS-Kette und Anlage nebeneinander, und die Textbreite ist größer.
         const landscape = spec?.orientation === 'landscape';

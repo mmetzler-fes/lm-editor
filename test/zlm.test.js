@@ -172,3 +172,26 @@ test('Art module ohne genanntes Modul wird abgelehnt', () => {
   doc.manifest.module = 'fehlt12345';
   assert.throws(() => writeZlm(doc, { now }), /manifest.module/);
 });
+
+test('Bilder in Laboren (Vorlage, Musterlösung) und Tabellenzellen: aus media/ in die Ansicht und zurück, auch im Druck', async () => {
+  const { renderJob } = await import('../src/print/render-job.js');
+  const doc = createZlm({ title: 'ERM', now });
+  doc.media['v.svg'] = strToU8('<svg xmlns="http://www.w3.org/2000/svg"/>');
+  doc.media['z.png'] = new Uint8Array([1, 2]);
+  doc.spec.content = [
+    { id: 'l', type: 'lab', lab: 'zeichnung', preset: { template: { src: 'media/v.svg', w: 300, h: 200 }, solution: { src: 'media/v.svg', w: 300, h: 200 } } },
+    { id: 't', type: 'table', rows: [[{ text: 'a', images: [{ src: 'media/z.png' }] }, { blocks: [{ type: 'image', src: 'media/z.png' }] }]] },
+  ];
+  const view = specForView(doc);
+  assert.match(view.content[0].preset.template.src, /^data:image\/svg\+xml;base64,/);
+  assert.match(view.content[0].preset.solution.src, /^data:image\/svg\+xml;base64,/);
+  assert.match(view.content[1].rows[0][0].images[0].src, /^data:image\/png/);
+  assert.match(view.content[1].rows[0][1].blocks[0].src, /^data:image\/png/);
+  assert.deepEqual(specFromView(doc, view), doc.spec);
+  assert.equal(Object.keys(doc.media).length, 2);
+  const { job, warnings } = renderJob(doc.spec, { media: doc.media });
+  assert.deepEqual(warnings, []);
+  assert.equal(job.spec.content[0].type, 'image');
+  assert.ok(job.files[job.spec.content[0].file]);
+  assert.equal(job.spec.content[1].type, 'solution');
+});

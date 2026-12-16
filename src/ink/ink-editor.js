@@ -902,6 +902,9 @@ const LIVE_BLOCK = '.ds-quiz-live, .py-block, .lab-live';
 const LAB_HANDLE = '.lab-live > .lab-bar';
 // Ein Labor im Blatt: Schreibwerkzeuge (außer dem Leuchtstift) zeichnen dort nicht, sie bedienen es.
 const LAB_LIVE = '.lab-live';
+// Ein Quiz (auch eine HTML-App) ebenso: Jedes Werkzeug wirkt dort wie der Pfeil, sonst entstehen beim Ausfüllen Striche
+// aus Versehen. Ausnahmen: der Leuchtstift – und der Radierer, wo schon etwas darübersteht.
+const QUIZ_LIVE = '.ds-quiz-live';
 /** Fenster mit eigenem Zoom in Laboren: zwei Finger zoomen dort das Fenster, ein Finger scrollt es. */
 const OWN_ZOOM = '.lab-live .lab-zoom-viewport, .lab-live .plant-stage';
 // Was der Stift auf einem Quiz greift, statt zu scrollen.
@@ -926,6 +929,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         if (t.closest?.(INK_CONTROL)) return;
         if (state.tool === 'select' && t.closest?.(LIVE_BLOCK) && !(t.closest(LAB_HANDLE) && !t.closest('button, input, select, a'))) return;
         if (state.tool !== 'laser' && t.closest?.(LAB_LIVE)) return; // Labor: bedienen statt schreiben
+        if (state.tool !== 'laser' && t.closest?.(QUIZ_LIVE) && !(state.tool === 'eraser' && [...e.touches].some((x) => erasableUnder(t, x)))) return;
         e.preventDefault();
         return;
       }
@@ -944,7 +948,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   // Angehaltener Stift in einem Textfeld: Antippen setzt die Schreibmarke, getippt wird mit der Tastatur.
   const penFocus = (e) => {
     if (!held || e.pointerType !== 'pen' || state.editing || !isEditable(e.target)) return;
-    if (e.target.closest(LIVE_BLOCK) && state.tool === 'select') return;
+    if (e.target.closest(LIVE_BLOCK) && (state.tool === 'select' || (state.tool !== 'laser' && e.target.closest(QUIZ_LIVE)))) return;
     const field = e.target.closest('input, textarea, [contenteditable="true"]');
     field.focus({ preventScroll: true });
     if (!field.isContentEditable) return;
@@ -4331,10 +4335,15 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         if (fingerScrolls()) freeFingers.add(e.pointerId);
         return;
       }
-      // Der Pfeil bedient ein Quiz – außer auf einem Strich oder Textfeld darüber, die wählt er aus.
-      if (onQuiz && e.pointerType !== 'touch' && state.tool === 'select') {
+      // Der Pfeil bedient ein Quiz – außer auf einem Strich oder Textfeld darüber, die wählt er aus. Auf Quizzen wirken
+      // alle Werkzeuge so (QUIZ_LIVE); der Radierer und die Löschtaste des Stifts entfernen dort, was darübersteht.
+      const quizOnly = onQuiz && state.tool !== 'select' && state.tool !== 'laser' && !!e.target.closest(QUIZ_LIVE);
+      if (onQuiz && e.pointerType !== 'touch' && (state.tool === 'select' || quizOnly)) {
         const [qx, qy] = toPage(e);
-        if (!handleAt(p.i, qx, qy) && !itemAt(doc.pages[p.i].items, qx, qy, 6 / state.zoom)) {
+        const rubs = state.tool === 'eraser' || (e.pointerType === 'pen' && (e.button === 2 || e.button === 5 || (e.buttons & 34)));
+        const over = rubs ? doc.pages[p.i].items.some((it) => erasableAt(it, qx, qy))
+          : !quizOnly && (handleAt(p.i, qx, qy) || itemAt(doc.pages[p.i].items, qx, qy, 6 / state.zoom));
+        if (!over) {
           clearSelection();
           // Stift auf dem Quiz: Antippen bedient es; Ziehen scrollt – außer er greift ein Feld,
           // einen Knopf oder etwas Ziehbares (das Quiz verhindert dann das Standardverhalten).
@@ -5095,11 +5104,23 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   }
 
   /** Striche unter dem Radierer löschen – ein Wisch ist ein Schritt fürs Rückgängigmachen. */
+  /** Trifft der Radierer an dieser Stelle das Element? (Auf dem Bildschirm gleich groß, egal wie weit hineingezoomt ist.) */
+  function erasableAt(it, x, y) {
+    const radius = ERASER / Math.max(0.6, state.zoom);
+    return (it.type === 'stroke' && hitsStroke(it, x, y, radius)) || (it.type === 'shape' && !!itemAt([it], x, y, radius));
+  }
+  /** Dasselbe für eine Berührung auf dem Blatt (holdStylus). */
+  function erasableUnder(target, touch) {
+    const p = pages.find((x) => x.el.contains(target));
+    if (!p) return false;
+    const r = p.svg.getBoundingClientRect();
+    const x = ((touch.clientX - r.left) / r.width) * p.w;
+    const y = ((touch.clientY - r.top) / r.height) * p.h;
+    return (doc.pages[p.i]?.items || []).some((it) => erasableAt(it, x, y));
+  }
   function erase(page, x, y, g) {
     const list = doc.pages[page]?.items || [];
-    // Auf dem Bildschirm gleich groß, egal wie weit hineingezoomt ist.
-    const radius = ERASER / Math.max(0.6, state.zoom);
-    const keep = list.filter((it) => !((it.type === 'stroke' && hitsStroke(it, x, y, radius)) || (it.type === 'shape' && itemAt([it], x, y, radius))));
+    const keep = list.filter((it) => !erasableAt(it, x, y));
     if (keep.length === list.length) return;
     if (!g.removed) snapshot();
     g.removed = true;

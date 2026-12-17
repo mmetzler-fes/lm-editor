@@ -129,6 +129,7 @@ const RULER_MAX = 32 * CM;
 let clipboard = null;         // { items, pasted }
 // Mit ihnen arbeitet der Finger wie ein Stift, wenn „Finger schreibt“ an ist. Sonst scrollt er das Blatt –
 // außer er greift eine Auswahl – und lange Drücken öffnet das Menü.
+const SHEET_TOOLS = ['select', 'area', 'laser']; // ändern nichts – gehen auch im „Blatt“ über einer Lehrerlösung
 const LOCK_TOOLS = ['select', 'area', 'pen', 'marker', 'eraser', 'shape', 'laser', 'field'];
 const RICH_WIDTH = 300;       // Breite einer neuen Textfläche in Punkten
 const RICH_MIN_H = 20;       // kleinste Höhe einer aufgezogenen Textfläche (Punkte)
@@ -304,6 +305,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
  *   sendet beim Schließen sofort.
  * - `actions`: weitere Knöpfe in der Leiste – [{ label, title, onClick({ close }) }]; beginnt `label` mit einem Symbol, steht nur dieses da. Vorher wird gespeichert.
  * - `onClose`: nach dem Schließen (der Stand ist dann gespeichert).
+ * - `solutionLayer`: Beschriftung und Eingaben SIND die Lösung (🔑 Lehrerlösung): In der Fassung „Blatt“ sind sie
+ *   ausgeblendet und geschützt, geschrieben wird in „Lösung“. `solutionTitle`: Titel dazu, `onVariant(fassung)`: gewechselt.
  * - `laser`: Leuchtstift zum Zeigen am Beamer (Spur verblasst, wird nicht gespeichert) – Vorgabe: wie `solutions` (Lehrkräfte).
  */
 // Der offene Stift-Editor (es gibt immer höchstens einen) – zum Schließen von außen (Tabs der Arbeitsfläche).
@@ -315,7 +318,7 @@ export async function closeInkEditor() {
 /** Ist gerade ein Stift-Editor offen? */
 export const inkEditorOpen = () => !!currentClose;
 
-export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = null, solutions = false, variant = 'blatt', paper = null, store = null, actions = [], onClose = null, laser = solutions, side = null, noExport = false, fit = null, role = null }) {
+export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = null, solutions = false, variant = 'blatt', paper = null, store = null, actions = [], onClose = null, laser = solutions, side = null, noExport = false, fit = null, role = null, solutionLayer = false, solutionTitle = '', onVariant = null }) {
   const storeKey = `ink:${key}`;
   const saved = store ? await store.load() : await dbGet(storeKey);
   const doc = saved?.v === 1 ? saved : { v: 1, bg: paper ? 'paper' : loadPdf ? 'pdf' : 'karo', pages: [{ items: [] }] };
@@ -345,6 +348,8 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
     selection: null,          // { page, ids: Set }
     undo: [], redo: [],
   };
+  // Lehrerlösung, solange nur das Arbeitsblatt zu sehen ist: { layer, inserts, forms } – zur Seite gelegt (syncMask).
+  let masked = null;
   let paperView = null;       // { el, host, blocks: [{ bid, top, bottom, depth, el }], observer }
   const pdfs = {};            // variant → PDFDocumentProxy | Promise
   let pages = [];             // [{ w, h, el, svg, canvas, texts }]
@@ -499,6 +504,7 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
     void figureToSheet(e.target, e.detail.file);
   });
   async function figureToSheet(blockEl, file) {
+    if (masked) { notice(MASKED_HINT); return; }
     let image;
     try { image = await imageFromFile(file); } catch (err) { notice(`⚠️ ${err.message}`); return; }
     const page = pages.find((pg) => pg.el.contains(blockEl)) || pages[targetPage()];
@@ -569,7 +575,10 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
     // Die Lesestelle bleibt: derselbe Baustein (bzw. dieselbe Seite) steht danach wieder an derselben Stelle.
     onChange: async (on) => {
       const restore = scrollAnchor(pagesEl, { scroller, items: doc.bg === 'paper' && paper ? '[data-bid]' : '.ink-page' });
+      clearSelection();
+      $('.ink-notice').hidden = true;
       state.variant = on ? 'loesung' : 'blatt';
+      onVariant?.(state.variant);
       paintToolbar();
       await layout();
       restore();
@@ -634,7 +643,7 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
       // Stift merken (Werkzeug nur Pfeil, Stift, Marker – Radierer, Formen & Co. nicht).
       const prev = storedPen();
       const pen = JSON.stringify({ tool: ['pen', 'marker', 'select'].includes(state.tool) ? state.tool : prev.tool, color: state.color, marker: state.marker, widthIdx: state.widthIdx });
-      if (pen !== penSaved) { penSaved = pen; store1(PEN_KEY, pen); }
+      if (pen !== penSaved && !masked) { penSaved = pen; store1(PEN_KEY, pen); }
     }
     if (state.tool !== 'laser') laserDot(-1, null);
     // Ein begonnenes Vieleck endet, sobald ein anderes Werkzeug (oder eine andere Form) gewählt ist.
@@ -716,6 +725,8 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
     // bleibt nur, solange eine ältere Beschriftung auf anderen Seiten steht (sonst kämen sie nicht zurück).
     $('.ink-bg-select').hidden = !!paper && doc.bg === 'paper';
     solSwitch.set(state.variant === 'loesung');
+    overlay.classList.toggle('ink-masked', !!masked);
+    if (solutionTitle) $('.ink-title').textContent = state.variant === 'loesung' ? solutionTitle : title;
     if ($('.ink-solution')) $('.ink-solution').hidden = !(doc.bg === 'pdf' && loadPdf) && doc.bg !== 'paper';
     $('.ink-add-page').hidden = !['karo', 'linien', 'leer'].includes(doc.bg);
     if ($('.ink-print')) $('.ink-print').hidden = doc.bg !== 'paper';
@@ -725,10 +736,11 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
     fitSubLater?.();
   };
 
-  overlay.querySelector('.ink-tools').addEventListener('click', (e) => {
+  overlay.querySelector('.ink-tools').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-tool]');
     if (!b) return;
     clearArea();
+    if (masked && !SHEET_TOOLS.includes(b.dataset.tool) && !(await openForWriting())) return;
     state.tool = b.dataset.tool;
     if (!selecting()) clearSelection();
     paintToolbar();
@@ -1439,6 +1451,39 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   // Im Dokument zählt die Ebene je Baustein (mit den Karos) – so passt ein
   // Schritt zurück auch, wenn sich die Lage der Bausteine inzwischen geändert hat.
   // `page`/`items`: diese Seite mit anderen Strichen (Stand vor einer Geste).
+  // ---------- Lehrerlösung: im „Blatt“ ausgeblendet ----------
+  /** Beim Wechsel der Fassung die Lehrerlösung weglegen bzw. zurückholen (vor dem Aufbau des Blatts). */
+  function syncMask() {
+    const want = solutionLayer && doc.bg === 'paper' && state.variant === 'blatt';
+    if (want === !!masked) return;
+    if (want) {
+      masked = { layer, inserts, forms: doc.forms };
+      layer = { blocks: {} };
+      inserts = [];
+      doc.forms = null;
+      if (!SHEET_TOOLS.includes(state.tool)) state.tool = 'select';
+    } else {
+      ({ layer, inserts } = masked);
+      doc.forms = masked.forms;
+      masked = null;
+      if (state.tool === 'select') state.tool = storedPen().tool || state.tool; // gleich weiterschreiben
+    }
+    state.undo = []; state.redo = [];
+  }
+  const MASKED_HINT = 'Das ist nur das Arbeitsblatt. Schreiben kannst du in deiner Lösung: rechts oben auf „Lösung“ umschalten.';
+  /** Schreiben im „Blatt“: Gibt es noch keine Lösung, gleich umschalten – sonst nur hinweisen, nie von selbst aufdecken. */
+  async function openForWriting() {
+    const secret = Object.values(masked.layer?.blocks || {}).some((b) => Object.keys(b).some((k) => k !== 'at' && (k !== 'items' || b.items?.length)))
+      || masked.inserts.length || Object.keys(masked.forms || {}).length
+      || !!paperView?.el.querySelector('.ds-solution, .sql-solution, .ans-solution, .drw-solution');
+    if (secret) { notice(MASKED_HINT); return false; }
+    state.variant = 'loesung';
+    onVariant?.(state.variant);
+    await layout();
+    notice('Du schreibst in deine Lösung. „Blatt“ rechts oben blendet sie wieder aus.');
+    return true;
+  }
+
   function stateJson(page = -1, items = null) {
     const list = page < 0 ? doc.pages : doc.pages.map((pg, i) => (i === page ? { ...pg, items } : pg));
     return JSON.stringify(doc.bg === 'paper' ? toLayer(list[0]?.items || []) : list);
@@ -1505,6 +1550,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   }
   function changed() {
     paintToolbar();
+    if (masked) return; // Arbeitsblatt: Ausprobiertes (Quizze, Labore) gehört nicht zur Lösung
     status('…');
     $('.ink-save').classList.add('ink-dirty');
     clearTimeout(saveTimer);
@@ -1523,12 +1569,13 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   async function persist() {
     clearTimeout(saveTimer);
     saveTimer = null;
+    if (masked && !$('.ink-save').classList.contains('ink-dirty')) { status(''); return; }
     doc.updatedAt = new Date().toISOString();
     captureForms();
     const paperNow = doc.bg === 'paper';
     if (!paperNow) sheetPages = doc.pages;
     else layer = toLayer();
-    const record = { ...doc, pages: sheetPages, layer };
+    const record = { ...doc, pages: sheetPages, layer, ...(masked ? { layer: masked.layer, forms: masked.forms } : {}) };
     const ok = store ? await store.save(record) : await dbPut(storeKey, record);
     // Erst „sauber“, wenn seither nichts Neues dazukam (sonst läuft schon der nächste Timer).
     if (ok && !saveTimer) $('.ink-save').classList.remove('ink-dirty');
@@ -1639,6 +1686,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   async function layoutPaper({ keep = false } = {}) {
     if (paperView) { if (!keep) layer = toLayer(); captureForms(); }
     leavePaper();
+    syncMask();
     status('Wird geladen …');
     // Beim ersten Aufbau unsichtbar, bis Zoom und Lage feststehen – sonst springt das Blatt von rechts in die Mitte.
     const hideUntilFit = !state.zoomSet;
@@ -1992,7 +2040,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
    * im Kontextmenü des Felds (Rechtsklick bzw. lange drücken) – auf der Fläche störte es.
    */
   function addKaroHandles() {
-    if (paper.karoResize === false) return;
+    if (paper.karoResize === false || masked) return;
     for (const el of paperView.el.querySelectorAll('[data-btype="karo"]')) {
       const karo = el.querySelector('.ds-karo');
       if (!karo) continue;
@@ -2082,7 +2130,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
 
   /** Kleine ⊕ am linken Rand: vor dem ersten Baustein und hinter jedem. */
   function addInsertMarks() {
-    if (paper.insert === false) return;
+    if (paper.insert === false || masked) return;
     paperView.el.querySelectorAll('.ink-insert-mark').forEach((m) => m.remove());
     const make = (after) => {
       const m = document.createElement('button');
@@ -3316,6 +3364,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
    */
   function paste(source = clipboard) {
     if (!pages.length) return;
+    if (masked) { notice(MASKED_HINT); return; }
     // Bausteine nur, wo das Dokument geändert werden darf: hinter den Baustein an der Stelle.
     if (source?.blocks?.length && paper?.insertBlock && doc.bg === 'paper') void blocksIn(pastePlace().after, structuredClone(source.blocks));
     if (!source?.items?.length) return;
@@ -4092,6 +4141,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   }
   /** Aus der Systemablage: Bild, sonst Text. Die eigene Markierung heißt: Zuletzt kopiert wurde hier. */
   function pasteData({ files = [], text = '', html = '' }, at) {
+    if (masked) { notice(MASKED_HINT); return true; }
     const image = files.find((f) => /^image\//.test(f.type));
     if (image) { void pasteImageFile(image, at); return true; }
     if (clipboard?.mark && text.trim() === clipboard.mark) { paste(); return true; }
@@ -4122,12 +4172,12 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     if (clipboard) paste();
     else notice('Die Zwischenablage ist leer oder nicht lesbar. Mit Tastatur: Strg/⌘+V.');
   }
-  const canPaste = () => !!clipboard || !!navigator.clipboard?.read || !!navigator.clipboard?.readText;
+  const canPaste = () => !masked && (!!clipboard || !!navigator.clipboard?.read || !!navigator.clipboard?.readText);
 
   /** Einträge „Hier einfügen“ auf der Schreibfläche, an der Stelle (page, x, y). */
   const surfaceEntries = (at) => {
     const place = pastePlace(at);
-    if (!place.free) return [];
+    if (!place.free || masked) return [];
     return [
       { label: '¶ Textfläche hier', onClick: () => newRich(at.page, at.x, at.y) },
       { label: '🖼 Bild hier', onClick: () => { void pickImageFile().then((file) => { if (file) void pasteImageFile(file, at); }); } },
@@ -4905,10 +4955,13 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         selectionMenu(clientX, clientY);
         return;
       }
-      const tool = (name, label) => ({ label: `${state.tool === name ? '✓ ' : ''}${label}`, onClick: () => { state.tool = name; clearSelection(); paintToolbar(); } });
+      const tool = (name, label) => ({ label: `${state.tool === name ? '✓ ' : ''}${label}`, onClick: async () => {
+        if (masked && !SHEET_TOOLS.includes(name) && !(await openForWriting())) return;
+        state.tool = name; clearSelection(); paintToolbar();
+      } });
       const key = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Strg+';
       // Auf einem Schreibfeld zuerst dessen Muster.
-      const field = p.paper ? karoAt(clientX, clientY) : null;
+      const field = p.paper && !masked ? karoAt(clientX, clientY) : null;
       const own = p.paper ? ownBlockAt(clientX, clientY) : null;
       const entries = [
         ...(field ? [...fieldEntries(field), '-'] : []),
@@ -4925,7 +4978,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       if (canPaste()) entries.push({ label: `Einfügen (${key}V)`, onClick: () => { void pasteFromMenu(at); } });
       entries.push(...surfaceEntries(at));
       // Im Dokument: hinter dem Baustein an dieser Stelle einfügen (wie das ⊕ am Rand).
-      if (p.paper && paper.insert !== false) {
+      if (p.paper && paper.insert !== false && !masked) {
         const above = [...topBlocks()].reverse().find((b) => b.top <= y);
         for (const it of insertEntries(above ? above.bid : null)) entries.push({ ...it, label: `➕ ${it.label}` });
       }
@@ -4971,12 +5024,17 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   // die Beschriftung als SVG (x ab dem Satzspiegel, y ab dem Baustein).
 
   /** Was der Renderer vom Stand des Blatts wissen muss (siehe ink-print.js). */
-  function printData(withInk) {
-    const layerNow = toLayer();
+  function printData(withInk, withSolutions) {
+    // Steht nur das Arbeitsblatt da, kommt die Lehrerlösung aus der Ablage; ohne sie gedruckt ist es leer wie angezeigt.
+    const plain = solutionLayer && !withInk && !withSolutions;
+    const layerNow = masked ? masked.layer : toLayer();
+    const inserts0 = plain ? [] : masked ? masked.inserts : inserts;
+    const karo0 = plain ? {} : masked ? karoOf(masked.layer) : karoMap;
     measurePaper();
     const padLeft = parseFloat(getComputedStyle(paperView.el).paddingLeft) * PX_PT;
-    const insertIds = new Set(inserts.map((i) => i.id));
-    const pathOf = (bid) => findBlock(bid)?.path ?? (bid.startsWith('p:') ? bid.slice(2) : null);
+    const insertIds = new Set(inserts0.map((i) => i.id));
+    const pathOf = (bid) => findBlock(bid)?.path ?? (bid.startsWith('p:') ? bid.slice(2)
+      : (masked && paperView.el.querySelector(`[data-bid="${CSS.escape(bid)}"]`)?.dataset.bpath) || null); // ausgeblendete Lösungskästen haben keine Lage
     const overlays = [];
     let loose = 0;
     if (withInk) {
@@ -4990,10 +5048,10 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         overlays.push(o);
       }
     }
-    const karo = Object.entries(karoMap).filter(([bid]) => !insertIds.has(bid))
+    const karo = Object.entries(karo0).filter(([bid]) => !insertIds.has(bid))
       .map(([bid, k]) => ({ path: pathOf(bid), ...k })).filter((k) => k.path != null);
-    const ins = inserts.map((i) => ({
-      id: i.id, ...(i.content !== undefined ? { content: i.content } : { pattern: i.pattern, ...karoMap[i.id] }),
+    const ins = inserts0.map((i) => ({
+      id: i.id, ...(i.content !== undefined ? { content: i.content } : { pattern: i.pattern, ...karo0[i.id] }),
       after: i.after == null ? null : pathOf(i.after) ?? 'end',
     }));
     return { data: { overlays, karo, inserts: ins }, loose };
@@ -5006,7 +5064,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     status('PDF wird erzeugt …');
     try {
       await persist();
-      const { data, loose } = printData(ink);
+      const { data, loose } = printData(ink, withSolutions);
       const warnings = (await paper.printPdf(data, { solutions: withSolutions, win })) || [];
       if (loose) warnings.push(`${loose} Strich${loose === 1 ? '' : 'e'} außerhalb der Bausteine fehlen im PDF.`);
       if (ink && doc.pages.some((pg) => (pg.items || []).some((it) => isRich(it) && richHasFormula(it)))) {

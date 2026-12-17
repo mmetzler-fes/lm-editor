@@ -474,3 +474,6 @@ body.ink-open { overflow: hidden; }
 /* Wer schreibt: Lehrkraft, Testschüler, anonym (Gastgeber gibt role mit) */
 .ink-role { flex: none; font-size: 0.75em; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #e0e7ff; color: #3730a3; white-space: nowrap; }
 
+
+/* Arbeitsblatt ohne Lehrerlösung: Schreibwerkzeuge zurückgenommen – ein Klick sagt, wo geschrieben wird. */
+.ink-masked .ink-tools [data-tool]:not([data-tool="select"]):not([data-tool="area"]):not([data-tool="laser"]) { opacity: 0.45; }

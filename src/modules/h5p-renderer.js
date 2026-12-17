@@ -1986,13 +1986,15 @@ export class H5pRenderer {
         });
         // Lösungen zum Aufdecken: Schüler bekommen sie vom Server nur, wenn sie sie sehen dürfen.
         // Der Stift-Editor hat dafür einen eigenen Knopf.
-        if (!options.noSolutionToggle && div.querySelector('.ds-solution')) {
+        // Lehrkraft mit Stift-Editor: immer – auch ihre Beschriftung (🔑 Lehrerlösung) gehört zur Lösung.
+        if (!options.noSolutionToggle && (options.inkEdit === 'teacher' || div.querySelector('.ds-solution'))) {
           const sw = solutionSwitch({
             showing: !div.querySelector('.docspec').classList.contains('ds-hide-solutions'),
             // Die Lesestelle bleibt: derselbe Baustein steht nach dem Wechsel an derselben Stelle.
-            onChange: (on) => {
+            onChange: async (on) => {
               const restore = scrollAnchor(div);
               div.querySelector('.docspec').classList.toggle('ds-hide-solutions', !on);
+              await div._showSolutionInk?.(on); // Beschriftung der Lehrkraft (Gastgeber)
               restore();
             },
           });

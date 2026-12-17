@@ -36,7 +36,7 @@ schon an den ersten Bytes.
 sie als `worksheet`.
 `variant` (optional): `student` bei einer Schülerfassung. Sie enthält keine Lösungen und keine Ebene der Lehrkraft
 (höchstens die eigene des Schülers, `layers/student.json`),
-und das Programm zeigt dafür keine Lampe. Quizze prüfen selbst und haben ihre Antworten weiter in der Datei.
+und das Programm zeigt dafür keinen Umschalter „Blatt | Lösung“. Quizze prüfen selbst und haben ihre Antworten weiter in der Datei.
 `source` (optional): Adresse des Dokuments in LearningModules. Was nur online läuft (eine HTML-App ohne
 Datei, Python ohne Netz beim ersten Mal), zeigt einen Hinweis mit diesem Link statt Quelltext.
 `templateHead` (optional): Kopfzeile der Druckvorlage als Bild über die ganze Blattbreite,

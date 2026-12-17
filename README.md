@@ -75,6 +75,10 @@ Jede Änderung bleibt außerdem als Entwurf im Browser (**Zuletzt geöffnet**).
 **🖨** druckt das Blatt oder speichert es als PDF – Arbeits- oder Lösungsblatt,
 mit oder ohne Beschriftung.
 
+**Blatt | Lösung** (rechts oben, nicht in der Schülerfassung): Eine Datei öffnet mit allem, **Blatt** blendet Lösungen,
+Beschriftung und Eingaben aus, z. B. am Beamer. Ohne Lösungen im Dokument heißt der Umschalter **Blatt | Mit Aufschrieb**.
+Ausgeblendetes bleibt in der Datei – zum Weitergeben gibt es die **🎓 Schülerfassung**.
+
 Das Dokument selbst bearbeiten (Text, Bausteine) geht noch nicht – das kommt
 mit dem Dokument-Editor aus LearningModules.
 

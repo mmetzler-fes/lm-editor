@@ -307,6 +307,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
  * - `onClose`: nach dem Schließen (der Stand ist dann gespeichert).
  * - `solutionLayer`: Beschriftung und Eingaben SIND die Lösung (🔑 Lehrerlösung): In der Fassung „Blatt“ sind sie
  *   ausgeblendet und geschützt, geschrieben wird in „Lösung“. `solutionTitle`: Titel dazu, `onVariant(fassung)`: gewechselt.
+ *   `solutionLabel`: Name der Fassung mit allem, wenn es keine Lösung ist (z. B. „Mit Aufschrieb“).
  * - `laser`: Leuchtstift zum Zeigen am Beamer (Spur verblasst, wird nicht gespeichert) – Vorgabe: wie `solutions` (Lehrkräfte).
  */
 // Der offene Stift-Editor (es gibt immer höchstens einen) – zum Schließen von außen (Tabs der Arbeitsfläche).
@@ -318,7 +319,7 @@ export async function closeInkEditor() {
 /** Ist gerade ein Stift-Editor offen? */
 export const inkEditorOpen = () => !!currentClose;
 
-export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = null, solutions = false, variant = 'blatt', paper = null, store = null, actions = [], onClose = null, laser = solutions, side = null, noExport = false, fit = null, role = null, solutionLayer = false, solutionTitle = '', onVariant = null }) {
+export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = null, solutions = false, variant = 'blatt', paper = null, store = null, actions = [], onClose = null, laser = solutions, side = null, noExport = false, fit = null, role = null, solutionLayer = false, solutionTitle = '', solutionLabel = 'Lösung', onVariant = null }) {
   const storeKey = `ink:${key}`;
   const saved = store ? await store.load() : await dbGet(storeKey);
   const doc = saved?.v === 1 ? saved : { v: 1, bg: paper ? 'paper' : loadPdf ? 'pdf' : 'karo', pages: [{ items: [] }] };
@@ -571,6 +572,8 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
   // Fassung: Arbeitsblatt oder Lösung – derselbe Umschalter wie in der Dokument-Ansicht.
   const solSwitch = solutionSwitch({
     compact: true,
+    label: solutionLabel,
+    ...(solutionLayer ? { hint: 'Mit Lösungen und Beschriftung' } : {}),
     showing: state.variant === 'loesung',
     // Die Lesestelle bleibt: derselbe Baustein (bzw. dieselbe Seite) steht danach wieder an derselben Stelle.
     onChange: async (on) => {
@@ -1470,7 +1473,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     }
     state.undo = []; state.redo = [];
   }
-  const MASKED_HINT = 'Das ist nur das Arbeitsblatt. Schreiben kannst du in deiner Lösung: rechts oben auf „Lösung“ umschalten.';
+  const MASKED_HINT = `Das ist nur das Arbeitsblatt. Zum Schreiben rechts oben auf „${solutionLabel}“ umschalten.`;
   /** Schreiben im „Blatt“: Gibt es noch keine Lösung, gleich umschalten – sonst nur hinweisen, nie von selbst aufdecken. */
   async function openForWriting() {
     const secret = Object.values(masked.layer?.blocks || {}).some((b) => Object.keys(b).some((k) => k !== 'at' && (k !== 'items' || b.items?.length)))
@@ -1480,7 +1483,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     state.variant = 'loesung';
     onVariant?.(state.variant);
     await layout();
-    notice('Du schreibst in deine Lösung. „Blatt“ rechts oben blendet sie wieder aus.');
+    notice('„Blatt“ rechts oben blendet deine Beschriftung wieder aus.');
     return true;
   }
 
@@ -4239,7 +4242,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     };
     /** Baustein zum Antippen: nur bei der Lehrkraft; ein Quiz bleibt bedienbar (wählen geht über den Bereich). */
     const blockForSelect = (x, y) => {
-      if (!p.paper || !paper.blockOps) return null;
+      if (!p.paper || !paper.blockOps || masked) return null;
       const b = [...topBlocks()].reverse().find((q) => y >= q.top && y <= q.bottom);
       if (!b || b.el.dataset.inserted || b.el.querySelector(LIVE_BLOCK) || b.el.closest(LIVE_BLOCK)) return null;
       return inBlock(blockBox(b.bid), x, y) ? b.bid : null;
@@ -4361,8 +4364,8 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       // Griff ⠿: Der Baustein ist gewählt und hängt sofort am Stift oder Finger.
       // Nur beim Pfeil: Der Bereich zieht sein Rechteck auch am linken Rand auf.
       // Kopfzeile eines Labors (außer ihren Knöpfen) wirkt beim Pfeil wie der Griff: wählen und ziehen.
-      const grip = p.paper && paper.blockOps && state.tool === 'select' ? e.target.closest?.('.ink-block-grip') : null;
-      const labHead = !grip && p.paper && paper.blockOps && state.tool === 'select' && e.target.closest?.(LAB_HANDLE) && !e.target.closest('button, input, select, a')
+      const grip = p.paper && paper.blockOps && !masked && state.tool === 'select' ? e.target.closest?.('.ink-block-grip') : null;
+      const labHead = !grip && p.paper && paper.blockOps && !masked && state.tool === 'select' && e.target.closest?.(LAB_HANDLE) && !e.target.closest('button, input, select, a')
         ? topBlocks().find((b) => b.el.contains(e.target) && !b.el.dataset.inserted)?.bid : null;
       if (grip || labHead) {
         const bid = grip ? grip.dataset.grip : labHead;
@@ -4883,7 +4886,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
           state.selection = ids.size ? { page: p.i, ids } : null;
           // Bausteine nur, wenn das Rechteck sie von oben bis unten umfasst: Ein Strich im Karo wählt nicht das Karo.
           state.blocks.clear();
-          if (p.paper && paper.blockOps) {
+          if (p.paper && paper.blockOps && !masked) {
             const y0 = Math.min(g.from[1], g.to[1]);
             const y1 = Math.max(g.from[1], g.to[1]);
             for (const b of topBlocks()) if (!b.el.dataset.inserted && b.top >= y0 && b.bottom <= y1) state.blocks.add(b.bid);
@@ -5093,6 +5096,25 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
    */
   async function printPaper({ solutions: withSolutions, ink }) {
     if (!paperView) return;
+    // Gedruckt wird eine Kopie der Ansicht: Dafür kurz die Fassung zeigen, die aufs Papier soll, danach wieder die vorige.
+    const want = withSolutions || ink ? 'loesung' : 'blatt';
+    if (solutionLayer && state.variant !== want) {
+      await persist();
+      const before = { variant: state.variant, tool: state.tool, undo: state.undo, redo: state.redo };
+      clearSelection();
+      state.variant = want;
+      await layout();
+      try { await printView({ withSolutions, ink }); } finally {
+        state.variant = before.variant;
+        await layout();
+        Object.assign(state, before);
+        paintToolbar();
+      }
+      return;
+    }
+    await printView({ withSolutions, ink });
+  }
+  async function printView({ withSolutions, ink }) {
     // Eine Kopie vom letzten Mal (falls der Browser kein afterprint meldete) zuerst weg.
     document.querySelectorAll('.ink-print-sheet, style[data-ink-print]').forEach((el) => el.remove());
     await persist();

@@ -12,6 +12,7 @@ import { captureForms, restoreForms } from '../ink/form-state.js';
 import { studentVersionOf, createZlm, readZlm, writeZlm, editorStateOf, layerOf, specForView, specFromView, templateHeadOf, ZlmError } from '../zlm/zlm.js';
 import { findBlock, insertBlocks, removeBlocks, moveBlocks, replaceBlock } from '../doc/block-ops.js';
 import { stampBlockIds } from '../doc/ids.js';
+import { renderDocSpecHtml } from '../doc/docspec.js';
 import '../doc/latex.js'; // LaTeX-Formeln
 import '../labs/register.js'; // Labore (Zeiger, Bode, Ortskurve, Logik)
 import { openInkEditor } from '../ink/ink-editor.js';
@@ -301,6 +302,10 @@ const headSetting = {
   set: (on) => { try { localStorage.setItem('lm_ink_head', on ? '1' : '0'); } catch (_) { /* gilt nur jetzt */ } },
 };
 
+/** Hat das Dokument Lösungen (Kasten oder Musterlösung eines Labors)? Sonst ist die Beschriftung nur ein Aufschrieb. */
+const hasSolutions = (spec) => /"type":"solution"/.test(JSON.stringify(spec || {}))
+  || /class="[^"]*\b(ds|sql|ans|drw)-solution\b/.test(renderDocSpecHtml(spec || { content: [] }));
+
 async function openSession(doc, { fileName = null, handle = null } = {}) {
   // Feste IDs, damit die Striche auch nach Änderungen beim richtigen Baustein bleiben
   // (fehlende nach der Position, wie die Striche sie bisher kennen).
@@ -317,8 +322,10 @@ async function openSession(doc, { fileName = null, handle = null } = {}) {
   await openInkEditor({
     title: doc.manifest.title,
     key: doc.manifest.id,
-    // Eine Schülerfassung hat keine Lösungen, also auch keine Lampe.
+    // Eine Schülerfassung hat keine Lösungen, also auch keinen Umschalter – die Beschriftung ist der eigene Aufschrieb.
     solutions: !isStudent,
+    // Lehrkraft: öffnet mit allem (nichts scheint verloren), „Blatt“ blendet Lösungen und Beschriftung aus.
+    ...(isStudent ? {} : { solutionLayer: true, variant: 'loesung', solutionLabel: hasSolutions(doc.spec) ? 'Lösung' : 'Mit Aufschrieb' }),
     laser: !isStudent,
     paper: {
       landscape: doc.spec.orientation === 'landscape',

@@ -678,13 +678,13 @@ export function scrollAnchor(root, { scroller = null, items = '[data-bid]' } = {
  * sieht man, welche Fassung gerade zu sehen ist; „Lösung“ ist rot hinterlegt.
  * `onChange(showing)` bei jedem Wechsel. Gibt `{ el, set(showing) }` zurück.
  */
-export function solutionSwitch({ showing = false, onChange, compact = false } = {}) {
+export function solutionSwitch({ showing = false, onChange, compact = false, label = 'Lösung', hint = 'Mit den Lösungen (rot)' } = {}) {
   const el = document.createElement('span');
   el.className = 'sol-switch';
   el.setAttribute('role', 'group');
   el.setAttribute('aria-label', 'Fassung');
   el.innerHTML = `<button type="button" data-sol="0" title="So sieht es die Klasse – ohne Lösungen">${icon('document')} ${compact ? 'Blatt' : 'Arbeitsblatt'}</button>`
-    + `<button type="button" data-sol="1" title="Mit den Lösungen (rot)">${icon('learn')} Lösung</button>`;
+    + `<button type="button" data-sol="1" title="${hint}">${icon('learn')} ${label}</button>`;
   const set = (on) => {
     showing = !!on;
     el.querySelectorAll('[data-sol]').forEach((b) => {

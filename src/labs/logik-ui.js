@@ -6,7 +6,7 @@
 // ⏱ Zeitdiagramm: Eingänge über der Zeit (zeichnen, 🎲 Zufall, .ods), darunter die Ausgänge – Schüler zeichnen
 // sie und prüfen gegen die Simulation. Rechnen und Zeichnen: lab-core.js.
 
-import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg, logikGoalCheck, logikExamScore, logikFillSignals, logikCoverSignals, logikCoversAll,
+import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg, logikGoalCheck, logikExamScore, logikFillSignals, logikCoverSignals, logikCoversAll, logikRng,
   logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, logikScore, logikAnswerText, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
 import { h, svgPoint, field, mountZoomViewport, svgToPng } from './labs.js';
 import { fullView, keepFullWhile } from './full.js';
@@ -454,8 +454,30 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
    * neuen Eingang ganz neu erzeugt, damit wieder alle Kombinationen vorkommen – nur bei der Lehrkraft und bei
    * selbst eingeschaltetem Zeitdiagramm; Gezeichnetes und .ods bleiben.
    */
+  /** Verlauf, den der Stand vom 18.12.2026 (vor „alle Kombinationen“) je Eingang erzeugt hat – zum Wiedererkennen. */
+  function legacySignal(id, n) {
+    const rnd = logikRng(`${id}:${n}`);
+    const lo = Math.max(1, Math.min(n - 1, Math.round(Number(st.randMin ?? 2))));
+    const hi = Math.max(lo, Math.min(n - 1, Math.round(Number(st.randMax ?? 6))));
+    const count = lo + Math.floor(rnd() * (hi - lo + 1));
+    const at = new Set();
+    for (let guard = 0; at.size < count && guard < 200; guard++) at.add(1 + Math.floor(rnd() * (n - 1)));
+    let v = rnd() < 0.5 ? 1 : 0;
+    let out = '';
+    for (let k = 0; k < n; k++) { if (at.has(k)) v ^= 1; out += v; }
+    return out;
+  }
   function fillSignals() {
     if (!st.timing) return false;
+    // Gespeicherte, damals automatisch erzeugte Verläufe ohne alle Kombinationen: neu erzeugen (Gezeichnetes bleibt).
+    if (st.ownTiming && !st.autoSignals && st.signals) {
+      const n = steps();
+      const ins = logikTimingRows(st).ins;
+      if (ins.length > 1 && ins.every((r) => st.signals[r.id] === legacySignal(r.id, n)) && !logikCoversAll(st.signals, ins.map((r) => r.id), n)) {
+        delete st.signals;
+        delete st.answers;
+      }
+    }
     const regenerate = !!st.autoSignals && (teacher || !!st.ownTiming) && logikTimingRows(st).ins.some((r) => !st.signals?.[r.id]);
     const allMissing = logikTimingRows(st).ins.every((r) => !st.signals?.[r.id]);
     const next = logikFillSignals(st, { regenerate });

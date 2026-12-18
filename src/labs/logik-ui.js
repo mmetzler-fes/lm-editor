@@ -66,7 +66,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     viewport.scrollLeft = 0;
     viewport.scrollTop = 0;
   }
-  const full = fullView(el, fullBtn, () => { autoFit = true; requestAnimationFrame(fitView); });
+  const full = fullView(el, fullBtn, (on) => { placeTools(on); autoFit = true; requestAnimationFrame(fitView); });
   const stopAuto = () => { autoFit = false; };
   zoom.box.addEventListener('pointerdown', stopAuto);
   viewport.addEventListener('wheel', (e) => { if (e.ctrlKey || e.metaKey) stopAuto(); }, { passive: true });
@@ -307,7 +307,14 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       h('input', { type: 'checkbox', checked: !!st.lockAll, onchange: (e) => { st.lockAll = e.target.checked; changed(); } }), ' Vorgabe fest'));
   }
 
-  palette.append(viewTools);
+  /** Zoom und Vollbild in die Kopfzeile des Labors (neben den Titel); im Vollbild und ohne Kopfzeile ans Ende der Bausteine. */
+  function placeTools(isFull = false) {
+    const bar = el.parentElement?.querySelector(':scope > .lab-bar');
+    const status = bar?.querySelector(':scope > .lab-status');
+    if (bar && !isFull) bar.insertBefore(viewTools, status || null); else palette.append(viewTools);
+    viewTools.classList.toggle('logik-viewtools-head', !!bar && !isFull);
+  }
+  placeTools();
 
   function renderSel() {
     if (!sel) { selBar.replaceChildren(h('span', { class: 'lab-hint', text: st.timing ? `Teil oder Draht antippen zum Bearbeiten${simVisible() ? ' · Zeitpunkt im Diagramm zeigen/antippen = Pegel in der Schaltung' : ''}` : 'Teil oder Draht antippen zum Bearbeiten · Eingang antippen = schalten' })); return; }

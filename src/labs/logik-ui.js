@@ -7,8 +7,9 @@
 // sie und prüfen gegen die Simulation. Rechnen und Zeichnen: lab-core.js.
 
 import { logikSvg, logikShape, logikPin, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg,
-  logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
-import { h, svgPoint, field } from './labs.js';
+  logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, logikScore, logikAnswerText, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
+import { h, svgPoint, field, mountZoomViewport } from './labs.js';
+import { fullView } from './full.js';
 import { odsFromRows, rowsFromOds } from './logik-ods.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -35,8 +36,44 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   const canvas = h('div', { class: 'lab-canvas', tabindex: '0', title: 'Teile ziehen · Eingang antippen = schalten · vom Ausgang (rechts) zum Eingang (links) ziehen = Draht' });
   const selBar = h('div', { class: 'lab-row lab-selbar' });
   const table = h('div', { class: 'lab-truth' });
-  const timing = h('div', { class: 'logik-timing' });
-  el.append(palette, canvas, selBar, table, timing);
+  // Schaltung und Zeitdiagramm in einem Fenster mit eigenem Zoom (− % +, Strg + Mausrad, zwei Finger) und Vollbild.
+  const diag = h('div', { class: 'logik-diagram' });
+  const stage = h('div', { class: 'logik-stage' }, canvas, diag);
+  const viewport = h('div', { class: 'logik-viewport' }, stage);
+  const zoom = mountZoomViewport(viewport, stage, { min: 0.3, max: 4, fit: 'contain', what: 'Schaltung und Diagramm' });
+  const fullBtn = h('button', { type: 'button', class: 'lab-btn' });
+  const diagBar = h('div', { class: 'lab-row logik-diagbar' });
+  const diagOpts = h('div', { class: 'lab-row logik-diagopts' });
+  el.classList.add('logik-root');
+  el.append(palette, selBar, diagBar, viewport, diagOpts, table);
+  const PX = 50; // Bildschirmpunkte je cm bei 100 %
+  let autoFit = true; // bis die Lehrkraft/der Schüler selbst zoomt: an die Breite anpassen
+  const natural = () => {
+    const dims = (box) => { const vb = box.querySelector('svg')?.viewBox?.baseVal; return vb ? [vb.width, vb.height] : [0, 0]; };
+    const [w1, h1] = dims(canvas);
+    const [w2, h2] = diag.hidden ? [0, 0] : dims(diag);
+    return { w: Math.max(w1, w2) * PX + 4, h: (h1 + h2) * PX + 12 };
+  };
+  /** Einpassen: auf der Seite in die Breite (höchstens 130 %), im Vollbild ganz sichtbar. */
+  function fitView() {
+    const vw = viewport.clientWidth;
+    if (!vw) return;
+    const n = natural();
+    let z = (vw - 2) / n.w;
+    if (full.isFull()) z = Math.min(z, (viewport.clientHeight - 2) / n.h);
+    else z = Math.min(z, 1.3);
+    zoom.zoomBy(z / zoom.get());
+    viewport.scrollLeft = 0;
+    viewport.scrollTop = 0;
+  }
+  const full = fullView(el, fullBtn, () => { autoFit = true; requestAnimationFrame(fitView); });
+  const stopAuto = () => { autoFit = false; };
+  zoom.box.addEventListener('pointerdown', stopAuto);
+  viewport.addEventListener('wheel', (e) => { if (e.ctrlKey || e.metaKey) stopAuto(); }, { passive: true });
+  viewport.addEventListener('touchstart', (e) => { if (e.touches.length > 1) stopAuto(); }, { passive: true });
+  zoom.box.addEventListener('click', (e) => { if (e.target.classList.contains('lab-zoom-pct')) { autoFit = true; fitView(); } });
+  const resizeObs = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (autoFit) fitView(); }) : null;
+  resizeObs?.observe(viewport);
 
   // ---------- Echtzeit (ohne Zeitdiagramm): Speicher und Zeitglieder ----------
   let mem = {};
@@ -251,6 +288,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   // ---------- Leisten ----------
   palette.append(...PALETTE.map(([type, label, title]) => h('button', { type: 'button', class: 'lab-btn lab-gate', title: `${title} einfügen`, onclick: () => add(type) }, label)),
     h('button', { type: 'button', class: 'lab-btn', title: 'Wahrheitstabelle zeigen/ausblenden', onclick: () => { showTable = !showTable; render(); } }, '▦ Tabelle'));
+  const viewTools = h('span', { class: 'logik-viewtools' }, zoom.box, fullBtn);
   if (teacher || !st.timing) {
     palette.append(h('button', { type: 'button', class: `lab-btn${st.timing ? ' lab-on' : ''}`, title: 'Zeitdiagramm (Impulsdiagramm) unter der Schaltung ein/aus', onclick: (e) => {
       st.timing = !st.timing;
@@ -268,6 +306,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     palette.append(h('label', { class: 'lab-check', title: 'Alle Teile und Drähte der Vorgabe sind für Schüler fest (Eingänge schalten geht weiter)' },
       h('input', { type: 'checkbox', checked: !!st.lockAll, onchange: (e) => { st.lockAll = e.target.checked; changed(); } }), ' Vorgabe fest'));
   }
+
+  palette.append(viewTools);
 
   function renderSel() {
     if (!sel) { selBar.replaceChildren(h('span', { class: 'lab-hint', text: st.timing ? `Teil oder Draht antippen zum Bearbeiten${simVisible() ? ' · Zeitpunkt im Diagramm zeigen/antippen = Pegel in der Schaltung' : ''}` : 'Teil oder Draht antippen zum Bearbeiten · Eingang antippen = schalten' })); return; }
@@ -322,11 +362,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   const ansOf = (id) => String(st.answers?.[id] ?? '').padEnd(steps(), '-').slice(0, steps());
   const setChar = (str, k, c) => str.slice(0, k) + c + str.slice(k + 1);
   const editable = (row) => (row.kind === 'in' ? canInputs() : !teacher);
-  const diag = h('div', { class: 'logik-diagram' });
-  const diagBar = h('div', { class: 'lab-row logik-diagbar' });
-  const diagOpts = h('div', { class: 'lab-row logik-diagopts' });
   const fileIn = h('input', { type: 'file', accept: '.ods,application/vnd.oasis.opendocument.spreadsheet', hidden: true, onchange: () => { const f = fileIn.files?.[0]; fileIn.value = ''; if (f) void importOds(f); } });
-  timing.append(diagBar, diag, diagOpts, fileIn);
+  el.append(fileIn);
 
   function randomize() {
     const n = steps();
@@ -414,7 +451,8 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
           field(String(st.randMax ?? 6), (v) => { st.randMax = Math.max(0, Math.round(Number(v) || 0)); changed(); }, { size: 2 })),
         h('button', { type: 'button', class: 'lab-btn', title: 'Eingänge aus einer Tabelle (.ods) übernehmen: erste Zeile Namen, darunter 0/1 je Schritt', onclick: () => fileIn.click() }, '⬆ .ods'));
     }
-    kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Zeitdiagramm als Tabelle (.ods) speichern', onclick: exportOds }, '⬇ .ods'));
+    // Klassenarbeit: kein Download
+    if (!exam) kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Zeitdiagramm als Tabelle (.ods) speichern', onclick: exportOds }, '⬇ .ods'));
     if (!teacher) {
       if (st.check !== false && !exam) kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Gezeichnete Ausgänge mit der Schaltung vergleichen', onclick: doCheck }, '✓ Prüfen'));
       if (st.showSim && !exam) {
@@ -444,18 +482,20 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
         h('label', { class: 'lab-check', title }, h('input', { type: 'checkbox', checked: dflt ? st[k] !== false : !!st[k], onchange: (e) => {
           if (dflt) { if (e.target.checked) delete st[k]; else st[k] = false; } else if (e.target.checked) st[k] = true; else delete st[k];
           changed();
-        } }), ` ${label}`)));
+        } }), ` ${label}`)),
+      h('label', { class: 'lab-setting', title: 'Punkte in Klassenarbeit und Übung: Anteil der richtigen Felder oder nur ganz richtige Zeilen (Aufgabenpunkte an der Aufgabe)' }, 'Punkte ',
+        h('select', { onchange: (e) => { if (e.target.value === 'rows') st.score = 'rows'; else delete st.score; changed(); } },
+          h('option', { value: 'cells', selected: st.score !== 'rows' }, 'je Feld'),
+          h('option', { value: 'rows', selected: st.score === 'rows' }, 'je ganz richtiger Zeile'))));
   }
   function renderTiming() {
-    timing.hidden = !st.timing;
+    for (const x of [diag, diagBar, diagOpts]) x.hidden = !st.timing;
     if (!st.timing) return;
     const res = getSim();
     const edit = {};
     for (const r of logikTimingGeom(st).rows) if (editable(r)) edit[r.id] = true;
     diag.innerHTML = logikTimingSvg(st, { sim: res, outs: teacher ? 'sim' : simVisible() ? 'both' : 'answer', marks, cursor, edit });
-    // Nicht breiter als etwa 1,2-fach der Druckgröße – sonst werden wenige Schritte riesig.
-    const svg = diag.querySelector('svg');
-    if (svg) svg.style.maxWidth = `${Math.round(logikTimingGeom(st).W * 45)}px`;
+    sizeSvg(diag);
   }
 
   const diagHit = (e) => {
@@ -514,25 +554,48 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   diag.addEventListener('pointercancel', paintEnd);
   diag.addEventListener('pointerleave', (e) => { if (!paint && e.pointerType === 'mouse' && cursor !== null) { cursor = null; render(false); } });
 
+  /** Bild in seiner natürlichen Größe (cm × PX) – vergrößert wird über den Zoom des Fensters. */
+  function sizeSvg(box) {
+    const svg = box.querySelector('svg');
+    const vb = svg?.viewBox?.baseVal;
+    if (vb) svg.style.width = `${Math.round(vb.width * PX)}px`;
+  }
   function render(all = true) {
     if (st.timing) {
       const res = getSim();
       const lv = cursor !== null && simVisible() ? res.levels[Math.min(cursor, res.steps - 1)] : null;
-      canvas.innerHTML = logikSvg(st, { selected: sel, pending, levels: lv, neutral: !lv });
+      canvas.innerHTML = logikSvg(st, { selected: sel, pending, levels: lv, neutral: !lv, tight: true });
       renderTiming();
     } else {
       step();
       canvas.innerHTML = logikSvg(st, { selected: sel, pending, levels });
-      timing.hidden = true;
+      for (const x of [diag, diagBar, diagOpts]) x.hidden = true;
     }
+    sizeSvg(canvas);
+    if (all && autoFit) requestAnimationFrame(fitView);
     if (all) { renderSel(); renderTable(); if (st.timing) renderTimingBars(); }
+  }
+
+  /** Antwort für Klassenarbeit und Durchlauf (views/quiz.js): Anteil richtiger Felder bzw. Zeilen. */
+  function answer(blockId) {
+    if (!st.timing || teacher) return null;
+    const res = getSim();
+    const sc = logikScore(st, res);
+    if (!sc.total) return null;
+    return {
+      moduleId: `lab:${blockId}`, moduleTitle: 'Zeitdiagramm', moduleType: 'logikLab',
+      isCorrect: sc.fraction === 1, points: sc.fraction, score: sc.label,
+      userAnswer: logikAnswerText(st, 'answer', res), correctAnswer: logikAnswerText(st, 'sim', res),
+      logik: { answers: st.answers || {}, ...(st.freeInputs ? { signals: st.signals || {} } : {}) },
+    };
   }
 
   syncTicker();
   render();
   return {
+    answer,
     getState: () => clone(st),
     setState: (s) => { st = clone(s); sel = null; sim = null; marks = null; mem = {}; levels = null; syncTicker(); render(); },
-    destroy: () => { if (ticker) clearInterval(ticker); ticker = null; el.replaceChildren(); },
+    destroy: () => { if (ticker) clearInterval(ticker); ticker = null; resizeObs?.disconnect(); full.destroy(); zoom.destroy(); el.replaceChildren(); },
   };
 }

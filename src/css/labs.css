@@ -685,4 +685,11 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .logik-timing { margin-top: 0.3em; }
 .lab-logik .lab-btn.lab-on { background: #dbe8fd; border-color: #2563eb; }
 .logik-diagram { touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
-.logik-diagram svg { width: 100%; height: auto; display: block; background: #fff; border-radius: 4px; }
+.logik-diagram svg { height: auto; display: block; background: #fff; border-radius: 4px; }
+.logik-viewport { border: 1px solid #e2e8f0; border-radius: 4px; background: #fff; max-height: 80vh; }
+.logik-stage { width: max-content; }
+.logik-stage .lab-canvas svg { width: auto; height: auto; }
+.logik-viewtools { display: inline-flex; gap: 0.35em; align-items: center; margin-left: auto; }
+.logik-viewtools .lab-zoom { margin-left: 0; }
+.sps-full.logik-root { display: flex; flex-direction: column; }
+.sps-full.logik-root > .logik-viewport { flex: 1 1 0; min-height: 0; max-height: none; }

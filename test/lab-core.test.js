@@ -194,3 +194,34 @@ test('Logik: Vorgabe mit Zeitdiagramm – Eingänge und Raster bestimmt die Lehr
   const free = c.labMerge('logik', { ...preset, freeInputs: true }, { signals: { a: '11111111' } });
   assert.equal(free.signals.a, '11111111');
 });
+
+test('Logik: Punkte im Zeitdiagramm – je Feld oder je ganz richtiger Zeile', async () => {
+  const c = await import('../src/labs/lab-core.js');
+  const st = { timing: true, steps: 4, parts: [{ id: 'a', type: 'in', label: 'S1' }, { id: 'b', type: 'in', label: 'S2' }, { id: 'q1', type: 'out', label: 'Q1' }, { id: 'q2', type: 'out', label: 'Q2' }, { id: 'n', type: 'not' }],
+    wires: [{ from: 'a', to: 'q1' }, { from: 'b', to: 'n' }, { from: 'n', to: 'q2' }], signals: { a: '0110', b: '0011' } };
+  // Q1 = 0110 (richtig), Q2 = 1100 soll – gezeichnet 1101 (ein Feld falsch)
+  const ans = { ...st, answers: { q1: '0110', q2: '1101' } };
+  const cells = c.logikScore(ans);
+  assert.equal(cells.fraction, 7 / 8);
+  assert.match(cells.label, /7 von 8 Feldern/);
+  const rows = c.logikScore({ ...ans, score: 'rows' });
+  assert.equal(rows.fraction, 1 / 2);
+  assert.match(rows.label, /1 von 2 Zeilen/);
+  assert.equal(c.logikScore({ ...st }).fraction, 0);
+  assert.equal(c.logikAnswerText(ans), 'Q1: ▁▔▔▁\nQ2: ▔▔▁▔');
+  assert.equal(c.logikAnswerText({ ...st, answers: { q1: '01' } }, 'answer').split('\n')[0], 'Q1: ▁▔··');
+  assert.equal(c.logikAnswerText(st, 'sim').split('\n')[1], 'Q2: ▔▔▁▁');
+  // Punkte-Art bestimmt die Vorgabe, nicht der Schüler
+  assert.equal(c.labMerge('logik', { ...st, score: 'rows' }, { score: 'cells', answers: {} }).score, 'rows');
+  assert.match(c.labValidate({ lab: 'logik', preset: { ...st, score: 'alles' } }).join(), /preset.score/);
+});
+
+test('Logik: Zeitdiagramm zählt wie ein Quiz der Aufgabe (Aufgabenpunkte, halbe Punkte abgerundet)', async () => {
+  const { scoreRun } = await import('../src/doc/doc-quiz.js');
+  const doc = { id: 'd1', type: 'document', content: { kind: 'klassenarbeit', spec: { content: [
+    { type: 'task', title: 'Zeitdiagramm', points: 4, blocks: [{ type: 'lab', id: 'b1', lab: 'logik', preset: { timing: true } }] },
+    { type: 'task', title: 'Ohne Diagramm', points: 2, blocks: [{ type: 'lab', id: 'b2', lab: 'logik', preset: {} }] }] } } };
+  const r = scoreRun([{ moduleId: 'lab:b1', inDoc: 'd1', points: 5 / 6, isCorrect: false }], [doc]);
+  assert.equal(r.total, 4);
+  assert.equal(r.score, 3); // 4 · 5/6 = 3,33 → 3
+});

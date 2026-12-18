@@ -1105,13 +1105,14 @@ export function logikWirePath(a, b) {
  * Schaltung als SVG. levels: Pegel (sonst gerechnet, Speicher auf 0); neutral: ohne Pegelfarben
  * (Zeitdiagramm ohne Simulation – die Schaltung soll die Lösung nicht verraten).
  */
-export function logikSvg(state, { selected = null, pending = null, levels = null, neutral = false } = {}) {
+export function logikSvg(state, { selected = null, pending = null, levels = null, neutral = false, tight = false } = {}) {
   const st = { ...logikDefault(), ...(state || {}) };
   const parts = Array.isArray(st.parts) ? st.parts : [];
   const wires = Array.isArray(st.wires) ? st.wires : [];
   const u = LOGIK_UNIT;
-  const gw = Math.max(num(st.w, 30), ...parts.map((p) => num(p.x, 0) + logikShape(p).w + 2));
-  const gh = Math.max(num(st.h, 14), ...parts.map((p) => num(p.y, 0) + logikShape(p).h + 1.5));
+  // tight (Zeitdiagramm): Fläche nur so groß wie die Schaltung plus Rand – das Diagramm steht dann gleich darunter.
+  const gw = Math.max(tight ? 12 : num(st.w, 30), ...parts.map((p) => num(p.x, 0) + logikShape(p).w + (tight ? 3 : 2)));
+  const gh = Math.max(tight ? 6 : num(st.h, 14), ...parts.map((p) => num(p.y, 0) + logikShape(p).h + (tight ? 2 : 1.5)));
   const W = gw * u;
   const H = gh * u;
   const lv = neutral ? {} : levels || logikEval(st);
@@ -1267,6 +1268,26 @@ export function logikTimingCheck(st, sim = logikTiming(st)) {
   return { marks, total, right };
 }
 
+/**
+ * Punkte des Zeitdiagramms (Klassenarbeit, Übung): Anteil 0–1. st.score: 'cells' (Vorgabe, jedes Feld der
+ * Ausgänge zählt) oder 'rows' (nur ganz richtige Zeilen). Dieselbe Rechnung prüft der Server bei der Abgabe nach.
+ */
+export function logikScore(st, sim = logikTiming(st)) {
+  const c = logikTimingCheck(st, sim);
+  const rows = sim.rows.outs.filter((r) => sim.levels.some((lv) => lv[r.id] === 0 || lv[r.id] === 1));
+  const rowsOk = rows.filter((r) => !(c.marks[r.id] || []).length).length;
+  const byRows = st?.score === 'rows';
+  const fraction = byRows ? (rows.length ? rowsOk / rows.length : 0) : c.total ? c.right / c.total : 0;
+  const label = byRows ? `${rowsOk} von ${rows.length} ${rows.length === 1 ? 'Zeile' : 'Zeilen'} richtig` : `${c.right} von ${c.total} Feldern richtig`;
+  return { fraction, right: c.right, total: c.total, rowsOk, rows: rows.length, byRows, label };
+}
+
+/** Verläufe als Text (Ergebnisansicht): „Q1: ▁▔▔▁…“, nicht gezeichnet = ·; which: 'answer' oder 'sim'. */
+export function logikAnswerText(st, which = 'answer', sim = logikTiming(st)) {
+  const sign = (v) => (v === 1 ? '▔' : v === 0 ? '▁' : '·');
+  return sim.rows.outs.map((r) => `${r.name}: ${(which === 'sim' ? sim.levels.map((lv) => lv[r.id] ?? null) : logikRowValues(st, r.id, 'out')).map(sign).join('')}`).join('\n');
+}
+
 /** Maße des Zeitdiagramms (cm): Zeilenhöhe, Schrittbreite, Lage der Zeilen – auch für die Bedienung. */
 export function logikTimingGeom(state, width = 16) {
   const st = state || {};
@@ -1342,7 +1363,7 @@ export function logikTimingSvg(state, { sim = null, outs = 'answer', marks = nul
 
 /** Druck/Bild: Schaltung oben, Zeitdiagramm darunter (gleiche Breite höchstens 16 cm). */
 function logikTimingPrintSvg(st, opts = {}) {
-  const circ = logikSvg(st, { ...opts, neutral: !opts.solution });
+  const circ = logikSvg(st, { ...opts, neutral: !opts.solution, tight: true });
   const diag = logikTimingSvg(st, { outs: opts.solution ? 'sim' : 'answer' });
   const dims = (svg) => { const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg); return m ? [Number(m[1]), Number(m[2])] : [10, 10]; };
   const inner = (svg) => svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
@@ -2248,7 +2269,7 @@ export function labMerge(name, preset, state) {
   if (name === 'spspro' && base.mes?.locked) out.mes = JSON.parse(JSON.stringify(base.mes));
   // Zeitdiagramm der Vorgabe: Raster und Rechte bestimmt die Lehrkraft, die Eingänge auch (außer freeInputs).
   if (name === 'logik' && base.timing) {
-    for (const k of ['timing', 'steps', 'dt', 'showSim', 'check', 'freeInputs', 'randMin', 'randMax']) { if (base[k] === undefined) delete out[k]; else out[k] = base[k]; }
+    for (const k of ['timing', 'steps', 'dt', 'showSim', 'check', 'freeInputs', 'randMin', 'randMax', 'score']) { if (base[k] === undefined) delete out[k]; else out[k] = base[k]; }
     if (!base.freeInputs) { if (base.signals) out.signals = JSON.parse(JSON.stringify(base.signals)); else delete out.signals; }
   }
   if (name === 'logik' && base.lockAll) {
@@ -2351,6 +2372,7 @@ export function labValidate(block) {
       if (block.lab === 'logik') {
         if (p.steps !== undefined && !(Number.isInteger(p.steps) && p.steps >= 2 && p.steps <= LOGIK_STEPS_MAX)) errors.push(`preset.steps: Rasterschritte im Zeitdiagramm, 2 bis ${LOGIK_STEPS_MAX}.`);
         if (p.dt !== undefined && !(Number(p.dt) > 0)) errors.push('preset.dt: Sekunden je Rasterschritt (größer 0).');
+        if (p.score !== undefined && !['cells', 'rows'].includes(p.score)) errors.push('preset.score: "cells" (jedes Feld zählt) oder "rows" (nur ganz richtige Zeilen).');
         for (const k of ['signals', 'answers']) {
           if (p[k] === undefined) continue;
           if (!p[k] || typeof p[k] !== 'object' || Array.isArray(p[k]) || !Object.values(p[k]).every((v) => typeof v === 'string' && /^[01-]*$/.test(v) && v.length <= LOGIK_STEPS_MAX)) errors.push(`preset.${k}: { ID: "0011…" } – je Rasterschritt 0 oder 1${k === 'answers' ? ' (- = leer)' : ''}.`);

@@ -100,7 +100,8 @@ export function taskPointsOf(doc) {
         tasks.set(local.key, local);
       }
       // Code-Labor: Tests bewerten selbst, ohne Tests die Lehrkraft – zählt immer zur Aufgabe.
-      if (b.type === 'lab' && (b.lab === 'code' || (b.lab === 'sql' && b.preset?.check)) && b.id && local) {
+      // Logik mit Zeitdiagramm: gezeichnete Ausgänge gegen die Simulation (Anteil der Felder bzw. Zeilen).
+      if (b.type === 'lab' && (b.lab === 'code' || (b.lab === 'sql' && b.preset?.check) || (b.lab === 'logik' && b.preset?.timing)) && b.id && local) {
         byModule.set(`lab:${b.id}`, local);
         tasks.set(local.key, local);
       }

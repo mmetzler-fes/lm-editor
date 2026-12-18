@@ -1386,6 +1386,78 @@ export function logikGoalCheck(st, goal = st?.goal) {
   return { ok: !wrong, total, wrong, first, steps: offset };
 }
 
+/** Zufallszahlen 0…1 aus einem Text (fest: gleicher Text = gleiche Folge). */
+export function logikRng(text) {
+  let seed = 0;
+  for (const ch of String(text)) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  return () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+}
+
+/** Kommen in den Eingangsverläufen alle Kombinationen der Eingänge vor? (ids: Eingänge, n: Schritte) */
+export function logikCoversAll(signals, ids, n) {
+  if (!ids.length || 2 ** ids.length > n) return false;
+  const seen = new Set();
+  for (let k = 0; k < n; k++) seen.add(ids.map((id) => (String(signals?.[id] ?? '')[k] === '1' ? 1 : 0)).join(''));
+  return seen.size === 2 ** ids.length;
+}
+
+/** Ein Eingang allein: lo…hi Wechsel an zufälligen Stellen. */
+function logikOneSignal(n, rnd, lo, hi) {
+  const count = lo + Math.floor(rnd() * (hi - lo + 1));
+  const spots = Array.from({ length: n - 1 }, (_, i) => i + 1);
+  for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
+  const at = new Set(spots.slice(0, count));
+  let v = rnd() < 0.5 ? 1 : 0;
+  let out = '';
+  for (let k = 0; k < n; k++) { if (at.has(k)) v ^= 1; out += v; }
+  return out;
+}
+
+/**
+ * Eingangsverläufe, in denen jede Kombination der Eingänge vorkommt (wenn 2^Eingänge ≤ Schritte): Gray-Folge – je
+ * Wechsel ändert sich nur ein Eingang, bei vielen Schritten mehrmals –, mit zufälligem Start und zufälliger Reihenfolge der Eingänge, jede
+ * Kombination 1 oder mehr Schritte lang. Sonst je Eingang zufällig (randMin…randMax Wechsel). rnd: Zufall 0…1.
+ */
+export function logikCoverSignals(ids, n, rnd = Math.random, { randMin = 2, randMax = 6 } = {}) {
+  const k = ids.length;
+  const m = 2 ** k;
+  const lo = Math.max(1, Math.min(n - 1, Math.round(Number(randMin ?? 2))));
+  const hi = Math.max(lo, Math.min(n - 1, Math.round(Number(randMax ?? 6))));
+  if (!k) return {};
+  if (m > n || k === 1) return Object.fromEntries(ids.map((id) => [id, logikOneSignal(n, rnd, lo, hi)]));
+  const order = ids.map((id, i) => [id, i]);
+  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  const mask = Math.floor(rnd() * m);
+  const back = rnd() < 0.5;
+  // Bei vielen Schritten die Folge mehrmals durchlaufen (Gray-Folge ist zyklisch), damit es genug Wechsel gibt.
+  const reps = Math.max(1, Math.floor(n / (2 * m)));
+  const combos = Array.from({ length: m * reps }, (_, i) => { const g = (back ? m * reps - 1 - i : i) % m; return (g ^ (g >> 1)) ^ mask; });
+  const len = combos.map(() => 1);
+  for (let extra = n - combos.length; extra > 0; extra--) len[Math.floor(rnd() * combos.length)]++;
+  const out = Object.fromEntries(ids.map((id) => [id, '']));
+  combos.forEach((c, i) => order.forEach(([id], bit) => { out[id] += String((c >> bit) & 1).repeat(len[i]); }));
+  return out;
+}
+
+/**
+ * Eingänge des Zeitdiagramms ohne Verlauf auffüllen (Browser und Server gleich, fest aus den Namen der Eingänge):
+ * Fehlen alle – oder regenerate –, bekommen alle zusammen einen Verlauf mit allen Kombinationen; sonst nur die
+ * fehlenden je für sich. Gibt die neuen signals zurück (st bleibt unverändert) oder null, wenn nichts fehlte.
+ */
+export function logikFillSignals(st, { regenerate = false } = {}) {
+  if (!st?.timing) return null;
+  const n = logikSteps(st);
+  const ins = logikTimingRows(st).ins.map((r) => r.id);
+  const has = (id) => typeof st.signals?.[id] === 'string' && st.signals[id].length > 0;
+  const missing = ins.filter((id) => !has(id));
+  if (!missing.length && !regenerate) return null;
+  const opts = { randMin: st.randMin, randMax: st.randMax };
+  if (regenerate || missing.length === ins.length) return { ...(st.signals || {}), ...logikCoverSignals(ins, n, logikRng(`${ins.join(',')}:${n}`), opts) };
+  const out = { ...(st.signals || {}) };
+  for (const id of missing) out[id] = logikCoverSignals([id], n, logikRng(`${id}:${n}`), opts)[id];
+  return out;
+}
+
 /** Schüler bauen die Schaltung selbst und es gibt ein Soll (Bewertung der Schaltung möglich). */
 export const logikBuilds = (st) => !!(st?.goal && Array.isArray(st.goal.parts) && !st.lockAll);
 
@@ -1440,6 +1512,8 @@ export function logikExamScore(st) {
     return { fraction: sc.fraction, label: sc.label, userAnswer: logikAnswerText(st, 'answer', sim), correctAnswer: logikAnswerText(st, 'sim', sim), builds: false };
   }
   const byRows = st.score === 'rows';
+  // Eingänge ohne Verlauf wie im Labor auffüllen (logikFillSignals), sonst stünden sie hier auf 0.
+  if (timing) { const filled = logikFillSignals(st); if (filled) st = { ...st, signals: filled }; }
   const goalSt = { ...st, parts: st.goal.parts, wires: Array.isArray(st.goal.wires) ? st.goal.wires : [] };
   const outs = goalSt.parts.filter((p) => p.type === 'out');
   const gc = logikGoalCheck(st);

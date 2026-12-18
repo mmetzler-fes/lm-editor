@@ -323,3 +323,34 @@ test('Logik: Bewertung gebauter Schaltungen in Klassenarbeit und Übung (logikEx
   assert.equal(r.total, 4);
   assert.equal(r.score, 3);
 });
+
+test('Logik: erzeugte Eingangsverläufe enthalten alle Kombinationen (logikFillSignals, logikCoverSignals)', async () => {
+  const { logikFillSignals, logikCoverSignals, logikCoversAll, logikExamScore } = await import('../src/labs/lab-core.js');
+  const st = (ids, n, extra = {}) => ({ timing: true, steps: n, parts: ids.map((id) => ({ id, type: 'in', label: id.toUpperCase() })), ...extra });
+  for (const k of [1, 2, 3, 4]) {
+    const ids = ['a', 'b', 'c', 'd'].slice(0, k);
+    for (const n of [16, 2 ** k, 40]) {
+      const f = logikFillSignals(st(ids, n));
+      assert.ok(logikCoversAll(f, ids, n), `${k} Eingänge, ${n} Schritte`);
+      assert.ok(ids.every((id) => f[id].length === n));
+      // fest: gleiche Eingänge, gleicher Verlauf
+      assert.deepEqual(logikFillSignals(st(ids, n)), f);
+    }
+    for (let i = 0; i < 20; i++) assert.ok(logikCoversAll(logikCoverSignals(ids, 16), ids, 16));
+  }
+  // Mehr Kombinationen als Schritte: trotzdem Wechsel in jedem Eingang
+  const five = logikFillSignals(st(['a', 'b', 'c', 'd', 'e'], 16));
+  assert.ok(Object.values(five).every((v) => /0/.test(v) && /1/.test(v)));
+  // Vorhandene Verläufe bleiben, nur der fehlende kommt dazu
+  const part = logikFillSignals(st(['a', 'b'], 8, { signals: { a: '00001111' } }));
+  assert.equal(part.a, '00001111');
+  assert.match(part.b, /^(?=.*0)(?=.*1)[01]{8}$/);
+  assert.equal(logikFillSignals(st(['a'], 8, { signals: { a: '01010101' } })), null);
+  // Bewertung rechnet mit denselben Verläufen wie das Labor (Vorgabe ohne signals)
+  const io = [{ id: 's1', type: 'in', label: 'S1' }, { id: 's2', type: 'in', label: 'S2' }, { id: 'q', type: 'out', label: 'Q1' }];
+  const goal = { parts: [...io, { id: 'g', type: 'and' }], wires: [{ from: 's1', to: 'g', pin: 0 }, { from: 's2', to: 'g', pin: 1 }, { from: 'g', to: 'q', pin: 0 }] };
+  const base = { timing: true, steps: 8, parts: io, wires: [], goal };
+  const sig = logikFillSignals(base);
+  const want = Array.from({ length: 8 }, (_, k) => (sig.s1[k] === '1' && sig.s2[k] === '1' ? '1' : '0')).join('');
+  assert.match(logikExamScore({ ...base, parts: goal.parts, wires: goal.wires, answers: { q: want } }).label, /Diagramm: 8 von 8/);
+});

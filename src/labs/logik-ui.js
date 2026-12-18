@@ -6,7 +6,7 @@
 // ⏱ Zeitdiagramm: Eingänge über der Zeit (zeichnen, 🎲 Zufall, .ods), darunter die Ausgänge – Schüler zeichnen
 // sie und prüfen gegen die Simulation. Rechnen und Zeichnen: lab-core.js.
 
-import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg, logikGoalCheck, logikExamScore,
+import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg, logikGoalCheck, logikExamScore, logikFillSignals, logikCoverSignals, logikCoversAll,
   logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, logikScore, logikAnswerText, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
 import { h, svgPoint, field, mountZoomViewport, svgToPng } from './labs.js';
 import { fullView, keepFullWhile } from './full.js';
@@ -447,57 +447,42 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   const fileIn = h('input', { type: 'file', accept: '.ods,application/vnd.oasis.opendocument.spreadsheet', hidden: true, onchange: () => { const f = fileIn.files?.[0]; fileIn.value = ''; if (f) void importOds(f); } });
   el.append(fileIn);
 
-  /** Eingangsverlauf mit Wechseln – fest je Eingang (gleicher Name = gleicher Verlauf, auch nach dem Neuladen). */
-  function seededSignal(id, n) {
-    let seed = 0;
-    for (const ch of `${id}:${n}`) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
-    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
-    const lo = Math.max(1, Math.min(n - 1, Math.round(Number(st.randMin ?? 2))));
-    const hi = Math.max(lo, Math.min(n - 1, Math.round(Number(st.randMax ?? 6))));
-    const count = lo + Math.floor(rnd() * (hi - lo + 1));
-    const at = new Set();
-    for (let guard = 0; at.size < count && guard < 200; guard++) at.add(1 + Math.floor(rnd() * (n - 1)));
-    let v = rnd() < 0.5 ? 1 : 0;
-    let out = '';
-    for (let k = 0; k < n; k++) { if (at.has(k)) v ^= 1; out += v; }
-    return out;
-  }
   /**
-   * Eingänge ohne Verlauf bekommen einen – sonst stünde alles auf 0 und eine gebaute Schaltung ließe sich nicht testen
-   * (Feedback 2026-12-18). Schüler: beim Bauen und mit selbst eingeschaltetem Zeitdiagramm; die Lehrkraft beim
-   * Einschalten des Zeitdiagramms und bei neuen Eingängen (dann steht der Verlauf auch in der Vorgabe).
+   * Eingänge ohne Verlauf bekommen einen mit allen Kombinationen (logikFillSignals) – sonst stünde alles auf 0 und eine
+   * gebaute Schaltung ließe sich nicht testen (Feedback 2026-12-18). Erzeugte Verläufe (autoSignals) werden bei einem
+   * neuen Eingang ganz neu erzeugt, damit wieder alle Kombinationen vorkommen – nur bei der Lehrkraft und bei
+   * selbst eingeschaltetem Zeitdiagramm; Gezeichnetes und .ods bleiben.
    */
   function fillSignals() {
     if (!st.timing) return false;
-    const n = steps();
-    let filled = false;
-    for (const r of logikTimingRows(st).ins) {
-      if (typeof st.signals?.[r.id] === 'string' && st.signals[r.id].length) continue;
-      (st.signals ||= {})[r.id] = seededSignal(r.id, n);
-      filled = true;
-    }
-    if (filled) sim = null;
-    return filled;
+    const regenerate = !!st.autoSignals && (teacher || !!st.ownTiming) && logikTimingRows(st).ins.some((r) => !st.signals?.[r.id]);
+    const allMissing = logikTimingRows(st).ins.every((r) => !st.signals?.[r.id]);
+    const next = logikFillSignals(st, { regenerate });
+    if (!next) return false;
+    st.signals = next;
+    if (regenerate || allMissing) st.autoSignals = true;
+    sim = null;
+    return true;
   }
   function randomize() {
     const n = steps();
     const lo = Math.max(0, Math.min(n - 1, Math.round(Number(st.randMin ?? 2))));
     const hi = Math.max(lo, Math.min(n - 1, Math.round(Number(st.randMax ?? 6))));
-    st.signals = {};
-    for (const r of logikTimingRows(st).ins) {
-      const count = lo + Math.floor(Math.random() * (hi - lo + 1));
-      const spots = Array.from({ length: n - 1 }, (_, i) => i + 1);
-      for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
-      const at = new Set(spots.slice(0, count));
-      let v = Math.random() < 0.5 ? 1 : 0;
-      let out = '';
-      for (let k = 0; k < n; k++) { if (at.has(k)) v ^= 1; out += v; }
-      st.signals[r.id] = out;
+    const ids = logikTimingRows(st).ins.map((r) => r.id);
+    // Erst wie eingestellt (lo…hi Wechsel je Eingang), bis alle Kombinationen vorkommen; klappt das nicht, Gray-Folge.
+    const cover = 2 ** ids.length <= n;
+    let next = null;
+    for (let t = 0; t < 300 && !next; t++) {
+      const per = Object.fromEntries(ids.map((id) => [id, logikCoverSignals([id], n, Math.random, { randMin: lo, randMax: hi })[id]]));
+      if (!cover || ids.length < 2 || logikCoversAll(per, ids, n)) next = per;
     }
+    next ||= logikCoverSignals(ids, n, Math.random, { randMin: lo, randMax: hi });
+    st.signals = next || {};
+    st.autoSignals = true;
     marks = null;
     changed();
     render();
-    say(`🎲 Eingänge neu: ${lo === hi ? lo : `${lo} bis ${hi}`} Wechsel je Eingang`);
+    say(`🎲 Eingänge neu${logikCoversAll(st.signals, ids, n) ? ' – alle Kombinationen kommen vor' : `: ${lo === hi ? lo : `${lo} bis ${hi}`} Wechsel je Eingang`}`);
   }
   function exportOds() {
     const res = getSim();
@@ -566,6 +551,7 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     if (teacher) st.steps = Math.min(Math.max(data.length, 2), LOGIK_STEPS_MAX);
     const n = steps();
     st.signals = { ...(st.signals || {}) };
+    delete st.autoSignals;
     for (const { r, c } of cols) {
       let out = '';
       for (let k = 0; k < n; k++) { const v = String(data[k]?.[c] ?? '').trim().toLowerCase(); out += ['1', 'true', 'wahr', 'h', 'high'].includes(v) || Number(v.replace(',', '.')) >= 0.5 ? '1' : '0'; }
@@ -664,7 +650,7 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     let str = row.kind === 'in' ? sigOf(row.id) : ansOf(row.id);
     for (let k = a; k <= b; k++) str = setChar(str, k, v);
     paint.last = hit.k;
-    if (row.kind === 'in') (st.signals ||= {})[row.id] = str;
+    if (row.kind === 'in') { (st.signals ||= {})[row.id] = str; delete st.autoSignals; }
     else (st.answers ||= {})[row.id] = str;
     sim = row.kind === 'in' ? null : sim;
     paint.dirty = true;

@@ -464,7 +464,8 @@ function atomView(host) {
     const select = () => editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, getPos())));
     const act = (what) => {
       select();
-      if (what === 'edit') host.editBlock?.(blockOfNode(current), applyAt(editor, getPos));
+      // Dialog darüber: Tastatur und Einfügen gehören ihm, nicht dem markierten Baustein im Editor (sonst ersetzt Strg+V ihn).
+      if (what === 'edit') { editor.view.dom.blur(); host.editBlock?.(blockOfNode(current), applyAt(editor, getPos)); }
       else if (what === 'del') editor.commands.deleteSelection();
       else if (what === 'dup') duplicate(editor);
       else if (what === 'copy') void host.copyImage(blockOfNode(current));

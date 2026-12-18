@@ -498,6 +498,15 @@ export function mountLabs(root, { moduleId = '', mode = 'student', exam = false 
 }
 
 /**
+ * Den Fokus in den Dialog holen. Sonst bleibt er im Editor darunter, wo das Labor nach dem Doppelklick markiert
+ * ist: Strg+V ersetzte es dort durch den Text aus der Zwischenablage, Entf löschte es (2026-12-19).
+ */
+function takeFocus(box) {
+  box.tabIndex = -1;
+  try { box.focus({ preventScroll: true }); } catch (_) { /* egal */ }
+}
+
+/**
  * Labor nur ansehen und ausprobieren (z. B. eine Abgabe in der Ergebnisübersicht): wie für Schüler, nichts wird
  * gespeichert. Schließen mit ✕, Escape oder Klick daneben.
  */
@@ -524,6 +533,7 @@ export function openLabViewer(block, { title = '' } = {}) {
       host,
       h('div', { class: 'lab-dialog-foot' }, h('button', { type: 'button', class: 'lab-btn lab-btn-primary', onclick: close }, 'Schließen')));
     document.body.append(overlay);
+    takeFocus(box);
     void mountLab(host, block, { mode: 'student', saved: null, tools: false }).then((a) => { api = a; });
   });
 }
@@ -564,6 +574,7 @@ export function openLabDialog(block, { extras = [], own = false } = {}) {
         h('button', { type: 'button', class: 'lab-btn', onclick: () => close(null) }, 'Abbrechen'),
         h('button', { type: 'button', class: 'lab-btn lab-btn-primary', title: own ? 'In dein Blatt setzen' : 'Diesen Stand als Anfang für die Schüler ins Blatt übernehmen', onclick: () => close({ ...block, preset: api ? api.getState() : block.preset }) }, own ? 'Ins Blatt übernehmen' : 'Als Vorgabe übernehmen')));
     document.body.append(overlay);
+    takeFocus(box);
     void mountLab(host, block, { mode: own ? 'student' : 'teacher', saved: null, tools: false }).then((a) => { api = a; });
   });
 }

@@ -319,9 +319,14 @@ export async function closeInkEditor() {
 /** Ist gerade ein Stift-Editor offen? */
 export const inkEditorOpen = () => !!currentClose;
 
-export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = null, solutions = false, variant = 'blatt', paper = null, store = null, actions = [], onClose = null, laser = solutions, side = null, noExport = false, fit = null, role = null, solutionLayer = false, solutionTitle = '', solutionLabel = 'Lösung', onVariant = null }) {
+export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = null, solutions = false, variant = 'blatt', paper = null, store = null, actions = [], onClose = null, laser = solutions, side = null, noExport = false, fit = null, role = null, solutionLayer = false, solutionTitle = '', solutionLabel = 'Lösung', onVariant = null, askOnClose = false }) {
   const storeKey = `ink:${key}`;
   const saved = store ? await store.load() : await dbGet(storeKey);
+  // Lehrkraft (askOnClose): Stand beim Öffnen – ✕ fragt „Speichern oder Verwerfen?“, Verwerfen schreibt ihn zurück.
+  const openedRecord = askOnClose && saved ? JSON.parse(JSON.stringify(saved)) : null;
+  let touched = false;
+  let formsBase = null; // Eingaben kurz nach dem Öffnen (JSON) – zum Vergleich beim ✕
+  let labsBase = null; // Labore: ihr Stand auf dem Gerät beim Öffnen – [[Schlüssel, roh, memory]]
   const doc = saved?.v === 1 ? saved : { v: 1, bg: paper ? 'paper' : loadPdf ? 'pdf' : 'karo', pages: [{ items: [] }] };
   if (!loadPdf && doc.bg === 'pdf') doc.bg = paper ? 'paper' : 'karo';
   if (!paper && doc.bg === 'paper') doc.bg = loadPdf ? 'pdf' : 'karo';
@@ -1136,7 +1141,29 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     paintToolbar();
     void layout();
   });
-  $('.ink-close').addEventListener('click', () => close());
+  const labsNow = () => [...(paperView?.el.querySelectorAll('.lab-live[data-lab-key]') || [])]
+    .filter((el) => el._lab?.memory).map((el) => [el.dataset.labKey, el._lab.memory.get(el.dataset.labKey), el._lab.memory]);
+  const formsNow = () => { try { return JSON.stringify(paper?.capture?.(paperView.el) ?? null); } catch (_) { return null; } };
+  // Geändert seit dem Öffnen: Beschriftung (touched) oder Eingaben in Quizzen und Laboren.
+  const changedSinceOpen = () => touched || (!!paperView && !masked && formsBase !== null && formsNow() !== formsBase);
+  $('.ink-close').addEventListener('click', () => { if (askOnClose && changedSinceOpen()) void askClose(); else close(); });
+  /** ✕ bei der Lehrkraft nach Änderungen: Speichern, Verwerfen (Stand beim Öffnen) oder weiterarbeiten. */
+  function askClose() {
+    if (overlay.querySelector('.ink-ask-close')) return;
+    const box = document.createElement('div');
+    box.className = 'ink-ask-close';
+    box.setAttribute('role', 'alertdialog');
+    box.innerHTML = `<div class="ink-ask-card"><p><strong>Änderungen speichern?</strong></p>
+      <p class="ink-ask-sub">Seit dem Öffnen hat sich etwas geändert (Beschriftung, Eingaben, Labore). Verwerfen stellt den Stand vom Öffnen wieder her.</p>
+      <div class="ink-ask-btns"><button type="button" class="ink-ask-save">Speichern</button><button type="button" class="ink-ask-drop">Verwerfen</button><button type="button" class="ink-ask-cancel">Abbrechen</button></div></div>`;
+    const done = () => box.remove();
+    box.querySelector('.ink-ask-save').addEventListener('click', () => { done(); close(); });
+    box.querySelector('.ink-ask-drop').addEventListener('click', () => { done(); close({ discard: true }); });
+    box.querySelector('.ink-ask-cancel').addEventListener('click', done);
+    box.addEventListener('pointerdown', (e) => { if (e.target === box) done(); });
+    overlay.appendChild(box);
+    box.querySelector('.ink-ask-save').focus();
+  }
   $('.ink-feedback')?.addEventListener('click', () => window.lmOpenFeedback?.());
 
   // ---------- Seitenleiste: zu einer Seite springen ----------
@@ -1556,6 +1583,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   function changed() {
     paintToolbar();
     if (masked) return; // Arbeitsblatt: Ausprobiertes (Quizze, Labore) gehört nicht zur Lösung
+    touched = true;
     status('…');
     $('.ink-save').classList.add('ink-dirty');
     clearTimeout(saveTimer);
@@ -1571,6 +1599,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     if (!paperView || !paper?.capture) return;
     try { doc.forms = paper.capture(paperView.el); } catch (_) { /* Stand ohne Eingaben */ }
   }
+  let lastSave = null; // laufendes Speichern – Verwerfen wartet darauf, sonst überschriebe es den alten Stand
   async function persist() {
     clearTimeout(saveTimer);
     saveTimer = null;
@@ -1581,7 +1610,9 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     if (!paperNow) sheetPages = doc.pages;
     else layer = toLayer();
     const record = { ...doc, pages: sheetPages, layer, ...(masked ? { layer: masked.layer, forms: masked.forms } : {}) };
-    const ok = store ? await store.save(record) : await dbPut(storeKey, record);
+    const job = store ? store.save(record) : dbPut(storeKey, record);
+    lastSave = job;
+    const ok = await job;
     // Erst „sauber“, wenn seither nichts Neues dazukam (sonst läuft schon der nächste Timer).
     if (ok && !saveTimer) $('.ink-save').classList.remove('ink-dirty');
     const where = store?.label || 'auf diesem Gerät';
@@ -1764,6 +1795,8 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       requestAnimationFrame(reveal);
     });
     else reveal();
+    // Eingaben (Quizze, Labore) kurz nach dem Aufbau merken: ✕ erkennt daran Ausprobiertes (askOnClose).
+    if (askOnClose && formsBase === null) setTimeout(() => { if (paperView && !masked && formsBase === null) { formsBase = formsNow(); labsBase = labsNow(); } }, 1500);
     doc.pages = [{ items: fromLayer() }];
     bindInput(page);
     addKaroHandles();
@@ -5421,18 +5454,28 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   overlay.addEventListener('wheel', onWheel, { passive: false });
 
   let closing = null;
-  function close() {
+  function close({ discard = false } = {}) {
     // Zweimal (Knopf und Tab gleichzeitig): einmal schließen.
-    if (!closing) closing = closeNow();
+    if (!closing) closing = closeNow({ discard });
     return closing;
   }
-  async function closeNow() {
+  /** Verwerfen: den Stand vom Öffnen zurückschreiben (gab es keinen, ein leeres Blatt). */
+  async function restoreOpened() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    try { await lastSave; } catch (_) { /* egal – gleich kommt der alte Stand */ }
+    // Labore merken sich ihren Stand auch auf dem Gerät – sonst wäre das Ausprobierte beim nächsten Öffnen wieder da.
+    for (const [key, raw, memory] of labsBase || []) memory.set(key, raw);
+    const rec = openedRecord || { v: 1, bg: doc.bg, pages: [{ items: [] }], layer: { blocks: {} } };
+    return store ? store.save(rec) : dbPut(storeKey, rec);
+  }
+  async function closeNow({ discard = false } = {}) {
     if (document.activeElement?.classList?.contains('ink-text')) document.activeElement.blur();
     diagOff();
     // Speichern darf das Schließen nicht festhalten (iPad mit schwachem WLAN: ✕ reagierte nicht mehr). Es läuft weiter;
     // bleibt es aus, sagt es die Statuszeile der App bzw. die Warteschlange des Speichers.
     let slow = false;
-    await Promise.race([persist(), new Promise((r) => setTimeout(() => { slow = true; r(); }, 5000))]);
+    await Promise.race([discard ? restoreOpened() : persist(), new Promise((r) => setTimeout(() => { slow = true; r(); }, 5000))]);
     if (slow) console.warn('Stift-Editor: Speichern dauert – Editor wird trotzdem geschlossen.');
     void store?.flush?.();
     unwatch?.();

@@ -210,6 +210,16 @@ function save(key, record) {
 function forget(key) {
   try { localStorage.removeItem(STORE + key); } catch (_) { /* egal */ }
 }
+// Ausstehendes Merken je Labor (400 ms nach der letzten Änderung) – Zurücksetzen bricht es ab.
+const pendingSave = new Map();
+/** Gemerkter Stand eines Labors auf dem Gerät (roh) – für „Verwerfen“ im Stift-Editor. */
+export const labMemory = (key) => { try { return localStorage.getItem(STORE + key); } catch (_) { return null; } };
+/** Gemerkten Stand zurücksetzen (null = vergessen); bricht ein noch ausstehendes Merken ab. */
+export function setLabMemory(key, raw) {
+  clearTimeout(pendingSave.get(key));
+  pendingSave.delete(key);
+  try { if (raw == null) localStorage.removeItem(STORE + key); else localStorage.setItem(STORE + key, raw); } catch (_) { /* egal */ }
+}
 
 /** Kleiner Element-Baukasten für die Labor-Oberflächen. */
 export function h(tag, attrs = {}, ...kids) {
@@ -426,7 +436,8 @@ export function mountLabs(root, { moduleId = '', mode = 'student', exam = false 
       if (teacher) return;
       clearTimeout(timer);
       if (state === null) { forget(key); return; }
-      timer = setTimeout(() => save(key, { state, presetHash, initHash, at: Date.now() }), 400);
+      timer = setTimeout(() => { pendingSave.delete(key); save(key, { state, presetHash, initHash, at: Date.now() }); }, 400);
+      pendingSave.set(key, timer);
     };
     el.classList.add('lab-live');
     void mountLab(el, block, { mode, saved, exam, onChange: (s) => { persist(s); el.dispatchEvent(new CustomEvent('lm-lab-change', { bubbles: true })); } })
@@ -436,6 +447,8 @@ export function mountLabs(root, { moduleId = '', mode = 'student', exam = false 
         if (saved) el._lmSpace?.personal(); // Höhe mit eigenem Stand gilt nur auf diesem Gerät
         el._lab = {
           getState: () => api.getState(),
+          // Gerätestand (localStorage) lesen/zurücksetzen – der Stift-Editor setzt ihn beim Verwerfen zurück.
+          memory: { get: labMemory, set: setLabMemory },
           // Bewertbare Antwort (SQL-Labor mit Musterlösung) für Durchlauf und Klassenarbeit – sonst null.
           answer: () => api.answer?.(block.id || el.closest('[data-bid]')?.dataset.bid || key) ?? null,
           // Stift-Editor: Die Anlage gilt so, wie sie im Dokument steht (dort wird sie nur bedient) – auch wenn ein

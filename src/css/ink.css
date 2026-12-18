@@ -477,3 +477,13 @@ body.ink-open { overflow: hidden; }
 
 /* Arbeitsblatt ohne Lehrerlösung: Schreibwerkzeuge zurückgenommen – ein Klick sagt, wo geschrieben wird. */
 .ink-masked .ink-tools [data-tool]:not([data-tool="select"]):not([data-tool="area"]):not([data-tool="laser"]) { opacity: 0.45; }
+
+/* ✕ bei der Lehrkraft: Änderungen speichern oder verwerfen */
+.ink-ask-close { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.35); }
+.ink-ask-card { background: #fff; border-radius: 10px; padding: 18px 20px; max-width: 420px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25); font-size: 15px; }
+.ink-ask-card p { margin: 0 0 8px; }
+.ink-ask-sub { color: #555; font-size: 13px; }
+.ink-ask-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+.ink-ask-btns button { padding: 7px 14px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; font: inherit; cursor: pointer; }
+.ink-ask-btns .ink-ask-save { background: #2563eb; border-color: #2563eb; color: #fff; }
+.ink-ask-btns .ink-ask-drop { color: #b91c1c; border-color: #fca5a5; }

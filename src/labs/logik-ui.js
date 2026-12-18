@@ -325,7 +325,8 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
       else {
         if (!st.steps) st.steps = 16;
         // Schüler schalten es selbst ein: Sie zeichnen die Eingänge (oder 🎲), Startverlauf ist schon da.
-        if (!teacher) st.ownTiming = true;
+        // Jedes Einschalten bringt frische Verläufe mit allen Kombinationen – auch wenn noch alte gespeichert sind.
+        if (!teacher) { st.ownTiming = true; delete st.signals; delete st.answers; }
         fillSignals();
       }
       e.currentTarget.classList.toggle('lab-on', !!st.timing);

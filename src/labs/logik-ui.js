@@ -2,16 +2,22 @@
 //
 // Teile aus der Leiste einfügen, ziehen (Raster), Eingänge antippen = schalten, vom Ausgang eines Teils
 // (rechts) zu einem Eingang (links) ziehen = Draht. Draht oder Teil antippen und ✕ / Entf = löschen.
-// Wahrheitstabelle für bis zu 6 Eingänge. Rechnen und Zeichnen: lab-core.js.
+// Wahrheitstabelle für bis zu 6 Eingänge. Flipflops (SR, RS) und Zeitglieder (TON, TOF, TP) laufen in Echtzeit.
+// ⏱ Zeitdiagramm: Eingänge über der Zeit (zeichnen, 🎲 Zufall, .ods), darunter die Ausgänge – Schüler zeichnen
+// sie und prüfen gegen die Simulation. Rechnen und Zeichnen: lab-core.js.
 
-import { logikSvg, logikShape, logikPin, logikWirePath, logikTruthTable, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
+import { logikSvg, logikShape, logikPin, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg,
+  logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
 import { h, svgPoint, field } from './labs.js';
+import { odsFromRows, rowsFromOds } from './logik-ods.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const PALETTE = [['in', 'Eingang', 'Schalter (0/1)'], ['out', 'Ausgang', 'Lampe'], ['and', '&', 'UND'], ['or', '≥1', 'ODER'], ['not', '1 ○', 'NICHT'],
-  ['nand', '& ○', 'NAND'], ['nor', '≥1 ○', 'NOR'], ['xor', '=1', 'XOR (Exklusiv-ODER)'], ['xnor', '=1 ○', 'XNOR (Äquivalenz)']];
+  ['nand', '& ○', 'NAND'], ['nor', '≥1 ○', 'NOR'], ['xor', '=1', 'XOR (Exklusiv-ODER)'], ['xnor', '=1 ○', 'XNOR (Äquivalenz)'],
+  ['sr', 'SR', 'SR-Flipflop, rücksetzdominant (S, R1)'], ['rs', 'RS', 'RS-Flipflop, setzdominant (R, S1)'],
+  ['ton', 'TON', 'Einschaltverzögerung'], ['tof', 'TOF', 'Ausschaltverzögerung'], ['tp', 'TP', 'Impuls']];
 
-export function mount(el, { state, mode, onChange, say = () => {} }) {
+export function mount(el, { state, mode, onChange, say = () => {}, exam = false }) {
   let st = clone(state);
   let sel = null; // Teil-ID oder „w<Index>“ für einen Draht
   let drag = null;
@@ -23,15 +29,53 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   const byId = (id) => parts().find((p) => p.id === id);
   const fixedPart = (p) => !teacher && (p.locked || st.lockAll);
   const fixedWire = (w) => !teacher && (w.locked || st.lockAll);
-  const changed = () => onChange(clone(st));
+  const changed = () => { sim = null; onChange(clone(st)); };
 
   const palette = h('div', { class: 'lab-row lab-tools lab-palette' });
   const canvas = h('div', { class: 'lab-canvas', tabindex: '0', title: 'Teile ziehen · Eingang antippen = schalten · vom Ausgang (rechts) zum Eingang (links) ziehen = Draht' });
   const selBar = h('div', { class: 'lab-row lab-selbar' });
   const table = h('div', { class: 'lab-truth' });
-  el.append(palette, canvas, selBar, table);
+  const timing = h('div', { class: 'logik-timing' });
+  el.append(palette, canvas, selBar, table, timing);
+
+  // ---------- Echtzeit (ohne Zeitdiagramm): Speicher und Zeitglieder ----------
+  let mem = {};
+  let levels = null;
+  let lastT = performance.now();
+  let ticker = null;
+  const hasTimers = () => parts().some((p) => LOGIK_TYPES[p.type]?.timer);
+  function step() {
+    const now = performance.now();
+    const r = logikStep(st, null, mem, (now - lastT) / 1000);
+    lastT = now;
+    mem = r.mem;
+    const changedLv = JSON.stringify(r.levels) !== JSON.stringify(levels);
+    levels = r.levels;
+    return changedLv;
+  }
+  function syncTicker() {
+    const want = !st.timing && hasTimers();
+    if (want && !ticker) { lastT = performance.now(); ticker = setInterval(() => { if (!el.isConnected) { clearInterval(ticker); ticker = null; return; } if (!drag && step()) render(false); }, 100); }
+    if (!want && ticker) { clearInterval(ticker); ticker = null; }
+  }
+
+  // ---------- Zeitdiagramm ----------
+  let sim = null; // Simulation (wird nach jeder Änderung neu gerechnet)
+  let cursor = null; // Schritt, dessen Pegel die Schaltung zeigt
+  let marks = null; // Ergebnis von ✓ Prüfen
+  let showSim = false;
+  let paint = null;
+  const getSim = () => (sim ||= logikTiming(st));
+  const simVisible = () => teacher || (showSim && st.showSim && !exam);
+  const canInputs = () => teacher || !!st.freeInputs;
+  const steps = () => logikSteps(st);
 
   const nextLabel = (type) => {
+    if (logikHasMemory({ type })) {
+      const all = new Set(parts().map((p) => String(p.label ?? '').trim()));
+      const pre = LOGIK_TYPES[type].timer ? 'T' : 'Q';
+      for (let n = 1; n < 100; n++) if (!all.has(`${pre}${n}`)) return `${pre}${n}`;
+    }
     const used = new Set(parts().filter((p) => p.type === type).map((p) => p.label));
     if (type === 'in') { for (let c = 97; c < 123; c++) if (!used.has(String.fromCharCode(c))) return String.fromCharCode(c); }
     for (let n = 1; n < 100; n++) { const l = type === 'out' ? (n === 1 && !used.has('Q') ? 'Q' : `Q${n}`) : ''; if (!used.has(l)) return l; }
@@ -60,11 +104,13 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     }
     const [x, y] = spot || [xs[0], parts().reduce((m, q) => Math.max(m, q.y + logikShape(q).h + 1), 1)];
     const p = { id: uid(), type, x, y };
-    if (type === 'in' || type === 'out') p.label = nextLabel(type);
-    if (!['in', 'out', 'not'].includes(type)) p.n = 2;
+    if (type === 'in' || type === 'out' || logikHasMemory(p)) p.label = nextLabel(type);
+    if (LOGIK_TYPES[type]?.timer) p.pt = 2;
+    if (!['in', 'out', 'not'].includes(type) && !LOGIK_TYPES[type]?.pins) p.n = 2;
     parts().push(p);
     sel = p.id;
     changed();
+    syncTicker();
     render();
   }
   function removeSel() {
@@ -189,6 +235,7 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     pending = null;
     if (d.kind === 'part') {
       if (d.moved) changed();
+      else if (d.part.type === 'in' && st.timing) say('Im Zeitdiagramm kommen die Eingänge aus dem Diagramm unten.');
       else if (d.part.type === 'in') { d.part.on = !d.part.on; changed(); }
     } else if (e.type === 'pointerup') {
       const target = hitPin(toGrid(e));
@@ -204,13 +251,26 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
   // ---------- Leisten ----------
   palette.append(...PALETTE.map(([type, label, title]) => h('button', { type: 'button', class: 'lab-btn lab-gate', title: `${title} einfügen`, onclick: () => add(type) }, label)),
     h('button', { type: 'button', class: 'lab-btn', title: 'Wahrheitstabelle zeigen/ausblenden', onclick: () => { showTable = !showTable; render(); } }, '▦ Tabelle'));
+  if (teacher || !st.timing) {
+    palette.append(h('button', { type: 'button', class: `lab-btn${st.timing ? ' lab-on' : ''}`, title: 'Zeitdiagramm (Impulsdiagramm) unter der Schaltung ein/aus', onclick: (e) => {
+      st.timing = !st.timing;
+      if (!st.timing) delete st.timing;
+      else if (!st.steps) st.steps = 16;
+      e.currentTarget.classList.toggle('lab-on', !!st.timing);
+      cursor = null;
+      marks = null;
+      changed();
+      syncTicker();
+      render();
+    } }, '⏱ Zeitdiagramm'));
+  }
   if (teacher) {
     palette.append(h('label', { class: 'lab-check', title: 'Alle Teile und Drähte der Vorgabe sind für Schüler fest (Eingänge schalten geht weiter)' },
       h('input', { type: 'checkbox', checked: !!st.lockAll, onchange: (e) => { st.lockAll = e.target.checked; changed(); } }), ' Vorgabe fest'));
   }
 
   function renderSel() {
-    if (!sel) { selBar.replaceChildren(h('span', { class: 'lab-hint', text: 'Teil oder Draht antippen zum Bearbeiten · Eingang antippen = schalten' })); return; }
+    if (!sel) { selBar.replaceChildren(h('span', { class: 'lab-hint', text: st.timing ? `Teil oder Draht antippen zum Bearbeiten${simVisible() ? ' · Zeitpunkt im Diagramm zeigen/antippen = Pegel in der Schaltung' : ''}` : 'Teil oder Draht antippen zum Bearbeiten · Eingang antippen = schalten' })); return; }
     if (sel.startsWith('w') && !byId(sel)) {
       const w = wires()[Number(sel.slice(1))];
       selBar.replaceChildren(h('span', { text: 'Draht ' }), w && !fixedWire(w) ? h('button', { type: 'button', class: 'lab-btn', onclick: removeSel }, '✕ Löschen') : h('span', { text: '🔒' }));
@@ -221,8 +281,17 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
     const fixed = fixedPart(p);
     const info = LOGIK_TYPES[p.type];
     const kids = [h('strong', { text: `${info?.label || p.type} ` })];
-    if (p.type === 'in' || p.type === 'out' || teacher) kids.push(h('label', {}, ' Name ', field(p.label ?? '', (v) => { p.label = v.trim(); changed(); render(); }, { size: 4, disabled: fixed && p.type !== 'in' && p.type !== 'out' ? true : fixed })));
-    if (!['in', 'out', 'not'].includes(p.type)) {
+    if (p.type === 'in' || p.type === 'out' || logikHasMemory(p) || teacher) kids.push(h('label', {}, ' Name ', field(p.label ?? '', (v) => { p.label = v.trim(); changed(); render(); }, { size: 4, disabled: fixed && p.type !== 'in' && p.type !== 'out' ? true : fixed })));
+    if (LOGIK_TYPES[p.type]?.timer) {
+      kids.push(h('label', { title: 'Zeitwert PT in Sekunden' }, ' PT ', field(String(logikPt(p)).replace('.', ','), (v) => {
+        const n = Number(String(v).replace(',', '.'));
+        if (!(n >= 0 && n <= 3600)) { say('PT: Zeit in Sekunden, 0 bis 3600.'); render(); return; }
+        p.pt = n;
+        changed();
+        render();
+      }, { size: 4, disabled: fixed }), ' s'));
+    }
+    if (!['in', 'out', 'not'].includes(p.type) && !LOGIK_TYPES[p.type]?.pins) {
       kids.push(h('label', {}, ' Eingänge ', h('select', { disabled: fixed, onchange: (e) => {
         p.n = Number(e.target.value);
         st.wires = wires().filter((w) => !(w.to === p.id && (w.pin ?? 0) >= p.n));
@@ -248,11 +317,222 @@ export function mount(el, { state, mode, onChange, say = () => {} }) {
       table.replaceChildren(h('p', { class: 'lab-err', text: err instanceof LabError ? err.message : String(err) }));
     }
   }
-  function render(all = true) {
-    canvas.innerHTML = logikSvg(st, { selected: sel, pending });
-    if (all) { renderSel(); renderTable(); }
+  // ---------- Zeitdiagramm: Bedienung ----------
+  const sigOf = (id) => String(st.signals?.[id] ?? '').padEnd(steps(), '0').slice(0, steps());
+  const ansOf = (id) => String(st.answers?.[id] ?? '').padEnd(steps(), '-').slice(0, steps());
+  const setChar = (str, k, c) => str.slice(0, k) + c + str.slice(k + 1);
+  const editable = (row) => (row.kind === 'in' ? canInputs() : !teacher);
+  const diag = h('div', { class: 'logik-diagram' });
+  const diagBar = h('div', { class: 'lab-row logik-diagbar' });
+  const diagOpts = h('div', { class: 'lab-row logik-diagopts' });
+  const fileIn = h('input', { type: 'file', accept: '.ods,application/vnd.oasis.opendocument.spreadsheet', hidden: true, onchange: () => { const f = fileIn.files?.[0]; fileIn.value = ''; if (f) void importOds(f); } });
+  timing.append(diagBar, diag, diagOpts, fileIn);
+
+  function randomize() {
+    const n = steps();
+    const lo = Math.max(0, Math.min(n - 1, Math.round(Number(st.randMin ?? 2))));
+    const hi = Math.max(lo, Math.min(n - 1, Math.round(Number(st.randMax ?? 6))));
+    st.signals = {};
+    for (const r of logikTimingRows(st).ins) {
+      const count = lo + Math.floor(Math.random() * (hi - lo + 1));
+      const spots = Array.from({ length: n - 1 }, (_, i) => i + 1);
+      for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
+      const at = new Set(spots.slice(0, count));
+      let v = Math.random() < 0.5 ? 1 : 0;
+      let out = '';
+      for (let k = 0; k < n; k++) { if (at.has(k)) v ^= 1; out += v; }
+      st.signals[r.id] = out;
+    }
+    marks = null;
+    changed();
+    render();
+    say(`🎲 Eingänge neu: ${lo === hi ? lo : `${lo} bis ${hi}`} Wechsel je Eingang`);
+  }
+  function exportOds() {
+    const res = getSim();
+    const { ins, outs } = res.rows;
+    const dt = logikDt(st);
+    const head = [`t in s`, ...ins.map((r) => r.name), ...outs.map((r) => r.name)];
+    const rows = [head];
+    for (let k = 0; k < res.steps; k++) {
+      const outVals = outs.map((r) => {
+        if (simVisible()) return res.levels[k][r.id] ?? '';
+        const c = ansOf(r.id)[k];
+        return c === '-' ? '' : Number(c);
+      });
+      rows.push([Math.round(k * dt * 1000) / 1000, ...ins.map((r) => Number(sigOf(r.id)[k])), ...outVals]);
+    }
+    const blob = new Blob([odsFromRows(rows)], { type: 'application/vnd.oasis.opendocument.spreadsheet' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: 'Zeitdiagramm.ods' });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  async function importOds(file) {
+    let rows;
+    try { rows = rowsFromOds(await file.arrayBuffer()); } catch (err) { say(`⚠ ${err.message}`); return; }
+    const head = (rows[0] || []).map((c) => String(c).trim().toLowerCase());
+    const data = rows.slice(1).filter((r) => r.some((c) => String(c).trim() !== ''));
+    const ins = logikTimingRows(st).ins;
+    const cols = ins.map((r) => ({ r, c: head.indexOf(r.name.toLowerCase()) })).filter((x) => x.c >= 0);
+    if (!cols.length) { say(`⚠ Keine Spalte passt – erste Zeile mit den Namen der Eingänge (${ins.map((r) => r.name).join(', ')}).`); return; }
+    if (!data.length) { say('⚠ Unter den Namen stehen keine Werte.'); return; }
+    if (teacher) st.steps = Math.min(Math.max(data.length, 2), LOGIK_STEPS_MAX);
+    const n = steps();
+    st.signals = { ...(st.signals || {}) };
+    for (const { r, c } of cols) {
+      let out = '';
+      for (let k = 0; k < n; k++) { const v = String(data[k]?.[c] ?? '').trim().toLowerCase(); out += ['1', 'true', 'wahr', 'h', 'high'].includes(v) || Number(v.replace(',', '.')) >= 0.5 ? '1' : '0'; }
+      st.signals[r.id] = out;
+    }
+    marks = null;
+    changed();
+    render();
+    const miss = ins.filter((r) => !cols.some((x) => x.r === r)).map((r) => r.name);
+    say(`⬆ ${cols.length} Eingänge, ${n} Schritte übernommen${miss.length ? ` – ohne Spalte: ${miss.join(', ')}` : ''}`);
+  }
+  function doCheck() {
+    const res = logikTimingCheck(st, getSim());
+    marks = res.marks;
+    renderTiming();
+    const wrong = Object.values(res.marks).flat();
+    if (!res.total) say('Nichts zu prüfen – die Schaltung hat keinen Ausgang mit eindeutigem Pegel.');
+    else if (!wrong.length) say('✓ Alles richtig.');
+    else {
+      const miss = wrong.filter((m) => m.kind === 'missing').length;
+      say(`${res.right} von ${res.total} Feldern richtig${miss ? ` · ${miss} noch leer (gelb)` : ''} · falsch: rot`);
+    }
   }
 
+  function renderTimingBars() {
+    const kids = [];
+    if (canInputs()) {
+      kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Eingänge zufällig erzeugen', onclick: randomize }, '🎲 Zufall'),
+        h('label', { class: 'lab-setting', title: 'Wechsel je Eingang im Anzeigebereich' }, 'Wechsel ',
+          field(String(st.randMin ?? 2), (v) => { st.randMin = Math.max(0, Math.round(Number(v) || 0)); changed(); }, { size: 2 }), ' bis ',
+          field(String(st.randMax ?? 6), (v) => { st.randMax = Math.max(0, Math.round(Number(v) || 0)); changed(); }, { size: 2 })),
+        h('button', { type: 'button', class: 'lab-btn', title: 'Eingänge aus einer Tabelle (.ods) übernehmen: erste Zeile Namen, darunter 0/1 je Schritt', onclick: () => fileIn.click() }, '⬆ .ods'));
+    }
+    kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Zeitdiagramm als Tabelle (.ods) speichern', onclick: exportOds }, '⬇ .ods'));
+    if (!teacher) {
+      if (st.check !== false && !exam) kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Gezeichnete Ausgänge mit der Schaltung vergleichen', onclick: doCheck }, '✓ Prüfen'));
+      if (st.showSim && !exam) {
+        kids.push(h('button', { type: 'button', class: `lab-btn${showSim ? ' lab-on' : ''}`, title: 'Ausgänge der Schaltung blass hinter der eigenen Zeichnung zeigen', onclick: () => { showSim = !showSim; render(); } }, '👁 Simulation'));
+      }
+      kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Gezeichnete Ausgänge löschen', onclick: () => {
+        if (!st.answers || !Object.keys(st.answers).length) return;
+        if (!confirm('Alle gezeichneten Ausgänge löschen?')) return;
+        delete st.answers;
+        marks = null;
+        changed();
+        render();
+      } }, '✕ Ausgänge leeren'));
+    }
+    kids.push(h('span', { class: 'lab-hint', text: teacher ? 'Eingänge zeichnen: obere Hälfte = 1, untere = 0 (ziehen malt weiter)'
+      : 'Ausgänge zeichnen: obere Hälfte = 1, untere = 0 (ziehen malt weiter)' }));
+    diagBar.replaceChildren(...kids);
+    if (!teacher) { diagOpts.replaceChildren(); return; }
+    const num = (v, d) => { const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) ? n : d; };
+    diagOpts.replaceChildren(
+      h('label', { class: 'lab-setting', title: 'Anzahl der Rasterschritte' }, 'Schritte ', field(String(steps()), (v) => { st.steps = Math.min(Math.max(Math.round(num(v, 16)), 2), LOGIK_STEPS_MAX); changed(); render(); }, { size: 3 })),
+      h('label', { class: 'lab-setting', title: 'Dauer eines Rasterschritts (für TON, TOF, TP)' }, 'Raster ', field(String(logikDt(st)).replace('.', ','), (v) => { const n = num(v, 1); if (n > 0) st.dt = n; changed(); render(); }, { size: 3 }), ' s'),
+      h('span', { class: 'lab-label', text: 'Schüler:' }),
+      ...[['freeInputs', 'Eingänge selbst zeichnen', 'Schüler zeichnen die Eingänge selbst bzw. erzeugen sie mit 🎲'],
+        ['showSim', 'Simulation einblenden', 'Schüler dürfen die richtigen Ausgänge blass einblenden (verrät die Lösung)'],
+        ['check', '✓ Prüfen', 'Schüler vergleichen ihre Zeichnung mit der Schaltung (falsche Felder rot)', true]].map(([k, label, title, dflt]) =>
+        h('label', { class: 'lab-check', title }, h('input', { type: 'checkbox', checked: dflt ? st[k] !== false : !!st[k], onchange: (e) => {
+          if (dflt) { if (e.target.checked) delete st[k]; else st[k] = false; } else if (e.target.checked) st[k] = true; else delete st[k];
+          changed();
+        } }), ` ${label}`)));
+  }
+  function renderTiming() {
+    timing.hidden = !st.timing;
+    if (!st.timing) return;
+    const res = getSim();
+    const edit = {};
+    for (const r of logikTimingGeom(st).rows) if (editable(r)) edit[r.id] = true;
+    diag.innerHTML = logikTimingSvg(st, { sim: res, outs: teacher ? 'sim' : simVisible() ? 'both' : 'answer', marks, cursor, edit });
+    // Nicht breiter als etwa 1,2-fach der Druckgröße – sonst werden wenige Schritte riesig.
+    const svg = diag.querySelector('svg');
+    if (svg) svg.style.maxWidth = `${Math.round(logikTimingGeom(st).W * 45)}px`;
+  }
+
+  const diagHit = (e) => {
+    const svg = diag.querySelector('svg');
+    if (!svg) return null;
+    const [x, y] = svgPoint(svg, e);
+    const g = logikTimingGeom(st);
+    const k = Math.floor((x - g.x0) / g.cw);
+    const row = g.rows.find((r) => y >= r.y && y < r.y + g.rowH) || null;
+    return { g, k: Math.max(0, Math.min(g.steps - 1, k)), inside: k >= 0 && k < g.steps, x, y, row };
+  };
+  const paintAt = (hit) => {
+    const { g, row } = paint;
+    const v = hit.y - row.y < (g.hi + g.lo) / 2 ? '1' : '0';
+    const from = paint.last ?? hit.k;
+    const [a, b] = from <= hit.k ? [from, hit.k] : [hit.k, from];
+    let str = row.kind === 'in' ? sigOf(row.id) : ansOf(row.id);
+    for (let k = a; k <= b; k++) str = setChar(str, k, v);
+    paint.last = hit.k;
+    if (row.kind === 'in') (st.signals ||= {})[row.id] = str;
+    else (st.answers ||= {})[row.id] = str;
+    sim = row.kind === 'in' ? null : sim;
+    paint.dirty = true;
+    renderTiming();
+  };
+  diag.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const hit = diagHit(e);
+    if (!hit || !hit.inside) return;
+    if (hit.row && editable(hit.row)) {
+      e.preventDefault();
+      diag.setPointerCapture(e.pointerId);
+      paint = { g: hit.g, row: hit.row, last: null, dirty: false };
+      marks = null;
+      paintAt(hit);
+      return;
+    }
+    cursor = cursor === hit.k ? null : hit.k;
+    render(false);
+  });
+  diag.addEventListener('pointermove', (e) => {
+    const hit = diagHit(e);
+    if (paint) { if (hit) paintAt(hit); return; }
+    if (e.pointerType !== 'mouse' || !hit) return;
+    const k = hit.inside ? hit.k : null;
+    if (k !== cursor) { cursor = k; render(false); }
+  });
+  const paintEnd = () => {
+    if (!paint) return;
+    const dirty = paint.dirty;
+    paint = null;
+    if (dirty) changed();
+    render(false);
+  };
+  diag.addEventListener('pointerup', paintEnd);
+  diag.addEventListener('pointercancel', paintEnd);
+  diag.addEventListener('pointerleave', (e) => { if (!paint && e.pointerType === 'mouse' && cursor !== null) { cursor = null; render(false); } });
+
+  function render(all = true) {
+    if (st.timing) {
+      const res = getSim();
+      const lv = cursor !== null && simVisible() ? res.levels[Math.min(cursor, res.steps - 1)] : null;
+      canvas.innerHTML = logikSvg(st, { selected: sel, pending, levels: lv, neutral: !lv });
+      renderTiming();
+    } else {
+      step();
+      canvas.innerHTML = logikSvg(st, { selected: sel, pending, levels });
+      timing.hidden = true;
+    }
+    if (all) { renderSel(); renderTable(); if (st.timing) renderTimingBars(); }
+  }
+
+  syncTicker();
   render();
-  return { getState: () => clone(st), setState: (s) => { st = clone(s); sel = null; render(); }, destroy: () => el.replaceChildren() };
+  return {
+    getState: () => clone(st),
+    setState: (s) => { st = clone(s); sel = null; sim = null; marks = null; mem = {}; levels = null; syncTicker(); render(); },
+    destroy: () => { if (ticker) clearInterval(ticker); ticker = null; el.replaceChildren(); },
+  };
 }

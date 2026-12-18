@@ -21,7 +21,7 @@ export const LABS = [
   { name: 'zeiger', label: 'Zeigerlabor', icon: '↗', what: 'Zeiger als komplexe Zahlen zeichnen, verschieben und berechnen' },
   { name: 'bode', label: 'Bode-Diagramm', icon: '〽', what: 'Amplituden- und Phasengang einer Übertragungsfunktion H(jω)' },
   { name: 'ortskurve', label: 'Ortskurve', icon: '⤿', what: 'Ortskurve Z(f) oder H(ω) in der komplexen Ebene' },
-  { name: 'logik', label: 'Logikschaltung', icon: '&', what: 'Gatter verbinden, Eingänge schalten, Wahrheitstabelle' },
+  { name: 'logik', label: 'Logikschaltung', icon: '&', what: 'Gatter, Flipflops und Zeitglieder verbinden, Eingänge schalten, Wahrheitstabelle, Zeitdiagramm' },
   { name: 'regelkreis', label: 'Regelungstechnik-Labor', icon: '🎛', what: 'Regelkreis aus Regler und hintereinandergeschalteten Streckengliedern mit Anlage: Sprungantworten, Reglereinstellung, Zwei- und Dreipunktregler' },
   { name: 'sps', label: 'SPS-Labor', icon: '⏭', what: 'Ablaufkette (IEC 61131-3) mit Zuordnungstabelle erstellen und simulieren' },
   { name: 'spspro', label: 'SPS-Labor Pro', icon: '🧩', what: 'Bausteine OB1, FB, FC, DB in SCL und FUP mit Anlage und HMI simulieren' },
@@ -907,8 +907,19 @@ export const LOGIK_TYPES = {
   nor: { label: 'NOR', sym: '≥1', neg: true },
   xor: { label: 'XOR', sym: '=1' },
   xnor: { label: 'XNOR', sym: '=1', neg: true },
+  // Speicher (wie im FUP von TIA): Der Eingang mit der 1 ist dominant.
+  sr: { label: 'SR-Flipflop (rücksetzdominant)', sym: 'SR', pins: ['S', 'R1'], mem: true },
+  rs: { label: 'RS-Flipflop (setzdominant)', sym: 'RS', pins: ['R', 'S1'], mem: true },
+  // Zeitglieder nach IEC 61131-3; PT in Sekunden (part.pt).
+  ton: { label: 'Einschaltverzögerung', sym: 'TON', pins: ['IN'], timer: true },
+  tof: { label: 'Ausschaltverzögerung', sym: 'TOF', pins: ['IN'], timer: true },
+  tp: { label: 'Impuls', sym: 'TP', pins: ['IN'], timer: true },
 };
 export const LOGIK_UNIT = 0.5;
+/** Teil mit eigenem Zustand (Flipflop, Zeitglied). */
+export const logikHasMemory = (part) => !!(LOGIK_TYPES[part?.type]?.mem || LOGIK_TYPES[part?.type]?.timer);
+/** PT eines Zeitglieds in Sekunden (Vorgabe 2). */
+export const logikPt = (part) => Math.max(0, num(Number(part?.pt), 2));
 
 /** Anzahl Eingänge, Breite und Höhe (Raster) eines Teils. */
 export function logikShape(part) {
@@ -916,6 +927,7 @@ export function logikShape(part) {
   if (!info) return { ins: 0, outs: 0, w: 2, h: 2 };
   if (part.type === 'in') return { ins: 0, outs: 1, w: 2, h: 2 };
   if (part.type === 'out') return { ins: 1, outs: 0, w: 2, h: 2 };
+  if (info.pins) return { ins: info.pins.length, outs: 1, w: 3, h: 3 };
   const ins = info.fixed || Math.min(Math.max(Math.round(num(part.n, 2)), 2), 4);
   return { ins, outs: 1, w: 3, h: ins === 1 ? 2 : ins + 1 };
 }
@@ -925,6 +937,7 @@ export function logikPin(part, kind, k = 0) {
   const x = num(part.x, 0);
   const y = num(part.y, 0);
   if (kind === 'out') return [x + sh.w + (part.type === 'in' ? 0 : 0.5), y + sh.h / 2];
+  if (LOGIK_TYPES[part.type]?.pins) return [x - 0.5, y + 1 + k];
   return [x - (part.type === 'out' ? 0 : 0.5), sh.ins === 1 ? y + sh.h / 2 : y + 1 + k];
 }
 
@@ -948,51 +961,123 @@ const GATE = {
   not: (v) => v[0],
 };
 
-/** Pegel aller Teile: { [id]: 0 | 1 | null } (null = offen oder Rückkopplung). */
-export function logikEval(state, inputs = null) {
+/** Ein Schritt eines Speichers/Zeitglieds: Eingänge (0/1/null), voriger Zustand m, vergangene Zeit dt (s). */
+function logikMemStep(p, ins, m, dt) {
+  if (ins.includes(null)) return { q: null, m };
+  const q0 = m.q === 1 ? 1 : 0;
+  const PT = logikPt(p);
+  const eps = 1e-9;
+  switch (p.type) {
+    case 'sr': { const q = ins[1] ? 0 : ins[0] ? 1 : q0; return { q, m: { q } }; }
+    case 'rs': { const q = ins[1] ? 1 : ins[0] ? 0 : q0; return { q, m: { q } }; }
+    case 'ton': {
+      const on = ins[0] === 1;
+      const et = on ? (m.in ? (m.et || 0) + dt : 0) : 0;
+      const q = on && et >= PT - eps ? 1 : 0;
+      return { q, m: { q, in: on, et } };
+    }
+    case 'tof': {
+      const on = ins[0] === 1;
+      // et: Zeit seit dem Abschalten (vor dem ersten Einschalten: unendlich – Q bleibt 0)
+      const et = on ? 0 : m.in ? 0 : (m.et ?? Infinity) + dt;
+      const q = on || et < PT - eps ? 1 : 0;
+      return { q, m: { q, in: on, et } };
+    }
+    case 'tp': {
+      const on = ins[0] === 1;
+      let run = !!m.run;
+      let et = m.et || 0;
+      if (run) { et += dt; if (et >= PT - eps) run = false; }
+      if (!run && on && !m.in && PT > eps) { run = true; et = 0; }
+      const q = run ? 1 : 0;
+      return { q, m: { q, in: on, et, run } };
+    }
+    default: return { q: null, m };
+  }
+}
+
+/**
+ * Ein Auswerteschritt: Pegel aller Teile und der neue Zustand der Speicher/Zeitglieder.
+ * inputs: { [id]: 0|1 } (sonst part.on), mem: Zustand aus dem Schritt davor, dt: vergangene Zeit in s.
+ * Rückführungen über Speicher sind erlaubt (gerechnet wird, bis sich nichts mehr ändert);
+ * eine Rückführung ohne Speicher bleibt offen (null).
+ */
+export function logikStep(state, inputs = null, mem = {}, dt = 0) {
   const parts = Array.isArray(state?.parts) ? state.parts : [];
   const wires = Array.isArray(state?.wires) ? state.wires : [];
   const byId = new Map(parts.map((p) => [p.id, p]));
-  const memo = new Map();
-  const busy = new Set();
   const driver = (id, pin) => wires.find((w) => w.to === id && (w.pin ?? 0) === pin);
-  const level = (id) => {
-    if (memo.has(id)) return memo.get(id);
-    const p = byId.get(id);
-    if (!p || busy.has(id)) return null;
-    busy.add(id);
-    let v = null;
-    if (p.type === 'in') v = (inputs ? inputs[id] : p.on) ? 1 : 0;
-    else {
-      const sh = logikShape(p);
+  const memory = parts.filter(logikHasMemory);
+  // Speicher sind Schnittstellen: Wer ihren Ausgang liest, bekommt die Annahme (guess); danach rechnen die
+  // Speicher mit den Pegeln an ihren Eingängen neu – so lange, bis Annahme und Ergebnis übereinstimmen.
+  let guess = Object.fromEntries(memory.map((p) => [p.id, mem?.[p.id]?.q ?? 0]));
+  let memo;
+  let next;
+  for (let round = 0; round < 12; round++) {
+    memo = new Map();
+    next = {};
+    const busy = new Set();
+    const insOf = (p) => {
       const ins = [];
-      for (let k = 0; k < sh.ins; k++) {
-        const w = driver(id, k);
+      for (let k = 0; k < logikShape(p).ins; k++) {
+        const w = driver(p.id, k);
         ins.push(w ? level(w.from) : null);
       }
-      if (p.type === 'out') v = ins[0];
-      else if (!ins.includes(null)) {
-        const base = p.type.replace(/^n(?=and|or)/, '').replace(/^xnor$/, 'xor');
-        v = GATE[base](ins);
-        if (LOGIK_TYPES[p.type].neg) v = v ? 0 : 1;
+      return ins;
+    };
+    const level = (id) => {
+      if (memo.has(id)) return memo.get(id);
+      const p = byId.get(id);
+      if (!p) return null;
+      if (logikHasMemory(p)) return guess[id];
+      if (busy.has(id)) return null;
+      busy.add(id);
+      let v = null;
+      if (p.type === 'in') v = (inputs ? inputs[id] : p.on) ? 1 : 0;
+      else {
+        const ins = insOf(p);
+        if (p.type === 'out') v = ins[0];
+        else if (!ins.includes(null) && LOGIK_TYPES[p.type]) {
+          const base = p.type.replace(/^n(?=and|or)/, '').replace(/^xnor$/, 'xor');
+          v = GATE[base](ins);
+          if (LOGIK_TYPES[p.type].neg) v = v ? 0 : 1;
+        }
       }
+      busy.delete(id);
+      memo.set(id, v);
+      return v;
+    };
+    for (const p of parts) if (!logikHasMemory(p)) level(p.id);
+    const now = {};
+    for (const p of memory) {
+      const r = logikMemStep(p, insOf(p), mem?.[p.id] || {}, dt);
+      now[p.id] = r.q;
+      next[p.id] = r.m;
     }
-    busy.delete(id);
-    memo.set(id, v);
-    return v;
-  };
-  const out = {};
-  for (const p of parts) out[p.id] = level(p.id);
-  return out;
+    const stable = memory.every((p) => now[p.id] === guess[p.id]);
+    guess = now;
+    if (stable) break;
+  }
+  for (const p of memory) memo.set(p.id, guess[p.id]);
+  const levels = {};
+  for (const p of parts) levels[p.id] = memo.get(p.id) ?? null;
+  return { levels, mem: { ...(mem || {}), ...next } };
+}
+
+/** Pegel aller Teile: { [id]: 0 | 1 | null } (null = offen oder Rückkopplung). Speicher aus mem, sonst 0. */
+export function logikEval(state, inputs = null, mem = {}) {
+  return logikStep(state, inputs, mem, 0).levels;
 }
 
 const labelOf = (p, i) => String(p.label ?? '').trim() || (p.type === 'in' ? String.fromCharCode(97 + i) : `Q${i + 1}`);
+const byName = (a, b) => a.name.localeCompare(b.name, 'de', { numeric: true });
 /** Wahrheitstabelle (höchstens 6 Eingänge): { ins: [Namen], outs: [Namen], rows: [[…ins, …outs]] }. */
 export function logikTruthTable(state) {
   const parts = Array.isArray(state?.parts) ? state.parts : [];
   const ins = parts.filter((p) => p.type === 'in').map((p, i) => ({ p, name: labelOf(p, i) })).sort((a, b) => a.name.localeCompare(b.name, 'de'));
   const outs = parts.filter((p) => p.type === 'out').map((p, i) => ({ p, name: labelOf(p, i) })).sort((a, b) => a.name.localeCompare(b.name, 'de'));
   if (ins.length > 6) throw new LabError('Wahrheitstabelle nur bis 6 Eingänge');
+  if (parts.some(logikHasMemory)) throw new LabError('Mit Flipflops und Zeitgliedern hängt der Ausgang vom Verlauf ab – dafür gibt es das Zeitdiagramm (⏱).');
   const rows = [];
   for (let m = 0; m < 2 ** ins.length; m++) {
     const inputs = {};
@@ -1016,7 +1101,11 @@ export function logikWirePath(a, b) {
   return [a, [x1 + 0.5, y1], [x1 + 0.5, ym], [x2 - 0.5, ym], [x2 - 0.5, y2], b];
 }
 
-export function logikSvg(state, { selected = null, pending = null } = {}) {
+/**
+ * Schaltung als SVG. levels: Pegel (sonst gerechnet, Speicher auf 0); neutral: ohne Pegelfarben
+ * (Zeitdiagramm ohne Simulation – die Schaltung soll die Lösung nicht verraten).
+ */
+export function logikSvg(state, { selected = null, pending = null, levels = null, neutral = false } = {}) {
   const st = { ...logikDefault(), ...(state || {}) };
   const parts = Array.isArray(st.parts) ? st.parts : [];
   const wires = Array.isArray(st.wires) ? st.wires : [];
@@ -1025,11 +1114,11 @@ export function logikSvg(state, { selected = null, pending = null } = {}) {
   const gh = Math.max(num(st.h, 14), ...parts.map((p) => num(p.y, 0) + logikShape(p).h + 1.5));
   const W = gw * u;
   const H = gh * u;
-  const lv = logikEval(st);
+  const lv = neutral ? {} : levels || logikEval(st);
   const byId = new Map(parts.map((p) => [p.id, p]));
   let s = svgOpen(W, H);
   for (let x = 1; x < gw; x++) for (let y = 1; y < gh; y++) s += `<circle cx="${r3(x * u)}" cy="${r3(y * u)}" r="0.012" fill="#9ab"/>`;
-  const levelColor = (v) => (v === 1 ? '#d62728' : v === 0 ? '#1f3b73' : '#9a9a9a');
+  const levelColor = (v) => (neutral ? '#1f3b73' : v === 1 ? '#d62728' : v === 0 ? '#1f3b73' : '#9a9a9a');
   wires.forEach((w, i) => {
     const a = byId.get(w.from);
     const b = byId.get(w.to);
@@ -1047,6 +1136,11 @@ export function logikSvg(state, { selected = null, pending = null } = {}) {
     const h = sh.h * u;
     const sel = selected === p.id;
     if (sel) s += `<rect x="${r3(x - 0.12)}" y="${r3(y - 0.12)}" width="${r3(w + 0.24)}" height="${r3(h + 0.24)}" fill="#ffd54f" fill-opacity="0.45" rx="0.08"/>`;
+    if (p.type === 'in' && neutral) {
+      s += `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.12" fill="#eef2f7" stroke="#333" stroke-width="0.035"/>`;
+      s += text(x - 0.1, y + h / 2 + 0.13, labelOf(p, parts.filter((q) => q.type === 'in').indexOf(p)), { size: 0.38, anchor: 'end', fill: '#222', bold: true });
+      return;
+    }
     if (p.type === 'in') {
       const on = lv[p.id] === 1;
       s += `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.12" fill="${on ? '#ffe0e0' : '#eef2f7'}" stroke="#333" stroke-width="0.035"/>`;
@@ -1073,6 +1167,23 @@ export function logikSvg(state, { selected = null, pending = null } = {}) {
     }
     const [ox, oy] = logikPin(p, 'out');
     s += line(x + w + (info.neg ? 0.16 : 0), oy * u, ox * u, oy * u, '#333', 0.03);
+    if (info.pins) {
+      // Flipflop/Zeitglied wie im FUP: Kopf mit Namen, Anschlüsse innen beschriftet, Bezeichner darüber.
+      const q = lv[p.id];
+      s += `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" fill="#ffffff" stroke="#222" stroke-width="0.04"/>`;
+      s += `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="0.36" fill="${!neutral && q === 1 ? '#ffe0e0' : '#e6e9ee'}" stroke="#222" stroke-width="0.03"/>`;
+      s += text(x + w / 2, y + 0.29, info.sym, { size: 0.28, anchor: 'middle', fill: '#222', bold: true });
+      info.pins.forEach((name, k) => { s += text(x + 0.07, (y / u + 1 + k) * u + 0.1, name, { size: 0.24, fill: '#444' }); });
+      s += text(x + w - 0.07, oy * u + 0.1, 'Q', { size: 0.24, anchor: 'end', fill: '#444' });
+      if (info.timer) {
+        const py = (y / u + 2) * u;
+        s += line(x - 0.25, py, x, py, '#333', 0.03);
+        s += text(x + 0.07, py + 0.1, 'PT', { size: 0.24, fill: '#444' });
+        s += text(x - 0.3, py + 0.1, `${fmtNum(logikPt(p), 3).replace('.', ',')} s`, { size: 0.26, anchor: 'end', fill: '#1f3b73' });
+      }
+      if (p.label) s += text(x + w / 2, y - 0.12, p.label, { size: 0.32, anchor: 'middle', fill: '#222', bold: true });
+      return;
+    }
     s += `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" fill="#ffffff" stroke="#222" stroke-width="0.04"/>`;
     s += text(x + w / 2, y + 0.48, info.sym, { size: 0.42, anchor: 'middle', fill: '#222', bold: true });
     if (info.neg) s += `<circle cx="${r3(x + w + 0.08)}" cy="${r3(oy * u)}" r="0.08" fill="#ffffff" stroke="#222" stroke-width="0.03"/>`;
@@ -1081,6 +1192,166 @@ export function logikSvg(state, { selected = null, pending = null } = {}) {
   });
   if (pending) s += `<circle cx="${r3(pending[0] * u)}" cy="${r3(pending[1] * u)}" r="0.14" fill="#ffd54f" stroke="#c90" stroke-width="0.03"/>`;
   return `${s}</svg>`;
+}
+
+// ---------- Zeitdiagramm (Impulsdiagramm) ----------
+//
+// Stand: timing: true, steps (Rasterschritte, Vorgabe 16), dt (Sekunden je Schritt, Vorgabe 1),
+//   signals: { [Eingang-ID]: '0011…' } (je Schritt eine Ziffer), answers: { [ID]: '01-…' } (gezeichnete
+//   Ausgänge, '-' = noch leer), freeInputs (Schüler zeichnen Eingänge selbst), showSim (Schüler dürfen die
+//   Simulation einblenden), check (✓ Prüfen, Vorgabe an), randMin/randMax (Wechsel je Eingang beim 🎲).
+// Zeilen: alle Eingänge, darunter alle Ausgänge und jedes benannte Gatter/Flipflop/Zeitglied (z. B. Q1 am SR).
+// Eingänge wechseln nur auf den Rasterlinien; gerechnet wird am Anfang jedes Schritts.
+
+export const LOGIK_STEPS_MAX = 200;
+export const logikSteps = (st) => Math.min(Math.max(Math.round(num(Number(st?.steps), 16)), 2), LOGIK_STEPS_MAX);
+export const logikDt = (st) => (Number(st?.dt) > 0 ? Number(st.dt) : 1);
+
+/** Zeilen des Zeitdiagramms: { ins: [{ id, name }], outs: [{ id, name }] } – je Gruppe nach Namen sortiert. */
+export function logikTimingRows(state) {
+  const parts = Array.isArray(state?.parts) ? state.parts : [];
+  const ins = parts.filter((p) => p.type === 'in').map((p, i) => ({ id: p.id, name: labelOf(p, i) })).sort(byName);
+  const outs = parts.filter((p) => p.type === 'out').map((p, i) => ({ id: p.id, name: labelOf(p, i) }));
+  for (const p of parts) if (p.type !== 'in' && p.type !== 'out' && String(p.label ?? '').trim()) outs.push({ id: p.id, name: String(p.label).trim() });
+  return { ins, outs: outs.sort(byName) };
+}
+
+/** Pegel eines Eingangs im Schritt k (aus signals, '1' = 1). */
+const sigAt = (st, id, k) => (String(st?.signals?.[id] ?? '')[k] === '1' ? 1 : 0);
+
+/** Simulation über alle Schritte: { steps, dt, levels: [ { [id]: 0|1|null } je Schritt ], rows }. */
+export function logikTiming(state) {
+  const st = state || {};
+  const steps = logikSteps(st);
+  const dt = logikDt(st);
+  const rows = logikTimingRows(st);
+  const parts = Array.isArray(st.parts) ? st.parts : [];
+  const levels = [];
+  let mem = {};
+  for (let k = 0; k < steps; k++) {
+    const inputs = Object.fromEntries(parts.filter((p) => p.type === 'in').map((p) => [p.id, sigAt(st, p.id, k)]));
+    const r = logikStep(st, inputs, mem, k ? dt : 0);
+    mem = r.mem;
+    levels.push(r.levels);
+  }
+  return { steps, dt, levels, rows };
+}
+
+/** Verlauf einer Zeile: Eingang aus signals, Ausgang gezeichnet (answers) oder simuliert. 0|1|null je Schritt. */
+export function logikRowValues(st, id, kind, { sim = null, answer = true } = {}) {
+  const steps = logikSteps(st);
+  if (kind === 'in') return Array.from({ length: steps }, (_, k) => sigAt(st, id, k));
+  if (answer) {
+    const a = String(st?.answers?.[id] ?? '');
+    return Array.from({ length: steps }, (_, k) => (a[k] === '1' ? 1 : a[k] === '0' ? 0 : null));
+  }
+  return (sim || logikTiming(st)).levels.map((lv) => lv[id] ?? null);
+}
+
+/** Vergleich der gezeichneten Ausgänge mit der Simulation: { [id]: [{ k, kind: 'wrong'|'missing' }] }, Zahlen. */
+export function logikTimingCheck(st, sim = logikTiming(st)) {
+  const marks = {};
+  let total = 0;
+  let right = 0;
+  for (const r of sim.rows.outs) {
+    const want = sim.levels.map((lv) => lv[r.id]);
+    const got = logikRowValues(st, r.id, 'out');
+    marks[r.id] = [];
+    want.forEach((v, k) => {
+      if (v === null || v === undefined) return;
+      total++;
+      if (got[k] === v) right++;
+      else marks[r.id].push({ k, kind: got[k] === null ? 'missing' : 'wrong' });
+    });
+  }
+  return { marks, total, right };
+}
+
+/** Maße des Zeitdiagramms (cm): Zeilenhöhe, Schrittbreite, Lage der Zeilen – auch für die Bedienung. */
+export function logikTimingGeom(state, width = 16) {
+  const st = state || {};
+  const steps = logikSteps(st);
+  const { ins, outs } = logikTimingRows(st);
+  const x0 = 2.4;
+  const cw = Math.min(1, Math.max(0.25, (width - x0 - 1) / steps));
+  const rowH = 1.15;
+  const rows = [...ins.map((r) => ({ ...r, kind: 'in' })), ...outs.map((r) => ({ ...r, kind: 'out' }))].map((r, i) => ({ ...r, y: 0.25 + i * rowH }));
+  const hasTimer = (Array.isArray(st.parts) ? st.parts : []).some((p) => LOGIK_TYPES[p.type]?.timer);
+  const H = 0.25 + rows.length * rowH + (hasTimer ? 0.7 : 0.25);
+  return { steps, x0, cw, rowH, rows, W: x0 + steps * cw + 0.9, H, hasTimer, hi: 0.3, lo: 0.85 };
+}
+
+/**
+ * Zeitdiagramm als SVG. sim: Ergebnis von logikTiming (sonst gerechnet); outs: 'answer' (gezeichnet),
+ * 'sim' (Simulation) oder 'both' (gezeichnet, Simulation blass dahinter); marks: aus logikTimingCheck;
+ * cursor: Schritt, an dem die Schaltung gerade gezeigt wird; edit: { [id]: true } Zeilen, in denen man zeichnet.
+ */
+export function logikTimingSvg(state, { sim = null, outs = 'answer', marks = null, cursor = null, edit = null, width = 16 } = {}) {
+  const st = state || {};
+  const g = logikTimingGeom(st, width);
+  const res = sim || logikTiming(st);
+  const { x0, cw, rowH, rows, steps } = g;
+  const X = (k) => x0 + k * cw;
+  const blue = '#2f5fae';
+  let s = svgOpen(g.W, g.H);
+  rows.forEach((r) => {
+    if (edit?.[r.id]) s += `<rect x="${r3(x0)}" y="${r3(r.y + 0.05)}" width="${r3(steps * cw)}" height="${r3(rowH - 0.2)}" fill="#f3f7ff"/>`;
+    for (const m of marks?.[r.id] || []) s += `<rect x="${r3(X(m.k))}" y="${r3(r.y + 0.05)}" width="${r3(cw)}" height="${r3(rowH - 0.2)}" fill="${m.kind === 'wrong' ? '#fbc4c4' : '#fde9b0'}"/>`;
+  });
+  if (cursor !== null && cursor >= 0 && cursor < steps) s += `<rect x="${r3(X(cursor))}" y="0.1" width="${r3(cw)}" height="${r3(0.25 + rows.length * rowH - 0.1)}" fill="#ffd54f" opacity="0.35"/>`;
+  // Rasterlinien über alle Zeilen
+  const yTop = 0.15;
+  const yBot = 0.25 + rows.length * rowH;
+  for (let k = 1; k <= steps; k++) s += line(X(k), yTop, X(k), yBot, '#333', 0.018, ' stroke-dasharray="0.12,0.08"');
+  const path = (vals, y, stroke, w, extra = '') => {
+    let d = '';
+    let prev = null;
+    vals.forEach((v, k) => {
+      if (v !== 0 && v !== 1) { prev = null; return; }
+      const yy = y + (v ? g.hi : g.lo);
+      if (prev === null) d += `M${r3(X(k))},${r3(yy)}`;
+      else if (prev !== v) d += `L${r3(X(k))},${r3(yy)}`;
+      d += `L${r3(X(k + 1))},${r3(yy)}`;
+      prev = v;
+    });
+    return d ? `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linejoin="miter"${extra}/>` : '';
+  };
+  rows.forEach((r) => {
+    const y = r.y;
+    // Achsen: senkrecht mit Pfeil, waagerecht mit Pfeil und t
+    s += arrow(x0, y + g.lo + 0.05, x0, y + 0.02, '#222', 0.025, 0.12);
+    s += arrow(x0 - 0.05, y + g.lo, X(steps) + 0.6, y + g.lo, '#222', 0.025, 0.12);
+    s += line(x0 - 0.08, y + g.hi, x0 + 0.08, y + g.hi, '#222', 0.025);
+    s += text(x0 - 0.15, y + g.hi + 0.12, '1', { size: 0.32, anchor: 'end' });
+    s += text(x0 - 0.15, y + g.lo + 0.12, '0', { size: 0.32, anchor: 'end' });
+    s += text(X(steps) + 0.6, y + g.lo + 0.42, 't', { size: 0.32, anchor: 'end' });
+    s += text(0.2, y + (g.hi + g.lo) / 2 + 0.15, r.name, { size: 0.42, bold: r.kind === 'out' });
+    if (r.kind === 'in') s += path(logikRowValues(st, r.id, 'in'), y, blue, 0.05);
+    else {
+      const simVals = res.levels.map((lv) => lv[r.id] ?? null);
+      if (outs === 'sim') s += path(simVals, y, blue, 0.05);
+      else {
+        if (outs === 'both') s += path(simVals, y, '#2ca02c', 0.14, ' opacity="0.4"');
+        s += path(logikRowValues(st, r.id, 'out'), y, blue, 0.05);
+      }
+    }
+  });
+  if (g.hasTimer) s += text(x0, yBot + 0.5, `Raster: ${fmtNum(res.dt, 3).replace('.', ',')} s je Kästchen`, { size: 0.3, fill: '#444' });
+  return `${s}</svg>`;
+}
+
+/** Druck/Bild: Schaltung oben, Zeitdiagramm darunter (gleiche Breite höchstens 16 cm). */
+function logikTimingPrintSvg(st, opts = {}) {
+  const circ = logikSvg(st, { ...opts, neutral: !opts.solution });
+  const diag = logikTimingSvg(st, { outs: opts.solution ? 'sim' : 'answer' });
+  const dims = (svg) => { const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg); return m ? [Number(m[1]), Number(m[2])] : [10, 10]; };
+  const inner = (svg) => svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
+  const [w1, h1] = dims(circ);
+  const [w2, h2] = dims(diag);
+  const sc = Math.min(1, 12 / w1, 7 / h1);
+  const W = Math.max(w1 * sc, w2);
+  const GAP = 0.4;
+  return `${svgOpen(W, h1 * sc + GAP + h2)}<g transform="translate(${r3((W - w1 * sc) / 2)} 0) scale(${r3(sc)})">${inner(circ)}</g><g transform="translate(0 ${r3(h1 * sc + GAP)})">${inner(diag)}</g></svg>`;
 }
 
 // ==================== SPS-Labor: Ablaufkette nach IEC 61131-3 ====================
@@ -1975,6 +2246,11 @@ export function labMerge(name, preset, state) {
   if (name === 'sps') { if (base.hmi) out.hmi = JSON.parse(JSON.stringify(base.hmi)); else delete out.hmi; }
   if (name === 'spspro' && base.hmi?.locked) out.hmi = JSON.parse(JSON.stringify(base.hmi));
   if (name === 'spspro' && base.mes?.locked) out.mes = JSON.parse(JSON.stringify(base.mes));
+  // Zeitdiagramm der Vorgabe: Raster und Rechte bestimmt die Lehrkraft, die Eingänge auch (außer freeInputs).
+  if (name === 'logik' && base.timing) {
+    for (const k of ['timing', 'steps', 'dt', 'showSim', 'check', 'freeInputs', 'randMin', 'randMax']) { if (base[k] === undefined) delete out[k]; else out[k] = base[k]; }
+    if (!base.freeInputs) { if (base.signals) out.signals = JSON.parse(JSON.stringify(base.signals)); else delete out.signals; }
+  }
   if (name === 'logik' && base.lockAll) {
     const ids = new Set((base.parts || []).map((p) => p.id));
     out.parts = [...(base.parts || []).map((p) => ({ ...p, locked: true, on: (state.parts || []).find((q) => q.id === p.id)?.on ?? p.on })),
@@ -2013,6 +2289,7 @@ export function labValidate(block) {
       const p = block.preset;
       const listMax = { items: 80, params: 30, curves: 10, parts: 200, wires: 400, io: 120, steps: 80, blocks: 60, consts: 100 };
       for (const [k, max] of Object.entries(listMax)) {
+        if (block.lab === 'logik' && k === 'steps') continue;
         if (p[k] !== undefined && (!Array.isArray(p[k]) || p[k].length > max)) errors.push(`preset.${k}: Liste mit höchstens ${max} Einträgen.`);
       }
       if (block.lab === 'antwort') {
@@ -2069,6 +2346,15 @@ export function labValidate(block) {
       }
       if (block.lab === 'logik' && Array.isArray(p.parts)) {
         for (const part of p.parts) if (!LOGIK_TYPES[part?.type]) { errors.push(`preset.parts: unbekannter Typ „${part?.type}“ (${Object.keys(LOGIK_TYPES).join(', ')}).`); break; }
+        for (const part of p.parts) if (part?.pt !== undefined && !(Number(part.pt) >= 0 && Number(part.pt) <= 3600)) { errors.push(`preset.parts: pt (Zeit in s) von „${part.id}“ zwischen 0 und 3600.`); break; }
+      }
+      if (block.lab === 'logik') {
+        if (p.steps !== undefined && !(Number.isInteger(p.steps) && p.steps >= 2 && p.steps <= LOGIK_STEPS_MAX)) errors.push(`preset.steps: Rasterschritte im Zeitdiagramm, 2 bis ${LOGIK_STEPS_MAX}.`);
+        if (p.dt !== undefined && !(Number(p.dt) > 0)) errors.push('preset.dt: Sekunden je Rasterschritt (größer 0).');
+        for (const k of ['signals', 'answers']) {
+          if (p[k] === undefined) continue;
+          if (!p[k] || typeof p[k] !== 'object' || Array.isArray(p[k]) || !Object.values(p[k]).every((v) => typeof v === 'string' && /^[01-]*$/.test(v) && v.length <= LOGIK_STEPS_MAX)) errors.push(`preset.${k}: { ID: "0011…" } – je Rasterschritt 0 oder 1${k === 'answers' ? ' (- = leer)' : ''}.`);
+        }
       }
       if ((block.lab === 'bode' || block.lab === 'ortskurve') && Array.isArray(p.curves)) {
         for (const c of p.curves) {
@@ -2108,7 +2394,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'zeiger': return zeigerSvg(st, opts);
       case 'bode': return bodeSvg(st, opts);
       case 'ortskurve': return ortskurveSvg(st, opts);
-      case 'logik': return logikSvg(st, opts);
+      case 'logik': return st.timing ? logikTimingPrintSvg(st, opts) : logikSvg(st, opts);
       case 'regelkreis': return rkSvg(st);
       case 'struktogramm': return strukturSvg(st, opts);
       case 'sps': return withHmi(st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts), st, opts);

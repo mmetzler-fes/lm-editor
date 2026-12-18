@@ -136,3 +136,61 @@ test('Prüfen und Zeichnen aller Labore', () => {
   // Text wird maskiert.
   assert.doesNotMatch(labSvg({ lab: 'zeiger', preset: { items: [{ id: 'x', name: '<script>', value: [1, 1] }] } }), /<script>/);
 });
+
+test('Logik: SR/RS-Flipflops und Zeitglieder im Zeitdiagramm', async () => {
+  const c = await import('../src/labs/lab-core.js');
+  const row = (st, id) => c.logikTiming(st).levels.map((l) => l[id]).join('');
+  // Beispiel aus dem Unterricht: Q1 = SR(S1, S2), Q2 = SR(S3 & Q1, S4)
+  const st = { timing: true, steps: 18, parts: [
+    { id: 's1', type: 'in', label: 'S1' }, { id: 's2', type: 'in', label: 'S2' }, { id: 's3', type: 'in', label: 'S3' }, { id: 's4', type: 'in', label: 'S4' },
+    { id: 'f1', type: 'sr', label: 'Q1' }, { id: 'g', type: 'and', n: 2 }, { id: 'f2', type: 'sr', label: 'Q2' }],
+  wires: [{ from: 's1', to: 'f1', pin: 0 }, { from: 's2', to: 'f1', pin: 1 }, { from: 's3', to: 'g', pin: 0 }, { from: 'f1', to: 'g', pin: 1 }, { from: 'g', to: 'f2', pin: 0 }, { from: 's4', to: 'f2', pin: 1 }],
+  signals: { s1: '100111110000110000', s2: '001100111000000100', s3: '000110000111000110', s4: '001100000101110000' } };
+  assert.equal(row(st, 'f1'), '110011000000111000');
+  assert.equal(row(st, 'f2'), '000011111000000000');
+  assert.deepEqual(c.logikTimingRows(st).outs.map((r) => r.name), ['Q1', 'Q2']);
+  // Dominanz: S und R zugleich
+  const both = (type) => ({ steps: 2, parts: [{ id: 'a', type: 'in' }, { id: 'f', type }], wires: [{ from: 'a', to: 'f', pin: 0 }, { from: 'a', to: 'f', pin: 1 }], signals: { a: '11' } });
+  assert.equal(row(both('sr'), 'f'), '00');
+  assert.equal(row(both('rs'), 'f'), '11');
+  // TON, TOF, TP
+  const t = { steps: 16, parts: [{ id: 'a', type: 'in' }, { id: 'n', type: 'ton', pt: 2 }, { id: 'f', type: 'tof', pt: 2 }, { id: 'p', type: 'tp', pt: 3 }],
+    wires: [{ from: 'a', to: 'n' }, { from: 'a', to: 'f' }, { from: 'a', to: 'p' }], signals: { a: '0111100100011111' } };
+  assert.equal(row(t, 'n'), '0001100000000111');
+  assert.equal(row(t, 'f'), '0111111111011111');
+  assert.equal(row(t, 'p'), '0111000111011100');
+  // Raster 0,5 s: PT 1 s = 2 Schritte
+  assert.equal(row({ ...t, dt: 0.5, parts: t.parts.map((p) => (p.id === 'n' ? { ...p, pt: 1 } : p)) }, 'n'), '0001100000000111');
+  // Selbsthaltung über ODER zurück auf S
+  const sh = { steps: 8, parts: [{ id: 'a', type: 'in' }, { id: 'b', type: 'in' }, { id: 'o', type: 'or', n: 2 }, { id: 'f', type: 'sr' }],
+    wires: [{ from: 'a', to: 'o', pin: 0 }, { from: 'f', to: 'o', pin: 1 }, { from: 'o', to: 'f', pin: 0 }, { from: 'b', to: 'f', pin: 1 }], signals: { a: '01000000', b: '00001000' } };
+  assert.equal(row(sh, 'f'), '01110000');
+  assert.equal(row(sh, 'o'), '01110000');
+  // Offener Eingang: Speicher bleibt offen
+  assert.equal(c.logikEval({ parts: [{ id: 'f', type: 'sr' }] }).f, null);
+  // Prüfen: gezeichnet gegen simuliert
+  const chk = c.logikTimingCheck({ ...st, answers: { f1: '110-', f2: '1' } });
+  assert.equal(chk.right, 3);
+  assert.deepEqual(chk.marks.f1.slice(0, 1), [{ k: 3, kind: 'missing' }]);
+  assert.deepEqual(chk.marks.f2[0], { k: 0, kind: 'wrong' });
+  // Wahrheitstabelle mit Speicher: verständlicher Fehler
+  assert.throws(() => c.logikTruthTable(st), /Zeitdiagramm/);
+  // Druck: Schaltung + Diagramm, Prüfung
+  const svg = c.labSvg({ lab: 'logik', preset: st });
+  assert.match(svg, />SR</);
+  assert.match(svg, />Q2</);
+  assert.deepEqual(c.labValidate({ lab: 'logik', preset: st }), []);
+  assert.match(c.labValidate({ lab: 'logik', preset: { ...st, signals: { s1: '01x' } } })[0], /signals/);
+  assert.match(c.labValidate({ lab: 'logik', preset: { ...st, steps: 1 } })[0], /steps/);
+});
+
+test('Logik: Vorgabe mit Zeitdiagramm – Eingänge und Raster bestimmt die Lehrkraft', async () => {
+  const c = await import('../src/labs/lab-core.js');
+  const preset = { timing: true, steps: 8, parts: [{ id: 'a', type: 'in' }], signals: { a: '01010101' } };
+  const m = c.labMerge('logik', preset, { steps: 4, signals: { a: '11111111' }, answers: { a: '1' } });
+  assert.equal(m.steps, 8);
+  assert.equal(m.signals.a, '01010101');
+  assert.deepEqual(m.answers, { a: '1' });
+  const free = c.labMerge('logik', { ...preset, freeInputs: true }, { signals: { a: '11111111' } });
+  assert.equal(free.signals.a, '11111111');
+});

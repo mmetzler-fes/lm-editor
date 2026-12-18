@@ -24,6 +24,7 @@ const CORE = [
   'src/labs/zeiger-ui.js',
   'src/labs/curves-ui.js',
   'src/labs/logik-ui.js',
+  'src/labs/logik-ods.js',
   'src/labs/regel-core.js', 'src/labs/regel-ui.js',
   'src/labs/struktur-core.js', 'src/labs/struktur-ui.js', 'src/labs/struktur-drawio.js', 'src/labs/full.js',
   'src/labs/sps-ui.js',

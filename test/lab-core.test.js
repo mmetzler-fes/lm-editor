@@ -296,3 +296,30 @@ test('Logik: selbst gebaute Schaltung mit der Soll-Schaltung vergleichen (logikG
   assert.deepEqual(merged.goal, goal);
   assert.equal(merged.lockAll, undefined);
 });
+
+test('Logik: Bewertung gebauter Schaltungen in Klassenarbeit und Übung (logikExamScore, Punkte der Aufgabe)', async () => {
+  const { logikExamScore, logikExprText } = await import('../src/labs/lab-core.js');
+  const { scoreRun } = await import('../src/doc/doc-quiz.js');
+  const io = [{ id: 's1', type: 'in', label: 'S1' }, { id: 's2', type: 'in', label: 'S2' }, { id: 'h', type: 'out', label: 'H1' }];
+  const goal = { parts: [...io, { id: 'g', type: 'nor' }], wires: [{ from: 's1', to: 'g', pin: 0 }, { from: 's2', to: 'g', pin: 1 }, { from: 'g', to: 'h', pin: 0 }] };
+  assert.equal(logikExprText(goal, 'h'), 'H1 = ¬(S1 ∨ S2)');
+  // Gleiche Funktion anders gebaut (NICHT + ODER) zählt voll
+  const built = { goal, parts: [...io, { id: 'o', type: 'or' }, { id: 'n', type: 'not' }], wires: [{ from: 's1', to: 'o', pin: 0 }, { from: 's2', to: 'o', pin: 1 }, { from: 'o', to: 'n', pin: 0 }, { from: 'n', to: 'h', pin: 0 }] };
+  const ok = logikExamScore(built);
+  assert.equal(ok.fraction, 1);
+  assert.equal(ok.builds, true);
+  assert.match(ok.userAnswer, /H1 = ¬\(S1 ∨ S2\)/);
+  // Punkte-Art „rows“: nur ganz richtig zählt
+  const half = { ...built, wires: [{ from: 's1', to: 'n', pin: 0 }, { from: 'n', to: 'h', pin: 0 }] };
+  assert.equal(logikExamScore(half).fraction, 3 / 4);
+  assert.equal(logikExamScore({ ...half, score: 'rows' }).fraction, 0);
+  // Nur bedienen (lockAll) ohne Zeitdiagramm: nichts zu bewerten
+  assert.equal(logikExamScore({ ...built, lockAll: true }), null);
+  // Selbst eingeschaltetes Zeitdiagramm zählt nicht mit
+  assert.equal(logikExamScore({ ...built, timing: true, ownTiming: true, steps: 4 }).fraction, 1);
+  // Bauaufgabe ohne Zeitdiagramm bekommt die Punkte der Aufgabe
+  const doc = { id: 'd', content: { kind: 'klassenarbeit', spec: { content: [{ type: 'task', title: 'A', points: 4, blocks: [{ type: 'lab', id: 'b', lab: 'logik', preset: { parts: io, wires: [], goal } }] }] } } };
+  const r = scoreRun([{ moduleId: 'lab:b', points: 0.75, isCorrect: false }], [doc]);
+  assert.equal(r.total, 4);
+  assert.equal(r.score, 3);
+});

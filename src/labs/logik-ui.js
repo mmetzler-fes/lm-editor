@@ -6,7 +6,7 @@
 // ⏱ Zeitdiagramm: Eingänge über der Zeit (zeichnen, 🎲 Zufall, .ods), darunter die Ausgänge – Schüler zeichnen
 // sie und prüfen gegen die Simulation. Rechnen und Zeichnen: lab-core.js.
 
-import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg, logikGoalCheck,
+import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg, logikGoalCheck, logikExamScore,
   logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, logikScore, logikAnswerText, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
 import { h, svgPoint, field, mountZoomViewport, svgToPng } from './labs.js';
 import { fullView, keepFullWhile } from './full.js';
@@ -736,15 +736,19 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
 
   /** Antwort für Klassenarbeit und Durchlauf (views/quiz.js): Anteil richtiger Felder bzw. Zeilen. */
   function answer(blockId) {
-    if (!st.timing || teacher) return null;
-    const res = getSim();
-    const sc = logikScore(st, res);
-    if (!sc.total) return null;
+    if (teacher) return null;
+    // Gleiche Rechnung wie der Server (logikExamScore): Zeitdiagramm bzw. gebaute Schaltung gegen das Soll.
+    const sc = logikExamScore(st);
+    if (!sc) return null;
     return {
-      moduleId: `lab:${blockId}`, moduleTitle: 'Zeitdiagramm', moduleType: 'logikLab',
+      moduleId: `lab:${blockId}`, moduleTitle: sc.builds ? 'Schaltung' : 'Zeitdiagramm', moduleType: 'logikLab',
       isCorrect: sc.fraction === 1, points: sc.fraction, score: sc.label,
-      userAnswer: logikAnswerText(st, 'answer', res), correctAnswer: logikAnswerText(st, 'sim', res),
-      logik: { answers: st.answers || {}, ...(st.freeInputs ? { signals: st.signals || {} } : {}) },
+      userAnswer: sc.userAnswer, correctAnswer: sc.correctAnswer,
+      logik: {
+        answers: st.answers || {}, ...(st.freeInputs ? { signals: st.signals || {} } : {}),
+        // Gebaute Schaltung: Der Server rechnet mit ihr – die festen Teile kommen dort wieder aus dem Dokument.
+        ...(sc.builds ? { parts: parts(), wires: wires() } : {}),
+      },
     };
   }
 

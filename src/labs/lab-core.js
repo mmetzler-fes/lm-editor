@@ -1386,6 +1386,97 @@ export function logikGoalCheck(st, goal = st?.goal) {
   return { ok: !wrong, total, wrong, first, steps: offset };
 }
 
+/** Schüler bauen die Schaltung selbst und es gibt ein Soll (Bewertung der Schaltung möglich). */
+export const logikBuilds = (st) => !!(st?.goal && Array.isArray(st.goal.parts) && !st.lockAll);
+
+/**
+ * Schaltung eines Ausgangs als Formel (für die Ergebnisansicht der Lehrkraft): „Q1 = (S1 ∨ S2) ∧ S3“.
+ * Speicher, Zeitglieder und Zähler erscheinen als Baustein mit Eingängen, z. B. „SR(S1, S2)“. Offen = „?“.
+ */
+export function logikExprText(st, outId) {
+  const parts = Array.isArray(st?.parts) ? st.parts : [];
+  const wires = Array.isArray(st?.wires) ? st.wires : [];
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const OP = { and: ' ∧ ', or: ' ∨ ', xor: ' ⊕ ', nand: ' ∧ ', nor: ' ∨ ', xnor: ' ⊕ ' };
+  const name = (p) => String(p.label ?? '').trim();
+  const expr = (id, out = 0, depth = 0, top = false) => {
+    const p = byId.get(id);
+    if (!p || depth > 30) return '?';
+    if (p.type === 'in') return name(p) || 'E';
+    const ins = Array.from({ length: logikShape(p).ins }, (_, k) => {
+      const w = wires.find((x) => x.to === id && (x.pin ?? 0) === k);
+      return w ? expr(w.from, w.out ?? 0, depth + 1) : '?';
+    });
+    if (p.type === 'out') return ins[0];
+    if (logikHasMemory(p)) {
+      const label = name(p) ? `${name(p)}: ` : '';
+      return `${label}${p.type.toUpperCase()}(${ins.join(', ')})${out ? '.QD' : ''}`;
+    }
+    if (p.type === 'not') return `¬${/^[\w¬]+$/u.test(ins[0]) || /^\(.*\)$/u.test(ins[0]) ? ins[0] : `(${ins[0]})`}`;
+    const inner = ins.join(OP[p.type] || ' ? ');
+    if (/^n(and|or)$|^xnor$/.test(p.type)) return `¬(${inner})`;
+    return top ? inner : `(${inner})`;
+  };
+  const o = byId.get(outId);
+  if (!o) return '';
+  const w = wires.find((x) => x.to === outId && (x.pin ?? 0) === 0);
+  return `${name(o) || 'Q'} = ${w ? expr(w.from, w.out ?? 0, 0, true) : '? (nicht angeschlossen)'}`;
+}
+
+/**
+ * Bewertung für Klassenarbeit und Übung (Browser und Server rechnen gleich, src/results/logik-check.ts):
+ * - Schaltung nur bedienen, mit Zeitdiagramm: gezeichnete Ausgänge gegen die Schaltung (logikScore).
+ * - Schaltung selbst bauen mit Soll (goal): die gebaute Schaltung gegen das Soll (logikGoalCheck); mit Zeitdiagramm der
+ *   Vorgabe zusätzlich die gezeichneten Ausgänge gegen die Ausgänge des Solls – beides zählt je zur Hälfte.
+ * st.score 'rows': nur ganz richtige Teile zählen. Liefert { fraction, label, userAnswer, correctAnswer, builds } oder null.
+ */
+export function logikExamScore(st) {
+  const timing = !!st?.timing && !st?.ownTiming;
+  if (!logikBuilds(st)) {
+    if (!timing) return null;
+    const sim = logikTiming(st);
+    const sc = logikScore(st, sim);
+    if (!sc.total) return null;
+    return { fraction: sc.fraction, label: sc.label, userAnswer: logikAnswerText(st, 'answer', sim), correctAnswer: logikAnswerText(st, 'sim', sim), builds: false };
+  }
+  const byRows = st.score === 'rows';
+  const goalSt = { ...st, parts: st.goal.parts, wires: Array.isArray(st.goal.wires) ? st.goal.wires : [] };
+  const outs = goalSt.parts.filter((p) => p.type === 'out');
+  const gc = logikGoalCheck(st);
+  const circ = gc.error || !gc.total ? 0 : byRows ? (gc.ok ? 1 : 0) : (gc.total - gc.wrong) / gc.total;
+  const unit = gc.cases ? 'Fällen' : 'Prüfschritten';
+  const circLabel = gc.error ? `Schaltung: ${gc.error}` : gc.ok ? 'Schaltung richtig' : `Schaltung: ${gc.total - gc.wrong} von ${gc.total} ${unit} richtig`;
+  const formulas = (x) => outs.map((o) => logikExprText(x, o.id)).filter(Boolean).join('\n');
+  let userAnswer = `Schaltung:\n${formulas(st)}`;
+  let correctAnswer = `Schaltung:\n${formulas(goalSt)}`;
+  if (!timing) return { fraction: circ, label: circLabel, userAnswer, correctAnswer, builds: true };
+  // Zeitdiagramm: gezeichnete Ausgänge gegen das Soll (nicht gegen die eigene, evtl. falsche Schaltung).
+  const sim = logikTiming(goalSt);
+  const sign = (v) => (v === 1 ? '▔' : v === 0 ? '▁' : '·');
+  let total = 0;
+  let right = 0;
+  let rowsOk = 0;
+  let rows = 0;
+  const drawn = [];
+  const want = [];
+  for (const o of outs) {
+    const should = sim.levels.map((lv) => lv[o.id] ?? null);
+    const got = logikRowValues(st, o.id, 'out');
+    let ok = true;
+    let any = false;
+    should.forEach((v, k) => { if (v === null) return; any = true; total++; if (got[k] === v) right++; else ok = false; });
+    if (any) { rows++; if (ok) rowsOk++; }
+    const label = String(o.label ?? '').trim() || o.id;
+    drawn.push(`${label}: ${got.map(sign).join('')}`);
+    want.push(`${label}: ${should.map(sign).join('')}`);
+  }
+  const diag = byRows ? (rows ? rowsOk / rows : 0) : total ? right / total : 0;
+  const diagLabel = byRows ? `Diagramm: ${rowsOk} von ${rows} Zeilen richtig` : `Diagramm: ${right} von ${total} Feldern richtig`;
+  userAnswer += `\n\nZeitdiagramm:\n${drawn.join('\n')}`;
+  correctAnswer += `\n\nZeitdiagramm:\n${want.join('\n')}`;
+  return { fraction: (circ + diag) / 2, label: `${circLabel} · ${diagLabel}`, userAnswer, correctAnswer, builds: true };
+}
+
 /** Verlauf einer Zeile: Eingang aus signals, Ausgang gezeichnet (answers) oder simuliert. 0|1|null je Schritt. */
 export function logikRowValues(st, id, kind, { sim = null, answer = true } = {}) {
   const steps = logikSteps(st);

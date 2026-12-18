@@ -101,7 +101,9 @@ export function taskPointsOf(doc) {
       }
       // Code-Labor: Tests bewerten selbst, ohne Tests die Lehrkraft – zählt immer zur Aufgabe.
       // Logik mit Zeitdiagramm: gezeichnete Ausgänge gegen die Simulation (Anteil der Felder bzw. Zeilen).
-      if (b.type === 'lab' && (b.lab === 'code' || (b.lab === 'sql' && b.preset?.check) || (b.lab === 'logik' && b.preset?.timing)) && b.id && local) {
+      // Logik zum Selbstbauen mit Soll-Schaltung: die gebaute Schaltung gegen das Soll (logikExamScore).
+      const logikGraded = b.lab === 'logik' && (b.preset?.timing || (b.preset?.goal && !b.preset?.lockAll));
+      if (b.type === 'lab' && (b.lab === 'code' || (b.lab === 'sql' && b.preset?.check) || logikGraded) && b.id && local) {
         byModule.set(`lab:${b.id}`, local);
         tasks.set(local.key, local);
       }

@@ -1666,7 +1666,9 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     p.el.style.height = `${p.h * state.zoom}px`;
     p.el.style.setProperty('--z', state.zoom);
     // Das Blatt hat seine natürliche Größe in CSS-Pixeln; 1 pt der Seite = zoom Bildschirmpixel.
-    if (p.paper && paperView) paperView.host.style.zoom = String(PX_PT * state.zoom);
+    // Der Gastgeber des Blatts dieser Seite – nicht paperView.host, der könnte von einem anderen Aufbau stammen.
+    const host = p.paper ? p.el.querySelector(':scope > .ink-paper-host') : null;
+    if (host) host.style.zoom = String(PX_PT * state.zoom);
     // Offene Textfläche zieht mit (sonst bliebe sie beim Zoomen in der alten Größe stehen).
     p.el.querySelectorAll('.ink-rich-inline-free > .ink-rich-inline').forEach((host) => { host.style.zoom = String(RICH_PX_PT * state.zoom); });
   }
@@ -1686,7 +1688,14 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     paperView = null;
   }
 
+  // Jeder Aufbau bekommt eine Nummer: Startet ein neuer (z. B. „Blatt“/„Lösung“ geklickt, während das Blatt noch
+  // lädt), bricht der ältere nach seinem nächsten Warten ab. Sonst wurde er manchmal zuletzt fertig, das Blatt im
+  // Editor war dann sein unsichtbares – Zoomen änderte nur noch die Zahl in der Leiste (Feedback 2026-12-18).
+  let paperRun = 0;
+
   async function layoutPaper({ keep = false } = {}) {
+    const run = ++paperRun;
+    const stale = () => run !== paperRun;
     if (paperView) { if (!keep) layer = toLayer(); captureForms(); }
     leavePaper();
     syncMask();
@@ -1715,6 +1724,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     try { await paper.mount(sheet, { solutions: state.variant === 'loesung' }); } catch (err) {
       sheet.innerHTML = `<p>⚠️ Das Dokument lässt sich nicht anzeigen: ${esc(err.message || err)}</p>`;
     }
+    if (stale()) return;
     // Lösungen schaltet hier die Lampe in der Leiste, ein Knopf über dem Blatt wäre doppelt.
     sheet.querySelector('.ds-solutions-toggle')?.remove();
     // Eingaben im Blatt (Quizze) gehören zum Stand: wiederherstellen, Änderungen speichern.
@@ -1727,10 +1737,12 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     if (headOn && hasHead) {
       try { placeHead(sheet, await headStrip()); } catch (err) { headError = `⚠️ Kopfzeile der Vorlage fehlt: ${err.message}`; }
     }
+    if (stale()) return;
     // Bereich im anderen Format: ragt rechts über das Blatt hinaus, die Zeichenfläche wächst mit.
     el.classList.toggle('ink-has-turned', prepareTurned(sheet, { landscape: !!paper.landscape, page: paper.page }));
     // Erst mit den richtigen Schriften stimmen die Zeilenumbrüche.
     try { await document.fonts?.ready; } catch (_) { /* ohne */ }
+    if (stale()) return;
     paperView = { el: sheet, host, blocks: [], pending: false };
     placeInserts(sheet);
     karoMap = karoOf(layer);

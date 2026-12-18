@@ -1187,13 +1187,15 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       else paintPages();
     }));
   };
-  const togglePages = (open = pagesPanel.hidden) => {
+  const togglePages = (open = pagesPanel.hidden, refit = true) => {
     pagesPanel.hidden = !open;
     overlay.classList.toggle('ink-pages-open', open);
     $('.ink-pages-toggle').classList.toggle('active', open);
     store1(PAGES_KEY, open ? '1' : '0');
     // Breiter Bildschirm: Das Blatt rückt zur Seite – wieder auf die Breite einpassen.
-    if (window.matchMedia('(min-width: 900px)').matches) $('.ink-zoom-fit')?.click();
+    // Beim Öffnen nicht: Da steht das Blatt noch nicht, es wird danach ohnehin einmal eingepasst (sonst erschien es
+    // erst nach rechts verschoben und sprang dann – Feedback 2026-12-18).
+    if (refit && window.matchMedia('(min-width: 900px)').matches) $('.ink-zoom-fit')?.click();
     paintPages();
   };
   $('.ink-pages-toggle').addEventListener('click', () => togglePages());
@@ -1339,7 +1341,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   toolbarObserver.observe(subbar.parentElement);
   fitSubLater = fitSubbar;
   // Seitenleiste wie zuletzt – auf schmalen Bildschirmen erst auf Wunsch.
-  if (stored(PAGES_KEY) === '1' && window.innerWidth >= 900) togglePages(true);
+  if (stored(PAGES_KEY) === '1' && window.innerWidth >= 900) togglePages(true, false);
   // Dateien vom Gastgeber (`paper.files`: [{ label, title?, onClick({ record, share }) }]), z. B. .zlm für den
   // lm-editor – unter 💾 (und 📤 zum Teilen). `record`: der eben gespeicherte Stand (Ebene, Seiten, Eingaben).
   const hostFiles = noExport || !Array.isArray(paper?.files) ? [] : paper.files;

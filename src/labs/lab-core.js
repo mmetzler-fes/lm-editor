@@ -2628,7 +2628,13 @@ export function labMerge(name, preset, state) {
   for (const key of LOCKABLE[name] || []) {
     const fixed = (Array.isArray(base[key]) ? base[key] : []).filter((x) => x && x.locked);
     if (name === 'logik' && key === 'wires' && base.lockAll) {
-      out.wires = [...(base.wires || []), ...(Array.isArray(state.wires) ? state.wires : []).filter((w) => !(base.wires || []).some((b) => b.from === w.from && b.to === w.to && (b.pin ?? 0) === (w.pin ?? 0)))];
+      // Nur bedienen: Die Schaltung ist die der Vorgabe. Gespeicherte Drähte zählen nur an eigenen Teilen und nur an
+      // Eingängen, die die Vorgabe nicht belegt – sonst blieb nach einer geänderten Vorgabe die alte Verdrahtung
+      // zusätzlich stehen (doppelte Verbindungen im Stift-Editor, 2026-12-19).
+      const baseIds = new Set((base.parts || []).map((p) => p?.id));
+      const driven = new Set((base.wires || []).map((b) => `${b.to}:${b.pin ?? 0}`));
+      out.wires = [...(base.wires || []), ...(Array.isArray(state.wires) ? state.wires : [])
+        .filter((w) => w && (!baseIds.has(w.from) || !baseIds.has(w.to)) && !driven.has(`${w.to}:${w.pin ?? 0}`))];
       continue;
     }
     const baseList = Array.isArray(base[key]) ? base[key] : [];

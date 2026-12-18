@@ -393,3 +393,14 @@ test('Logik: Negation als Kreis am Eingang (wire.neg) statt NICHT-Glied', async 
   assert.equal(logikExprText({ parts: io, wires: [{ from: 'a', to: 'q', pin: 0, neg: true }] }, 'q'), 'Q1 = ¬A');
   assert.match(logikSvg(withNeg), /r="0.09"/);
 });
+
+test('Logik nur bedienen: alte gespeicherte Verdrahtung kommt nicht zur geänderten Vorgabe dazu', () => {
+  const parts = [{ id: 's1', type: 'in' }, { id: 's4', type: 'in' }, { id: 'f1', type: 'sr' }, { id: 'o2', type: 'or', n: 2 }];
+  const preset = { lockAll: true, parts, wires: [{ from: 'f1', to: 'o2', pin: 0 }, { from: 's4', to: 'o2', pin: 1 }] };
+  const old = { parts, wires: [{ from: 's4', to: 'o2', pin: 0 }, { from: 'f1', to: 'o2', pin: 1 }, { from: 'x', to: 'o2', pin: 1 }] };
+  const m = labMerge('logik', preset, old);
+  assert.deepEqual(m.wires, preset.wires);
+  // Eigenes Teil an einem freien Eingang bleibt
+  const own = labMerge('logik', { ...preset, wires: [{ from: 'f1', to: 'o2', pin: 0 }] }, { parts: [...parts, { id: 'x', type: 'in' }], wires: [{ from: 'x', to: 'o2', pin: 1 }] });
+  assert.equal(own.wires.length, 2);
+});

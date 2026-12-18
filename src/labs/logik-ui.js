@@ -688,8 +688,8 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
         render();
       } }, '✕ Ausgänge leeren'));
     }
-    kids.push(h('span', { class: 'lab-hint', title: 'Obere Hälfte einer Zeile antippen = 1, untere = 0; ziehen malt weiter',
-      text: teacher ? 'Eingänge zeichnen: oben = 1, unten = 0' : 'Ausgänge zeichnen: oben = 1, unten = 0' }));
+    kids.push(h('span', { class: 'lab-hint', title: teacher ? 'Eingänge: obere Hälfte antippen = 1, untere = 0. Die Ausgänge rechnet die Schaltung – nur in deiner Ansicht; gespeichert werden sie nicht, Schüler zeichnen sie selbst.' : 'Obere Hälfte einer Zeile antippen = 1, untere = 0; ziehen malt weiter',
+      text: teacher ? 'Eingänge zeichnen: oben = 1, unten = 0 · Ausgänge = Simulation, nur für dich' : 'Ausgänge zeichnen: oben = 1, unten = 0' }));
     diagBar.replaceChildren(...kids);
     if (!teacher) { diagOpts.replaceChildren(); return; }
     const num = (v, d) => { const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) ? n : d; };

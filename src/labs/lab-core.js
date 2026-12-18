@@ -2437,6 +2437,7 @@ export function labMerge(name, preset, state) {
   // Zeitdiagramm der Vorgabe: Raster und Rechte bestimmt die Lehrkraft, die Eingänge auch (außer freeInputs).
   if (name === 'logik' && base.timing) {
     for (const k of ['timing', 'steps', 'dt', 'showSim', 'check', 'freeInputs', 'randMin', 'randMax', 'score']) { if (base[k] === undefined) delete out[k]; else out[k] = base[k]; }
+    delete out.ownTiming; // Zeitdiagramm aus der Vorgabe, nicht vom Schüler eingeschaltet
     if (!base.freeInputs) { if (base.signals) out.signals = JSON.parse(JSON.stringify(base.signals)); else delete out.signals; }
   }
   if (name === 'logik' && base.lockAll) {

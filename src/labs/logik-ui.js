@@ -122,7 +122,8 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   let paint = null;
   const getSim = () => (sim ||= logikTiming(st));
   const simVisible = () => teacher || (showSim && st.showSim && !exam);
-  const canInputs = () => teacher || !!st.freeInputs;
+  // Eingänge zeichnen/🎲: Lehrkraft, freeInputs – und Schüler, die das Zeitdiagramm selbst eingeschaltet haben (ownTiming).
+  const canInputs = () => teacher || !!st.freeInputs || !!st.ownTiming;
   const steps = () => logikSteps(st);
 
   const nextLabel = (type) => {
@@ -165,6 +166,7 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     if (!['in', 'out', 'not'].includes(type) && !LOGIK_TYPES[type]?.pins) p.n = 2;
     parts().push(p);
     sel = p.id;
+    if (type === 'in' && (teacher || !st.lockAll)) fillSignals();
     changed();
     syncTicker();
     render();
@@ -316,11 +318,16 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   if (!(fixedAll && st.timing)) palette.append(h('button', { type: 'button', class: 'lab-btn', title: 'Wahrheitstabelle zeigen/ausblenden', onclick: () => { showTable = !showTable; render(); } }, '▦ Tabelle'));
   palette.append(fullStatus);
   const viewTools = h('span', { class: 'logik-viewtools' }, zoom.box, fullBtn);
-  if (teacher || !st.timing) {
+  if (teacher || !st.timing || st.ownTiming) {
     palette.append(h('button', { type: 'button', class: `lab-btn${st.timing ? ' lab-on' : ''}`, title: 'Zeitdiagramm (Impulsdiagramm) unter der Schaltung ein/aus', onclick: (e) => {
       st.timing = !st.timing;
-      if (!st.timing) delete st.timing;
-      else if (!st.steps) st.steps = 16;
+      if (!st.timing) { delete st.timing; delete st.ownTiming; }
+      else {
+        if (!st.steps) st.steps = 16;
+        // Schüler schalten es selbst ein: Sie zeichnen die Eingänge (oder 🎲), Startverlauf ist schon da.
+        if (!teacher) st.ownTiming = true;
+        fillSignals();
+      }
       e.currentTarget.classList.toggle('lab-on', !!st.timing);
       cursor = null;
       marks = null;
@@ -440,6 +447,38 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   const fileIn = h('input', { type: 'file', accept: '.ods,application/vnd.oasis.opendocument.spreadsheet', hidden: true, onchange: () => { const f = fileIn.files?.[0]; fileIn.value = ''; if (f) void importOds(f); } });
   el.append(fileIn);
 
+  /** Eingangsverlauf mit Wechseln – fest je Eingang (gleicher Name = gleicher Verlauf, auch nach dem Neuladen). */
+  function seededSignal(id, n) {
+    let seed = 0;
+    for (const ch of `${id}:${n}`) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const lo = Math.max(1, Math.min(n - 1, Math.round(Number(st.randMin ?? 2))));
+    const hi = Math.max(lo, Math.min(n - 1, Math.round(Number(st.randMax ?? 6))));
+    const count = lo + Math.floor(rnd() * (hi - lo + 1));
+    const at = new Set();
+    for (let guard = 0; at.size < count && guard < 200; guard++) at.add(1 + Math.floor(rnd() * (n - 1)));
+    let v = rnd() < 0.5 ? 1 : 0;
+    let out = '';
+    for (let k = 0; k < n; k++) { if (at.has(k)) v ^= 1; out += v; }
+    return out;
+  }
+  /**
+   * Eingänge ohne Verlauf bekommen einen – sonst stünde alles auf 0 und eine gebaute Schaltung ließe sich nicht testen
+   * (Feedback 2026-12-18). Schüler: beim Bauen und mit selbst eingeschaltetem Zeitdiagramm; die Lehrkraft beim
+   * Einschalten des Zeitdiagramms und bei neuen Eingängen (dann steht der Verlauf auch in der Vorgabe).
+   */
+  function fillSignals() {
+    if (!st.timing) return false;
+    const n = steps();
+    let filled = false;
+    for (const r of logikTimingRows(st).ins) {
+      if (typeof st.signals?.[r.id] === 'string' && st.signals[r.id].length) continue;
+      (st.signals ||= {})[r.id] = seededSignal(r.id, n);
+      filled = true;
+    }
+    if (filled) sim = null;
+    return filled;
+  }
   function randomize() {
     const n = steps();
     const lo = Math.max(0, Math.min(n - 1, Math.round(Number(st.randMin ?? 2))));
@@ -671,6 +710,7 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     if (vb) svg.style.width = `${Math.round(vb.width * PX)}px`;
   }
   function render(all = true) {
+    if (st.timing && !teacher && (!st.lockAll || st.ownTiming)) fillSignals();
     if (st.timing) {
       const res = getSim();
       const lv = cursor !== null && simVisible() ? res.levels[Math.min(cursor, res.steps - 1)] : null;

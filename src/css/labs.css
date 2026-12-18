@@ -8,6 +8,13 @@
 
 .lab-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35em; margin-bottom: 0.35em; }
 .lab-title { font-weight: 600; margin-right: auto; }
+.lab-menu { position: relative; display: inline-flex; }
+.lab-menu-btn { min-width: 2.2em; font-weight: 700; }
+.lab-menu-pop { position: absolute; top: 100%; left: 0; z-index: 30; margin-top: 2px; display: flex; flex-direction: column; gap: 2px;
+  padding: 4px; background: #fff; border: 1px solid #c9d3e0; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,0.15); white-space: nowrap; }
+.lab-menu-pop[hidden] { display: none; }
+.lab-menu-pop .lab-btn { text-align: left; border-color: transparent; }
+.lab-menu-pop .lab-btn[hidden] { display: none; }
 .lab-status { font-size: 0.85em; color: #2a6; }
 .lab-btn { font: inherit; font-size: 0.9em; padding: 0.2em 0.6em; border: 1px solid #b8c6d4; border-radius: 6px; background: #fff; color: #223; cursor: pointer; }
 .lab-btn:hover { background: #eef4fa; }
@@ -689,6 +696,14 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .logik-viewport { border: 1px solid #e2e8f0; border-radius: 4px; background: #fff; max-height: 80vh; }
 .logik-stage { width: max-content; }
 .logik-stage .lab-canvas svg { width: auto; height: auto; }
+/* Vollbild: Bauteile, Zeitdiagramm-Knöpfe, Meldung, Zoom und Vollbild in einer Zeile (Feedback 2026-12-18, iPad). */
+.sps-full .logik-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35em; margin-bottom: 0.35em; }
+.sps-full .logik-head > .lab-palette, .sps-full .logik-head > .logik-diagbar:not([hidden]) { display: contents; }
+.sps-full .logik-head > .lab-selbar { order: 20; flex-basis: 100%; }
+.sps-full .logik-head .logik-full-status { order: 8; }
+.sps-full .logik-head .logik-viewtools { order: 9; }
+.sps-full.logik-has-status .logik-diagbar .lab-hint { display: none; }
+.lab-btn[hidden] { display: none; }
 .logik-full-status { display: none; }
 .sps-full .logik-full-status { display: inline; align-self: center; }
 .logik-viewtools { display: inline-flex; gap: 0.35em; align-items: center; margin-left: auto; }

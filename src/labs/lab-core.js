@@ -1320,6 +1320,72 @@ export function logikTiming(state) {
   return { steps, dt, levels, rows };
 }
 
+/**
+ * Selbst gebaute Schaltung mit der Soll-Schaltung vergleichen (`goal`: { parts, wires }, gemerkt von der Lehrkraft).
+ * Verglichen werden die Ausgänge (Lampen) mit gleicher ID. Ohne Speicher: alle Eingangskombinationen (bis 8 Eingänge).
+ * Mit Speicher/Zeitgliedern/Zählern: über einen Verlauf – die Eingänge des Zeitdiagramms und eine feste Prüffolge.
+ * Liefert { ok, total, wrong, first: { inputs: [[Name, 0|1]], out, is, should, step? } } oder { error }.
+ */
+export function logikGoalCheck(st, goal = st?.goal) {
+  if (!goal || !Array.isArray(goal.parts)) return { error: 'Für dieses Labor ist keine Soll-Schaltung hinterlegt.' };
+  const want = { ...st, parts: goal.parts, wires: Array.isArray(goal.wires) ? goal.wires : [] };
+  const parts = Array.isArray(st?.parts) ? st.parts : [];
+  const ins = goal.parts.filter((p) => p.type === 'in').map((p, i) => ({ id: p.id, name: labelOf(p, i) })).sort(byName);
+  const outs = goal.parts.filter((p) => p.type === 'out').map((p, i) => ({ id: p.id, name: labelOf(p, i) }));
+  if (!outs.length) return { error: 'Die Soll-Schaltung hat keinen Ausgang.' };
+  const missing = outs.filter((o) => !parts.some((p) => p.id === o.id && p.type === 'out'));
+  if (missing.length) return { error: `Ausgang ${missing.map((o) => o.name).join(', ')} fehlt.` };
+  const memory = [...parts, ...goal.parts].some(logikHasMemory);
+  let total = 0;
+  let wrong = 0;
+  let first = null;
+  const compare = (inputs, lvIs, lvWant, step) => {
+    for (const o of outs) {
+      total++;
+      const is = lvIs[o.id] ?? null;
+      const should = lvWant[o.id] ?? null;
+      if (is === should) continue;
+      wrong++;
+      if (!first) first = { inputs: ins.map((x) => [x.name, inputs[x.id] ? 1 : 0]), out: o.name, is, should, ...(step !== undefined ? { step: step + 1 } : {}) };
+    }
+  };
+  if (!memory && ins.length <= 8) {
+    for (let m = 0; m < 2 ** ins.length; m++) {
+      const inputs = {};
+      ins.forEach((x, i) => { inputs[x.id] = (m >> (ins.length - 1 - i)) & 1; });
+      compare(inputs, logikEval(st, inputs), logikEval(want, inputs));
+    }
+    return { ok: !wrong, total, wrong, first, cases: 2 ** ins.length };
+  }
+  // Verlauf: erst die Eingänge des Zeitdiagramms (falls vorhanden), dann eine feste Prüffolge (gleich für alle).
+  const runs = [];
+  if (st.timing && st.signals) runs.push({ steps: logikSteps(st), dt: logikDt(st), at: (id, k) => sigAt(st, id, k) });
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const seq = Object.fromEntries(ins.map((x) => {
+    let v = 0;
+    let out = '';
+    for (let k = 0; k < 96; k++) { if (rnd() < 0.3) v ^= 1; out += v; }
+    return [x.id, out];
+  }));
+  runs.push({ steps: 96, dt: logikDt(st), at: (id, k) => (seq[id]?.[k] === '1' ? 1 : 0) });
+  let offset = 0;
+  for (const run of runs) {
+    let memIs = {};
+    let memWant = {};
+    for (let k = 0; k < run.steps; k++) {
+      const inputs = Object.fromEntries(ins.map((x) => [x.id, run.at(x.id, k)]));
+      const a = logikStep(st, inputs, memIs, k ? run.dt : 0);
+      const b = logikStep(want, inputs, memWant, k ? run.dt : 0);
+      memIs = a.mem;
+      memWant = b.mem;
+      compare(inputs, a.levels, b.levels, offset + k);
+    }
+    offset += run.steps;
+  }
+  return { ok: !wrong, total, wrong, first, steps: offset };
+}
+
 /** Verlauf einer Zeile: Eingang aus signals, Ausgang gezeichnet (answers) oder simuliert. 0|1|null je Schritt. */
 export function logikRowValues(st, id, kind, { sim = null, answer = true } = {}) {
   const steps = logikSteps(st);
@@ -2322,6 +2388,8 @@ export function labMerge(name, preset, state) {
     for (const k of ['tests', 'solution', 'examTests']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
     out.board = { ...(base.board || {}), ...(state.board || {}) };
   }
+  // Logik: Soll-Schaltung und ob Schüler bauen dürfen, bestimmt immer die Vorgabe.
+  if (name === 'logik') for (const k of ['goal', 'lockAll']) { if (base[k] === undefined) delete out[k]; else out[k] = JSON.parse(JSON.stringify(base[k])); }
   if (name === 'regelkreis') rkMerge(base, out);
   if (name === 'struktogramm') strukturMerge(base, out);
   for (const key of LOCKABLE[name] || []) {

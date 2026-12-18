@@ -349,8 +349,8 @@ export async function mountLab(host, block, { mode = 'student', saved = null, on
   // Antwortfeld und Zeichnung: ohne Werkzeugleiste (Neu, Kopieren, Bild) – sie sind eine Antwort, kein Labor.
   if (tools && !info.bare) {
     const sheet = () => host.closest('[data-ink-figures]');
-    const bar = h('div', { class: 'lab-bar' },
-      h('span', { class: 'lab-title', text: `${info.icon} ${info.label}` }),
+    // Neu, Kopieren, Einfügen, Bild, Aufs Blatt im ⋯-Menü – die Kopfzeile bleibt eine Zeile (Feedback 2026-12-18, iPad).
+    const items = [
       mode === 'student' ? h('button', { type: 'button', class: 'lab-btn', title: 'Alles Eigene löschen und mit der Vorgabe neu beginnen', onclick: () => {
         if (!confirm('Eigene Änderungen in diesem Labor verwerfen und mit der Vorgabe neu beginnen?')) return;
         api.setState(labMerge(block.lab, block.preset, null));
@@ -365,9 +365,23 @@ export async function mountLab(host, block, { mode = 'student', saved = null, on
         const taken = !host.dispatchEvent(new CustomEvent('lm-figure-to-sheet', { bubbles: true, cancelable: true, detail: { file } }));
         if (!taken) say('Aufs Blatt geht hier nicht – „📋 Bild“ kopieren und einfügen.');
       } }, '➕ Aufs Blatt'),
+    ].filter(Boolean);
+    const pop = h('div', { class: 'lab-menu-pop', hidden: true, role: 'menu' }, ...items);
+    const closeMenu = () => { pop.hidden = true; document.removeEventListener('pointerdown', outside, true); };
+    const outside = (e) => { if (!menu.contains(e.target)) closeMenu(); };
+    // Ein Klick auf einen Eintrag führt ihn aus und schließt das Menü.
+    pop.addEventListener('click', (e) => { if (e.target.closest('button')) closeMenu(); });
+    const menuBtn = h('button', { type: 'button', class: 'lab-btn lab-menu-btn', title: 'Neu, Kopieren, Einfügen, Bild …', 'aria-haspopup': 'menu', onclick: () => {
+      if (!pop.hidden) { closeMenu(); return; }
+      pop.hidden = false;
+      document.addEventListener('pointerdown', outside, true);
+    } }, '⋯');
+    const menu = h('span', { class: 'lab-menu' }, menuBtn, pop);
+    const bar = h('div', { class: 'lab-bar' },
+      h('span', { class: 'lab-title', text: `${info.icon} ${info.label}` }),
+      // Klassenarbeit: nur der Titel – Neu/Kopieren/Einfügen/Bild braucht dort niemand, „Neu“ löschte die Abfrage.
+      exam ? null : menu,
       status);
-    // Klassenarbeit: nur der Titel – Neu/Kopieren/Einfügen/Bild braucht dort niemand, „Neu“ löschte die Abfrage.
-    if (exam) bar.querySelectorAll('.lab-btn').forEach((b) => b.remove());
     host.append(bar);
     // ➕ nur im Stift-Editor (sein Blatt trägt data-ink-figures) – das Blatt entsteht erst nach dem Einhängen.
     requestAnimationFrame(() => { const to = bar.querySelector('.lab-to-sheet'); if (to) to.hidden = !sheet(); });

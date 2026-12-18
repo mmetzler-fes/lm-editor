@@ -264,3 +264,35 @@ test('Logik: Zähler CTU, CTD, CTUD – Flanken, Rücksetzen, Laden, zwei Ausgä
   assert.match(c.labValidate({ lab: 'logik', preset: { ...st, wires: [{ from: 'a', to: 'q', pin: 0, out: 1 }] } }).join(), /out/);
   assert.throws(() => c.logikTruthTable(st));
 });
+
+test('Logik: selbst gebaute Schaltung mit der Soll-Schaltung vergleichen (logikGoalCheck, labMerge)', async () => {
+  const c = await import('../src/labs/lab-core.js');
+  const io = [{ id: 's1', type: 'in', label: 'S1', x: 2, y: 1, locked: true }, { id: 's2', type: 'in', label: 'S2', x: 2, y: 5, locked: true }, { id: 'q1', type: 'out', label: 'Q1', x: 16, y: 3, locked: true }];
+  const build = (type) => ({ parts: [...io, { id: 'g', type, x: 9, y: 2 }], wires: [{ from: 's1', to: 'g', pin: 0 }, { from: 's2', to: 'g', pin: 1 }, { from: 'g', to: 'q1', pin: 0 }] });
+  const goal = build('and');
+  // richtig gebaut (andere ID des Gatters zählt nicht)
+  assert.equal(c.logikGoalCheck({ ...build('and'), goal }).ok, true);
+  // falsch: ODER statt UND – zwei der vier Fälle
+  const r = c.logikGoalCheck({ ...build('or'), goal });
+  assert.equal(r.ok, false);
+  assert.equal(r.wrong, 2);
+  assert.equal(r.cases, 4);
+  assert.deepEqual(r.first.inputs, [['S1', 0], ['S2', 1]]);
+  assert.equal(r.first.is, 1);
+  assert.equal(r.first.should, 0);
+  // nichts gebaut: Ausgang offen
+  const open = c.logikGoalCheck({ parts: io, wires: [], goal });
+  assert.equal(open.ok, false);
+  assert.equal(open.first.is, null);
+  assert.match(c.logikGoalCheck({ parts: io, wires: [] }).error, /Soll/);
+  // mit Speicher: über einen Verlauf (SR gegen RS unterscheidet sich, wenn beide Eingänge 1 sind)
+  const sr = build('sr');
+  assert.equal(c.logikGoalCheck({ ...build('sr'), goal: sr }).ok, true);
+  const rs = c.logikGoalCheck({ ...build('rs'), goal: sr });
+  assert.equal(rs.ok, false);
+  assert.ok(rs.steps > 0 && !rs.cases);
+  // Soll und „nur bedienen“ bestimmt die Vorgabe, nicht der gemerkte Schülerstand
+  const merged = c.labMerge('logik', { parts: io, wires: [], goal }, { parts: io, wires: [], goal: build('or'), lockAll: true });
+  assert.deepEqual(merged.goal, goal);
+  assert.equal(merged.lockAll, undefined);
+});

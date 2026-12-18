@@ -944,7 +944,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
         if (state.editing) { e.preventDefault(); return; }
         // Eigene Knöpfe auf dem Blatt klickt er an; der Pfeil bedient Quizze samt ihrer Eingabefelder.
         if (t.closest?.(INK_CONTROL)) return;
-        if (state.tool === 'select' && t.closest?.(LIVE_BLOCK) && !(t.closest(LAB_HANDLE) && !t.closest('button, input, select, a'))) return;
+        if (state.tool === 'select' && t.closest?.(LIVE_BLOCK) && !(t.closest(LAB_HANDLE) && !t.closest('button, input, select, a, .lab-menu-pop'))) return;
         if (state.tool !== 'laser' && t.closest?.(LAB_LIVE)) return; // Labor: bedienen statt schreiben
         if (state.tool !== 'laser' && t.closest?.(QUIZ_LIVE) && !(state.tool === 'eraser' && [...e.touches].some((x) => erasableUnder(t, x)))) return;
         e.preventDefault();
@@ -4381,7 +4381,7 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
       // Nur beim Pfeil: Der Bereich zieht sein Rechteck auch am linken Rand auf.
       // Kopfzeile eines Labors (außer ihren Knöpfen) wirkt beim Pfeil wie der Griff: wählen und ziehen.
       const grip = p.paper && paper.blockOps && !masked && state.tool === 'select' ? e.target.closest?.('.ink-block-grip') : null;
-      const labHead = !grip && p.paper && paper.blockOps && !masked && state.tool === 'select' && e.target.closest?.(LAB_HANDLE) && !e.target.closest('button, input, select, a')
+      const labHead = !grip && p.paper && paper.blockOps && !masked && state.tool === 'select' && e.target.closest?.(LAB_HANDLE) && !e.target.closest('button, input, select, a, .lab-menu-pop')
         ? topBlocks().find((b) => b.el.contains(e.target) && !b.el.dataset.inserted)?.bid : null;
       if (grip || labHead) {
         const bid = grip ? grip.dataset.grip : labHead;

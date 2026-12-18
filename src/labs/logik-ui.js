@@ -6,7 +6,7 @@
 // ⏱ Zeitdiagramm: Eingänge über der Zeit (zeichnen, 🎲 Zufall, .ods), darunter die Ausgänge – Schüler zeichnen
 // sie und prüfen gegen die Simulation. Rechnen und Zeichnen: lab-core.js.
 
-import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg,
+import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg, logikGoalCheck,
   logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, logikScore, logikAnswerText, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
 import { h, svgPoint, field, mountZoomViewport, svgToPng } from './labs.js';
 import { fullView, keepFullWhile } from './full.js';
@@ -27,8 +27,9 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   const say = (t) => {
     sayBar(t);
     fullStatus.textContent = t;
+    el.classList.toggle('logik-has-status', !!t);
     clearTimeout(say.timer);
-    say.timer = setTimeout(() => { if (fullStatus.textContent === t) fullStatus.textContent = ''; }, 8000);
+    say.timer = setTimeout(() => { if (fullStatus.textContent === t) { fullStatus.textContent = ''; el.classList.remove('logik-has-status'); } }, 8000);
   };
   let sel = null; // Teil-ID oder „w<Index>“ für einen Draht
   let drag = null;
@@ -55,7 +56,9 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   const diagBar = h('div', { class: 'lab-row logik-diagbar' });
   const diagOpts = h('div', { class: 'lab-row logik-diagopts' });
   el.classList.add('logik-root');
-  el.append(palette, selBar, diagBar, viewport, diagOpts, table);
+  // Kopf: Bauteile, Auswahl, Zeitdiagramm-Knöpfe – im Vollbild in einer Zeile (CSS .sps-full .logik-head).
+  const head = h('div', { class: 'logik-head' }, palette, selBar, diagBar);
+  el.append(head, viewport, diagOpts, table);
   const PX = 50; // Bildschirmpunkte je cm bei 100 %
   let autoFit = true; // bis die Lehrkraft/der Schüler selbst zoomt: an die Breite anpassen
   const natural = () => {
@@ -302,10 +305,14 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   canvas.addEventListener('keydown', (e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); removeSel(); } });
 
   // ---------- Leisten ----------
-  // Schüler bei „Vorgabe fest“: Die Schaltung bleibt, wie sie ist – keine Bauteile zum Einfügen (Feedback 2026-12-18).
-  // Mit Zeitdiagramm auch keine Wahrheitstabelle: Sie verriete die Ausgänge, die gezeichnet werden sollen.
+  // Bauteile sehen Schüler nur, wenn sie die Schaltung selbst bauen sollen (Lehrkraft: „Schüler: Schaltung bauen“).
+  // Bei „nur bedienen“ (lockAll) bleibt die Schaltung, wie sie ist (Feedback 2026-12-18).
+  // Mit Zeitdiagramm dann auch keine Wahrheitstabelle: Sie verriete die Ausgänge, die gezeichnet werden sollen.
   const fixedAll = !teacher && !!st.lockAll;
   if (!fixedAll) palette.append(...PALETTE.map(([type, label, title]) => h('button', { type: 'button', class: 'lab-btn lab-gate', title: `${title} einfügen`, onclick: () => add(type) }, label)));
+  // Soll-Schaltung: Schüler prüfen ihre gebaute Schaltung (ohne die Lösung zu sehen); die Lehrkraft probiert es aus.
+  const goalBtn = h('button', { type: 'button', class: 'lab-btn logik-goal-check', title: 'Gebaute Schaltung mit der Soll-Schaltung vergleichen', onclick: () => checkGoal() }, '✓ Schaltung prüfen');
+  if (!fixedAll && !exam) palette.append(goalBtn);
   if (!(fixedAll && st.timing)) palette.append(h('button', { type: 'button', class: 'lab-btn', title: 'Wahrheitstabelle zeigen/ausblenden', onclick: () => { showTable = !showTable; render(); } }, '▦ Tabelle'));
   palette.append(fullStatus);
   const viewTools = h('span', { class: 'logik-viewtools' }, zoom.box, fullBtn);
@@ -323,8 +330,35 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     } }, '⏱ Zeitdiagramm'));
   }
   if (teacher) {
-    palette.append(h('label', { class: 'lab-check', title: 'Alle Teile und Drähte der Vorgabe sind für Schüler fest (Eingänge schalten geht weiter)' },
-      h('input', { type: 'checkbox', checked: !!st.lockAll, onchange: (e) => { st.lockAll = e.target.checked; changed(); } }), ' Vorgabe fest'));
+    palette.append(h('label', { class: 'lab-setting', title: 'Nur bedienen: ganze Schaltung fest, keine Bauteile (Eingänge schalten, Zeitdiagramm zeichnen). Bauen: Schüler fügen Bauteile und Drähte hinzu – feste Teile mit 🔒 markieren.' }, 'Schüler: ',
+      h('select', { onchange: (e) => { if (e.target.value === 'use') st.lockAll = true; else delete st.lockAll; changed(); render(); } },
+        h('option', { value: 'use', selected: !!st.lockAll }, 'Schaltung nur bedienen'),
+        h('option', { value: 'build', selected: !st.lockAll }, 'Schaltung selbst bauen'))),
+      h('button', { type: 'button', class: 'lab-btn logik-goal-set', title: 'Die jetzige Schaltung als Soll merken. Danach entfernen, was die Schüler selbst bauen sollen – ✓ Schaltung prüfen vergleicht mit dem Soll.', onclick: () => {
+        if (st.goal && !confirm('Die gemerkte Soll-Schaltung durch die jetzige ersetzen?')) return;
+        st.goal = { parts: clone(parts()).map(({ on: _on, ...p }) => p), wires: clone(wires()) };
+        changed();
+        render();
+        say(`🎯 Soll gemerkt (${st.goal.parts.length} Teile). Jetzt entfernen, was die Schüler bauen sollen, und feste Teile mit 🔒 markieren.`);
+      } }, '🎯 Als Soll merken'),
+      h('button', { type: 'button', class: 'lab-btn logik-goal-clear', title: 'Soll-Schaltung entfernen (dann kein ✓ Schaltung prüfen)', onclick: () => {
+        if (!confirm('Soll-Schaltung entfernen?')) return;
+        delete st.goal;
+        changed();
+        render();
+      } }, '🎯 Soll entfernen'));
+  }
+  function checkGoal() {
+    const r = logikGoalCheck(st);
+    if (r.error) { say(`⚠ ${r.error}`); return; }
+    if (r.ok) { say(r.cases ? `✓ Schaltung stimmt – alle ${r.cases} Eingangskombinationen richtig.` : '✓ Schaltung stimmt – sie verhält sich wie gefordert.'); return; }
+    const f = r.first;
+    const at = f.inputs.map(([n, v]) => `${n} = ${v}`).join(', ');
+    const lv = (v) => (v === null ? 'offen' : v);
+    if (f.is === null && r.wrong === r.total) { say(`✗ ${f.out} ist noch nicht angeschlossen.`); return; }
+    say(r.cases
+      ? `✗ ${r.wrong} von ${r.total} Fällen falsch – z. B. bei ${at}: ${f.out} ist ${lv(f.is)}, soll ${lv(f.should)}.`
+      : `✗ Schaltung verhält sich anders als gefordert – z. B. bei ${at} (nach dem Verlauf davor): ${f.out} ist ${lv(f.is)}, soll ${lv(f.should)}.`);
   }
 
   /** Zoom und Vollbild in die Kopfzeile des Labors (neben den Titel); im Vollbild und ohne Kopfzeile ans Ende der Bausteine. */
@@ -334,7 +368,7 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     if (bar && !isFull) bar.insertBefore(viewTools, status || null); else palette.append(viewTools);
     viewTools.classList.toggle('logik-viewtools-head', !!bar && !isFull);
     // Leere Leiste (Schüler, Vorgabe fest) nicht als leere Zeile stehen lassen.
-    palette.style.display = [...palette.children].some((c) => c !== fullStatus) ? '' : 'none';
+    palette.style.display = isFull || [...palette.children].some((c) => c !== fullStatus) ? '' : 'none';
   }
   placeTools();
 
@@ -529,7 +563,8 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     // Klassenarbeit: kein Download
     if (!exam) kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Zeitdiagramm als Tabelle (.ods) speichern – Blatt 1 die Werte, Blatt 2 das Diagramm als Bild zum Herauskopieren', onclick: exportOds }, '⬇ .ods'));
     if (!teacher) {
-      if (st.check !== false && !exam) kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Gezeichnete Ausgänge mit der Schaltung vergleichen', onclick: doCheck }, '✓ Prüfen'));
+      // Neben „✓ Schaltung prüfen“ (Schüler bauen) heißt es „✓ Diagramm prüfen“ – sonst wären es zwei gleiche Knöpfe.
+      if (st.check !== false && !exam) kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Gezeichnete Ausgänge mit der Schaltung vergleichen', onclick: doCheck }, st.goal && !fixedAll ? '✓ Diagramm prüfen' : '✓ Prüfen'));
       if (st.showSim && !exam) {
         kids.push(h('button', { type: 'button', class: `lab-btn${showSim ? ' lab-on' : ''}`, title: 'Ausgänge der Schaltung blass hinter der eigenen Zeichnung zeigen', onclick: () => { showSim = !showSim; render(); } }, '👁 Simulation'));
       }
@@ -542,8 +577,8 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
         render();
       } }, '✕ Ausgänge leeren'));
     }
-    kids.push(h('span', { class: 'lab-hint', text: teacher ? 'Eingänge zeichnen: obere Hälfte = 1, untere = 0 (ziehen malt weiter)'
-      : 'Ausgänge zeichnen: obere Hälfte = 1, untere = 0 (ziehen malt weiter)' }));
+    kids.push(h('span', { class: 'lab-hint', title: 'Obere Hälfte einer Zeile antippen = 1, untere = 0; ziehen malt weiter',
+      text: teacher ? 'Eingänge zeichnen: oben = 1, unten = 0' : 'Ausgänge zeichnen: oben = 1, unten = 0' }));
     diagBar.replaceChildren(...kids);
     if (!teacher) { diagOpts.replaceChildren(); return; }
     const num = (v, d) => { const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) ? n : d; };
@@ -648,7 +683,15 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     }
     sizeSvg(canvas);
     if (all && autoFit) requestAnimationFrame(fitView);
-    if (all) { renderSel(); renderTable(); if (st.timing) renderTimingBars(); }
+    if (all) { renderSel(); renderTable(); if (st.timing) renderTimingBars(); renderGoal(); }
+  }
+  /** ✓ Schaltung prüfen nur mit Soll-Schaltung; Lehrkraft sieht, ob eine gemerkt ist. */
+  function renderGoal() {
+    goalBtn.hidden = !st.goal;
+    const set = palette.querySelector('.logik-goal-set');
+    const clear = palette.querySelector('.logik-goal-clear');
+    if (set) set.textContent = st.goal ? '🎯 Soll neu merken' : '🎯 Als Soll merken';
+    if (clear) clear.hidden = !st.goal;
   }
 
   /** Antwort für Klassenarbeit und Durchlauf (views/quiz.js): Anteil richtiger Felder bzw. Zeilen. */

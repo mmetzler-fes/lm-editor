@@ -689,6 +689,8 @@ html.sps-full-open, html.sps-full-open body { overflow: hidden; }
 .logik-viewport { border: 1px solid #e2e8f0; border-radius: 4px; background: #fff; max-height: 80vh; }
 .logik-stage { width: max-content; }
 .logik-stage .lab-canvas svg { width: auto; height: auto; }
+.logik-full-status { display: none; }
+.sps-full .logik-full-status { display: inline; align-self: center; }
 .logik-viewtools { display: inline-flex; gap: 0.35em; align-items: center; margin-left: auto; }
 .logik-viewtools .lab-zoom { margin-left: 0; }
 .logik-viewtools.logik-viewtools-head { margin-left: 0; }

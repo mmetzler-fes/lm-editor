@@ -48,7 +48,8 @@ export function fullView(el, btn, onChange = () => {}) {
     const fs = document.fullscreenElement || document.webkitFullscreenElement;
     // iPad: Safari legt im Vollbild sein ✕ oben links über die Seite – dort Platz lassen
     el.classList.toggle('sps-fs-touch', !!fs && fs === el && navigator.maxTouchPoints > 1);
-    if (!fs && isFull()) set(false);
+    // Ein Dateidialog (Speichern unter …) beendet das Vollbild des Browsers – das Labor bleibt dann fensterfüllend.
+    if (!fs && isFull() && !el.dataset.keepFull) set(false);
   };
   const onKey = (e) => { if (e.key === 'Escape') leave(); };
   btn.addEventListener('click', onClick);
@@ -62,4 +63,10 @@ export function fullView(el, btn, onChange = () => {}) {
     document.removeEventListener('webkitfullscreenchange', onFs);
     document.removeEventListener('keydown', onKey);
   } };
+}
+
+/** Während `work` (z. B. Speichern-Dialog) bleibt das Labor `el` groß, auch wenn der Browser sein Vollbild beendet. */
+export async function keepFullWhile(el, work) {
+  el.dataset.keepFull = '1';
+  try { return await work(); } finally { setTimeout(() => { delete el.dataset.keepFull; }, 500); }
 }

@@ -9,7 +9,7 @@
 import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg,
   logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, logikScore, logikAnswerText, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
 import { h, svgPoint, field, mountZoomViewport } from './labs.js';
-import { fullView } from './full.js';
+import { fullView, keepFullWhile } from './full.js';
 import { odsFromRows, rowsFromOds } from './logik-ods.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -19,8 +19,17 @@ const PALETTE = [['in', 'Eingang', 'Schalter (0/1)'], ['out', 'Ausgang', 'Lampe'
   ['ton', 'TON', 'Einschaltverzögerung'], ['tof', 'TOF', 'Ausschaltverzögerung'], ['tp', 'TP', 'Impuls'],
   ['ctu', 'CTU', 'Vorwärtszähler (CU, R; Q = CV ≥ PV)'], ['ctd', 'CTD', 'Rückwärtszähler (CD, LD; Q = CV ≤ 0)'], ['ctud', 'CTUD', 'Vor-/Rückwärtszähler (CU, CD, R, LD; QU, QD)']];
 
-export function mount(el, { state, mode, onChange, say = () => {}, exam = false }) {
+export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam = false }) {
   let st = clone(state);
+  // Meldungen (✓ Prüfen, 🎲, .ods) stehen in der Kopfzeile des Labors – die bleibt beim Vollbild im Blatt zurück.
+  // Darum im Vollbild zusätzlich in der eigenen Zeile oben (Feedback 2026-12-18).
+  const fullStatus = h('span', { class: 'lab-status logik-full-status', role: 'status' });
+  const say = (t) => {
+    sayBar(t);
+    fullStatus.textContent = t;
+    clearTimeout(say.timer);
+    say.timer = setTimeout(() => { if (fullStatus.textContent === t) fullStatus.textContent = ''; }, 8000);
+  };
   let sel = null; // Teil-ID oder „w<Index>“ für einen Draht
   let drag = null;
   let pending = null;
@@ -293,8 +302,12 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   canvas.addEventListener('keydown', (e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); removeSel(); } });
 
   // ---------- Leisten ----------
-  palette.append(...PALETTE.map(([type, label, title]) => h('button', { type: 'button', class: 'lab-btn lab-gate', title: `${title} einfügen`, onclick: () => add(type) }, label)),
-    h('button', { type: 'button', class: 'lab-btn', title: 'Wahrheitstabelle zeigen/ausblenden', onclick: () => { showTable = !showTable; render(); } }, '▦ Tabelle'));
+  // Schüler bei „Vorgabe fest“: Die Schaltung bleibt, wie sie ist – keine Bauteile zum Einfügen (Feedback 2026-12-18).
+  // Mit Zeitdiagramm auch keine Wahrheitstabelle: Sie verriete die Ausgänge, die gezeichnet werden sollen.
+  const fixedAll = !teacher && !!st.lockAll;
+  if (!fixedAll) palette.append(...PALETTE.map(([type, label, title]) => h('button', { type: 'button', class: 'lab-btn lab-gate', title: `${title} einfügen`, onclick: () => add(type) }, label)));
+  if (!(fixedAll && st.timing)) palette.append(h('button', { type: 'button', class: 'lab-btn', title: 'Wahrheitstabelle zeigen/ausblenden', onclick: () => { showTable = !showTable; render(); } }, '▦ Tabelle'));
+  palette.append(fullStatus);
   const viewTools = h('span', { class: 'logik-viewtools' }, zoom.box, fullBtn);
   if (teacher || !st.timing) {
     palette.append(h('button', { type: 'button', class: `lab-btn${st.timing ? ' lab-on' : ''}`, title: 'Zeitdiagramm (Impulsdiagramm) unter der Schaltung ein/aus', onclick: (e) => {
@@ -320,10 +333,15 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const status = bar?.querySelector(':scope > .lab-status');
     if (bar && !isFull) bar.insertBefore(viewTools, status || null); else palette.append(viewTools);
     viewTools.classList.toggle('logik-viewtools-head', !!bar && !isFull);
+    // Leere Leiste (Schüler, Vorgabe fest) nicht als leere Zeile stehen lassen.
+    palette.style.display = [...palette.children].some((c) => c !== fullStatus) ? '' : 'none';
   }
   placeTools();
 
   function renderSel() {
+    // Schüler, Vorgabe fest, Zeitdiagramm: Es gibt nichts zu bearbeiten – keine leere Hinweiszeile.
+    selBar.style.display = !sel && fixedAll && st.timing ? 'none' : '';
+    if (!sel && fixedAll) { selBar.replaceChildren(st.timing ? '' : h('span', { class: 'lab-hint', text: 'Eingang antippen = schalten' })); return; }
     if (!sel) { selBar.replaceChildren(h('span', { class: 'lab-hint', text: st.timing ? `Teil oder Draht antippen zum Bearbeiten${simVisible() ? ' · Zeitpunkt im Diagramm zeigen/antippen = Pegel in der Schaltung' : ''}` : 'Teil oder Draht antippen zum Bearbeiten · Eingang antippen = schalten' })); return; }
     if (sel.startsWith('w') && !byId(sel)) {
       const w = wires()[Number(sel.slice(1))];
@@ -423,11 +441,32 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       rows.push([Math.round(k * dt * 1000) / 1000, ...ins.map((r) => Number(sigOf(r.id)[k])), ...outVals]);
     }
     const blob = new Blob([odsFromRows(rows)], { type: 'application/vnd.oasis.opendocument.spreadsheet' });
-    const a = h('a', { href: URL.createObjectURL(blob), download: 'Zeitdiagramm.ods' });
+    void saveOds(blob, 'Zeitdiagramm.ods');
+  }
+  /**
+   * Speichern mit Dialog, wo der Browser ihn anbietet (Chrome, Edge). Sonst Herunterladen – Chrome legt die Datei dann
+   * ohne Rückfrage in „Downloads“, im Vollbild sah man davon nichts (Feedback 2026-12-18): darum die Meldung.
+   */
+  async function saveOds(blob, name) {
+    if (window.showSaveFilePicker && window.top === window) {
+      try {
+        const handle = await keepFullWhile(el, () => window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Tabelle (.ods)', accept: { 'application/vnd.oasis.opendocument.spreadsheet': ['.ods'] } }] }));
+        const w = await handle.createWritable();
+        await w.write(blob);
+        await w.close();
+        say(`⬇ Gespeichert: ${handle.name}`);
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        // sonst: herunterladen wie bisher
+      }
+    }
+    const a = h('a', { href: URL.createObjectURL(blob), download: name });
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    say(`⬇ ${name} heruntergeladen (Ordner „Downloads“)`);
   }
   async function importOds(file) {
     let rows;

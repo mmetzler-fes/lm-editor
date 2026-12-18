@@ -8,7 +8,7 @@
 
 import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg,
   logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, logikScore, logikAnswerText, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
-import { h, svgPoint, field, mountZoomViewport } from './labs.js';
+import { h, svgPoint, field, mountZoomViewport, svgToPng } from './labs.js';
 import { fullView, keepFullWhile } from './full.js';
 import { odsFromRows, rowsFromOds } from './logik-ods.js';
 
@@ -440,19 +440,32 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
       });
       rows.push([Math.round(k * dt * 1000) / 1000, ...ins.map((r) => Number(sigOf(r.id)[k])), ...outVals]);
     }
-    const blob = new Blob([odsFromRows(rows)], { type: 'application/vnd.oasis.opendocument.spreadsheet' });
-    void saveOds(blob, 'Zeitdiagramm.ods');
+    // Zweites Blatt „Diagramm“: das Zeitdiagramm als Bild, wie es zu sehen ist (ohne Prüf-Markierungen) – zum Herauskopieren.
+    const svg = logikTimingSvg(st, { sim: res, outs: teacher ? 'sim' : simVisible() ? 'both' : 'answer' });
+    const vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+    const make = async () => {
+      let image = null;
+      try {
+        const png = new Uint8Array(await (await svgToPng(svg)).arrayBuffer());
+        // Höchstens 15 cm breit: passt so auch gedruckt auf eine Hochformat-Seite.
+        const w = vb ? Number(vb[1]) : 16, hh = vb ? Number(vb[2]) : 10, k = Math.min(1, 15 / w);
+        image = { png, wCm: w * k, hCm: hh * k, sheet: 'Diagramm' };
+      } catch (_) { /* dann nur die Werte */ }
+      return new Blob([odsFromRows(rows, 'Zeitdiagramm', { image })], { type: 'application/vnd.oasis.opendocument.spreadsheet' });
+    };
+    void saveOds(make, 'Zeitdiagramm.ods');
   }
   /**
    * Speichern mit Dialog, wo der Browser ihn anbietet (Chrome, Edge). Sonst Herunterladen – Chrome legt die Datei dann
    * ohne Rückfrage in „Downloads“, im Vollbild sah man davon nichts (Feedback 2026-12-18): darum die Meldung.
    */
-  async function saveOds(blob, name) {
+  async function saveOds(make, name) {
     if (window.showSaveFilePicker && window.top === window) {
       try {
+        // Erst der Dialog (braucht den frischen Klick), dann die Datei bauen.
         const handle = await keepFullWhile(el, () => window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Tabelle (.ods)', accept: { 'application/vnd.oasis.opendocument.spreadsheet': ['.ods'] } }] }));
         const w = await handle.createWritable();
-        await w.write(blob);
+        await w.write(await make());
         await w.close();
         say(`⬇ Gespeichert: ${handle.name}`);
         return;
@@ -461,7 +474,7 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
         // sonst: herunterladen wie bisher
       }
     }
-    const a = h('a', { href: URL.createObjectURL(blob), download: name });
+    const a = h('a', { href: URL.createObjectURL(await make()), download: name });
     document.body.append(a);
     a.click();
     a.remove();
@@ -514,7 +527,7 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
         h('button', { type: 'button', class: 'lab-btn', title: 'Eingänge aus einer Tabelle (.ods) übernehmen: erste Zeile Namen, darunter 0/1 je Schritt', onclick: () => fileIn.click() }, '⬆ .ods'));
     }
     // Klassenarbeit: kein Download
-    if (!exam) kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Zeitdiagramm als Tabelle (.ods) speichern', onclick: exportOds }, '⬇ .ods'));
+    if (!exam) kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Zeitdiagramm als Tabelle (.ods) speichern – Blatt 1 die Werte, Blatt 2 das Diagramm als Bild zum Herauskopieren', onclick: exportOds }, '⬇ .ods'));
     if (!teacher) {
       if (st.check !== false && !exam) kids.push(h('button', { type: 'button', class: 'lab-btn', title: 'Gezeichnete Ausgänge mit der Schaltung vergleichen', onclick: doCheck }, '✓ Prüfen'));
       if (st.showSim && !exam) {

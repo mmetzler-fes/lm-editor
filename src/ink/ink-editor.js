@@ -327,6 +327,7 @@ export async function openInkEditor({ title = 'Arbeitsblatt', key, loadPdf = nul
   let touched = false;
   let formsBase = null; // Eingaben kurz nach dem Öffnen (JSON) – zum Vergleich beim ✕
   let labsBase = null; // Labore: ihr Stand auf dem Gerät beim Öffnen – [[Schlüssel, roh, memory]]
+  let formsTouched = false; // Eingaben geändert, bevor „Blatt“/„Lösung“ umgeschaltet wurde
   const doc = saved?.v === 1 ? saved : { v: 1, bg: paper ? 'paper' : loadPdf ? 'pdf' : 'karo', pages: [{ items: [] }] };
   if (!loadPdf && doc.bg === 'pdf') doc.bg = paper ? 'paper' : 'karo';
   if (!paper && doc.bg === 'paper') doc.bg = loadPdf ? 'pdf' : 'karo';
@@ -1145,7 +1146,8 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     .filter((el) => el._lab?.memory).map((el) => [el.dataset.labKey, el._lab.memory.get(el.dataset.labKey), el._lab.memory]);
   const formsNow = () => { try { return JSON.stringify(paper?.capture?.(paperView.el) ?? null); } catch (_) { return null; } };
   // Geändert seit dem Öffnen: Beschriftung (touched) oder Eingaben in Quizzen und Laboren.
-  const changedSinceOpen = () => touched || (!!paperView && !masked && formsBase !== null && formsNow() !== formsBase);
+  // Auch in der Fassung „Blatt“: Dort bleibt die Beschriftung unberührt, Labore merken sich Ausprobiertes aber auf dem Gerät.
+  const changedSinceOpen = () => touched || formsTouched || (!!paperView && formsBase !== null && formsNow() !== formsBase);
   $('.ink-close').addEventListener('click', () => { if (askOnClose && changedSinceOpen()) void askClose(); else close(); });
   /** ✕ bei der Lehrkraft nach Änderungen: Speichern, Verwerfen (Stand beim Öffnen) oder weiterarbeiten. */
   function askClose() {
@@ -1729,6 +1731,9 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
   async function layoutPaper({ keep = false } = {}) {
     const run = ++paperRun;
     const stale = () => run !== paperRun;
+    // Umschalten „Blatt“/„Lösung“: Was bis hier ausprobiert wurde, zählt; danach neu vergleichen.
+    if (askOnClose && paperView && formsBase !== null && formsNow() !== formsBase) formsTouched = true;
+    if (askOnClose) formsBase = null;
     if (paperView) { if (!keep) layer = toLayer(); captureForms(); }
     leavePaper();
     syncMask();
@@ -1796,7 +1801,16 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     });
     else reveal();
     // Eingaben (Quizze, Labore) kurz nach dem Aufbau merken: ✕ erkennt daran Ausprobiertes (askOnClose).
-    if (askOnClose && formsBase === null) setTimeout(() => { if (paperView && !masked && formsBase === null) { formsBase = formsNow(); labsBase = labsNow(); } }, 1500);
+    if (askOnClose && formsBase === null) {
+      const run0 = paperRun;
+      setTimeout(() => {
+        if (!paperView || formsBase !== null || run0 !== paperRun) return;
+        formsBase = formsNow();
+        // Gerätestand der Labore nur beim ersten Aufbau – das ist der Stand vom Öffnen.
+        if (labsBase === null) labsBase = labsNow();
+        else for (const x of labsNow()) if (!labsBase.some(([k]) => k === x[0])) labsBase.push(x);
+      }, 1500);
+    }
     doc.pages = [{ items: fromLayer() }];
     bindInput(page);
     addKaroHandles();

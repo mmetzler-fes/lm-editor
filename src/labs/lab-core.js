@@ -1035,6 +1035,57 @@ function logikMemStep(p, ins, m, dt) {
  * Rückführungen über Speicher sind erlaubt (gerechnet wird, bis sich nichts mehr ändert);
  * eine Rückführung ohne Speicher bleibt offen (null).
  */
+/**
+ * Signal eines Eingangs aus dem Taster (p.on = betätigt): Schließer betätigt = 1, Öffner (contact 'NC') unbetätigt = 1 –
+ * wie in den SPS-Laboren (spsInputSignal). Stopp und Not-Halt liegen aus Drahtbruchsicherheit als Öffner an.
+ */
+export const logikInLevel = (p) => (p?.contact === 'NC' ? (p.on ? 0 : 1) : p?.on ? 1 : 0);
+
+/**
+ * Zuordnungstabelle (wie im SPS-Labor): Eingänge mit Kontaktart, Ausgänge, je mit Beschreibung (desc). Nur wenn es
+ * etwas zu sagen gibt – ein Öffner oder eine Beschreibung –, sonst leer. → [{ id, name, kind: 'in'|'out', desc, contact }]
+ */
+export function logikIoRows(state) {
+  const parts = Array.isArray(state?.parts) ? state.parts : [];
+  const io = ['in', 'out'].flatMap((kind) => parts.filter((p) => p.type === kind).map((p, i) => ({
+    id: p.id, name: labelOf(p, i), kind, desc: String(p.desc ?? '').trim(), contact: kind === 'in' ? (p.contact === 'NC' ? 'NC' : 'NO') : '',
+  })).sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true })));
+  return io.some((r) => r.desc || r.contact === 'NC') ? io : [];
+}
+
+/** Zuordnungstabelle als SVG (Druck, Bild), Breite 12 cm. */
+export function logikIoSvg(state) {
+  const rows = logikIoRows(state);
+  if (!rows.length) return '';
+  const cols = [[0, 'Betriebsmittel'], [2.6, 'Beschreibung'], [8.4, 'Kontakt']];
+  const W = 12;
+  const RH = 0.55;
+  let s = svgOpen(W, RH * (rows.length + 1) + 0.1);
+  s += `<rect x="0" y="0" width="${W}" height="${RH}" fill="#eef2f7"/>`;
+  cols.forEach(([x, t]) => { s += text(x + 0.12, RH - 0.17, t, { size: 0.3, bold: true, fill: '#222' }); });
+  rows.forEach((r, i) => {
+    const y = RH * (i + 2) - 0.17;
+    s += line(0, RH * (i + 1), W, RH * (i + 1), '#999', 0.015);
+    s += text(0.12, y, r.name, { size: 0.3, bold: true, fill: '#222' });
+    s += text(2.72, y, r.desc || '', { size: 0.28, fill: '#222' });
+    s += text(8.52, y, r.kind === 'out' ? 'Ausgang' : r.contact === 'NC' ? 'Öffner – betätigt = 0' : 'Schließer – betätigt = 1', { size: 0.28, fill: r.contact === 'NC' ? '#b00' : '#222' });
+  });
+  s += line(0, RH * (rows.length + 1), W, RH * (rows.length + 1), '#999', 0.015);
+  return `${s}</svg>`;
+}
+
+/** Zwei SVGs untereinander (Druck: Schaltung bzw. Schaltung + Diagramm, darunter die Zuordnungstabelle). */
+function logikStackSvg(top, bottom) {
+  if (!bottom) return top;
+  const dims = (svg) => { const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg); return m ? [Number(m[1]), Number(m[2])] : [10, 10]; };
+  const inner = (svg) => svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
+  const [w1, h1] = dims(top);
+  const [w2, h2] = dims(bottom);
+  const W = Math.max(w1, w2);
+  const GAP = 0.4;
+  return `${svgOpen(W, h1 + GAP + h2)}<g transform="translate(${r3((W - w1) / 2)} 0)">${inner(top)}</g><g transform="translate(0 ${r3(h1 + GAP)})">${inner(bottom)}</g></svg>`;
+}
+
 export function logikStep(state, inputs = null, mem = {}, dt = 0) {
   const parts = Array.isArray(state?.parts) ? state.parts : [];
   const wires = Array.isArray(state?.wires) ? state.wires : [];
@@ -1070,7 +1121,7 @@ export function logikStep(state, inputs = null, mem = {}, dt = 0) {
       if (busy.has(id)) return null;
       busy.add(id);
       let v = null;
-      if (p.type === 'in') v = (inputs ? inputs[id] : p.on) ? 1 : 0;
+      if (p.type === 'in') v = inputs ? (inputs[id] ? 1 : 0) : logikInLevel(p);
       else {
         const ins = insOf(p);
         if (p.type === 'out') v = ins[0];
@@ -1146,7 +1197,7 @@ export function logikWirePath(a, b) {
  * Schaltung als SVG. levels: Pegel (sonst gerechnet, Speicher auf 0); neutral: ohne Pegelfarben
  * (Zeitdiagramm ohne Simulation – die Schaltung soll die Lösung nicht verraten).
  */
-export function logikSvg(state, { selected = null, pending = null, levels = null, neutral = false, tight = false } = {}) {
+export function logikSvg(state, { selected = null, pending = null, levels = null, neutral = false, tight = false, live = !levels } = {}) {
   const st = { ...logikDefault(), ...(state || {}) };
   const parts = Array.isArray(st.parts) ? st.parts : [];
   const wires = Array.isArray(st.wires) ? st.wires : [];
@@ -1178,14 +1229,19 @@ export function logikSvg(state, { selected = null, pending = null, levels = null
     const h = sh.h * u;
     const sel = selected === p.id;
     if (sel) s += `<rect x="${r3(x - 0.12)}" y="${r3(y - 0.12)}" width="${r3(w + 0.24)}" height="${r3(h + 0.24)}" fill="#ffd54f" fill-opacity="0.45" rx="0.08"/>`;
+    // Öffner: kleines „Ö“ unten rechts im Taster (Kontaktart steht in der Zuordnungstabelle).
+    const ncMark = p.type === 'in' && p.contact === 'NC' ? text(x + w - 0.1, y + h - 0.1, 'Ö', { size: 0.26, anchor: 'end', bold: true, fill: '#b00' }) : '';
     if (p.type === 'in' && neutral) {
       s += `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.12" fill="#eef2f7" stroke="#333" stroke-width="0.035"/>`;
+      s += ncMark;
       s += text(x - 0.1, y + h / 2 + 0.13, labelOf(p, parts.filter((q) => q.type === 'in').indexOf(p)), { size: 0.38, anchor: 'end', fill: '#222', bold: true });
       return;
     }
     if (p.type === 'in') {
       const on = lv[p.id] === 1;
-      s += `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.12" fill="${on ? '#ffe0e0' : '#eef2f7'}" stroke="#333" stroke-width="0.035"/>`;
+      // Betätigt (gedrückt): dicker Rand – beim Öffner ist das Signal dann 0.
+      s += `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" rx="0.12" fill="${on ? '#ffe0e0' : '#eef2f7'}" stroke="${p.on && live ? '#000' : '#333'}" stroke-width="${p.on && live ? 0.1 : 0.035}"/>`;
+      s += ncMark;
       s += text(x + w / 2, y + h / 2 + 0.17, on ? '1' : '0', { size: 0.5, anchor: 'middle', bold: true, fill: on ? '#d62728' : '#1f3b73' });
       s += text(x - 0.1, y + h / 2 + 0.13, labelOf(p, parts.filter((q) => q.type === 'in').indexOf(p)), { size: 0.38, anchor: 'end', fill: '#222', bold: true });
       return;
@@ -2757,7 +2813,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'zeiger': return zeigerSvg(st, opts);
       case 'bode': return bodeSvg(st, opts);
       case 'ortskurve': return ortskurveSvg(st, opts);
-      case 'logik': return st.timing ? logikTimingPrintSvg(st, opts) : logikSvg(st, opts);
+      case 'logik': return logikStackSvg(st.timing ? logikTimingPrintSvg(st, opts) : logikSvg(st, opts), logikIoSvg(st));
       case 'regelkreis': return rkSvg(st);
       case 'struktogramm': return strukturSvg(st, opts);
       case 'sps': return withHmi(st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts), st, opts);

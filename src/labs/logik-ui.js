@@ -6,7 +6,7 @@
 // ⏱ Zeitdiagramm: Eingänge über der Zeit (zeichnen, 🎲 Zufall, .ods), darunter die Ausgänge – Schüler zeichnen
 // sie und prüfen gegen die Simulation. Rechnen und Zeichnen: lab-core.js.
 
-import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg, logikGoalCheck, logikExamScore, logikFillSignals, logikCoverSignals, logikCoversAll, logikRng,
+import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg, logikGoalCheck, logikExamScore, logikFillSignals, logikCoverSignals, logikCoversAll, logikRng, logikIoRows,
   logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, logikScore, logikAnswerText, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
 import { h, svgPoint, field, mountZoomViewport, svgToPng } from './labs.js';
 import { fullView, keepFullWhile } from './full.js';
@@ -47,6 +47,8 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   const canvas = h('div', { class: 'lab-canvas', tabindex: '0', title: 'Teile ziehen · Eingang antippen = schalten · vom Ausgang (rechts) zum Eingang (links) ziehen = Draht' });
   const selBar = h('div', { class: 'lab-row lab-selbar' });
   const table = h('div', { class: 'lab-truth' });
+  // Zuordnungstabelle (wie im SPS-Labor): Kontaktart und Beschreibung der Eingänge und Ausgänge.
+  const ioTable = h('div', { class: 'logik-io' });
   // Schaltung und Zeitdiagramm in einem Fenster mit eigenem Zoom (− % +, Strg + Mausrad, zwei Finger) und Vollbild.
   const diag = h('div', { class: 'logik-diagram' });
   const stage = h('div', { class: 'logik-stage' }, canvas, diag);
@@ -58,7 +60,7 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   el.classList.add('logik-root');
   // Kopf: Bauteile, Auswahl, Zeitdiagramm-Knöpfe – im Vollbild in einer Zeile (CSS .sps-full .logik-head).
   const head = h('div', { class: 'logik-head' }, palette, selBar, diagBar);
-  el.append(head, viewport, diagOpts, table);
+  el.append(head, viewport, ioTable, diagOpts, table);
   const PX = 50; // Bildschirmpunkte je cm bei 100 %
   let autoFit = true; // bis die Lehrkraft/der Schüler selbst zoomt: an die Breite anpassen
   const natural = () => {
@@ -396,6 +398,14 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     const info = LOGIK_TYPES[p.type];
     const kids = [h('strong', { text: `${info?.label || p.type} ` })];
     if (p.type === 'in' || p.type === 'out' || logikHasMemory(p) || teacher) kids.push(h('label', {}, ' Name ', field(p.label ?? '', (v) => { p.label = v.trim(); changed(); render(); }, { size: 4, disabled: fixed && p.type !== 'in' && p.type !== 'out' ? true : fixed })));
+    if (p.type === 'in') {
+      kids.push(h('label', { title: 'Kontaktart des Tasters: Stopp und Not-Halt liegen aus Drahtbruchsicherheit als Öffner an (unbetätigt = 1)' }, ' Kontakt ',
+        h('select', { disabled: fixed, onchange: (e) => { if (e.target.value === 'NC') p.contact = 'NC'; else delete p.contact; p.on = false; changed(); render(); } },
+          h('option', { value: 'NO', selected: p.contact !== 'NC' }, 'Schließer'), h('option', { value: 'NC', selected: p.contact === 'NC' }, 'Öffner'))));
+    }
+    if (p.type === 'in' || p.type === 'out') {
+      kids.push(h('label', {}, ' Beschreibung ', field(p.desc ?? '', (v) => { if (v.trim()) p.desc = v.trim(); else delete p.desc; changed(); render(); }, { size: 14, disabled: fixed, placeholder: p.type === 'in' ? 'z. B. Taster Stopp' : 'z. B. Motor' })));
+    }
     if (LOGIK_TYPES[p.type]?.timer) {
       kids.push(h('label', { title: 'Zeitwert PT in Sekunden' }, ' PT ', field(String(logikPt(p)).replace('.', ','), (v) => {
         const n = Number(String(v).replace(',', '.'));
@@ -426,6 +436,17 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     if (!fixed) kids.push(h('button', { type: 'button', class: 'lab-btn', onclick: removeSel }, '✕ Löschen'));
     else kids.push(h('span', { title: 'vorgegeben', text: ' 🔒' }));
     selBar.replaceChildren(...kids);
+  }
+  function renderIo() {
+    const rows = logikIoRows(st);
+    ioTable.hidden = !rows.length;
+    if (!rows.length) { ioTable.replaceChildren(); return; }
+    ioTable.replaceChildren(h('table', { class: 'lab-table logik-io-table' },
+      h('caption', { text: 'Zuordnungstabelle' }),
+      h('thead', {}, h('tr', {}, h('th', { text: 'Betriebsmittel' }), h('th', { text: 'Beschreibung' }), h('th', { text: 'Kontakt' }))),
+      h('tbody', {}, ...rows.map((r) => h('tr', { class: r.contact === 'NC' ? 'logik-io-nc' : '' },
+        h('td', {}, h('strong', { text: r.name })), h('td', { text: r.desc }),
+        h('td', { text: r.kind === 'out' ? 'Ausgang' : r.contact === 'NC' ? 'Öffner – betätigt = 0' : 'Schließer – betätigt = 1' }))))));
   }
   function renderTable() {
     table.hidden = !showTable;
@@ -727,12 +748,12 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
       renderTiming();
     } else {
       step();
-      canvas.innerHTML = logikSvg(st, { selected: sel, pending, levels });
+      canvas.innerHTML = logikSvg(st, { selected: sel, pending, levels, live: true }); // live: betätigte Taster mit dickem Rand
       for (const x of [diag, diagBar, diagOpts]) x.hidden = true;
     }
     sizeSvg(canvas);
     if (all && autoFit) requestAnimationFrame(fitView);
-    if (all) { renderSel(); renderTable(); if (st.timing) renderTimingBars(); renderGoal(); }
+    if (all) { renderSel(); renderTable(); renderIo(); if (st.timing) renderTimingBars(); renderGoal(); }
   }
   /** ✓ Schaltung prüfen nur mit Soll-Schaltung; Lehrkraft sieht, ob eine gemerkt ist. */
   function renderGoal() {

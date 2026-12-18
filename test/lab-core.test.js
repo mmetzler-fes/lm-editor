@@ -354,3 +354,26 @@ test('Logik: erzeugte Eingangsverläufe enthalten alle Kombinationen (logikFillS
   const want = Array.from({ length: 8 }, (_, k) => (sig.s1[k] === '1' && sig.s2[k] === '1' ? '1' : '0')).join('');
   assert.match(logikExamScore({ ...base, parts: goal.parts, wires: goal.wires, answers: { q: want } }).label, /Diagramm: 8 von 8/);
 });
+
+test('Logik: Eingänge als Öffner (Drahtbruchsicherheit) und Zuordnungstabelle', async () => {
+  const { logikInLevel, logikIoRows, logikStep, logikExprText, labSvg } = await import('../src/labs/lab-core.js');
+  assert.equal(logikInLevel({ type: 'in' }), 0);
+  assert.equal(logikInLevel({ type: 'in', on: true }), 1);
+  assert.equal(logikInLevel({ type: 'in', contact: 'NC' }), 1);
+  assert.equal(logikInLevel({ type: 'in', contact: 'NC', on: true }), 0);
+  // Motor: Start S1 (Schließer), Stopp S0 (Öffner) über NICHT an R1
+  const parts = [{ id: 's1', type: 'in', label: 'S1' }, { id: 's0', type: 'in', label: 'S0', contact: 'NC', desc: 'Taster Stopp' }, { id: 'k', type: 'out', label: 'K1' }, { id: 'm', type: 'sr', label: 'M1' }, { id: 'n', type: 'not' }];
+  const wires = [{ from: 's1', to: 'm', pin: 0 }, { from: 's0', to: 'n', pin: 0 }, { from: 'n', to: 'm', pin: 1 }, { from: 'm', to: 'k', pin: 0 }];
+  const at = (on1, on0, mem) => logikStep({ parts: parts.map((p) => (p.id === 's1' ? { ...p, on: on1 } : p.id === 's0' ? { ...p, on: on0 } : p)), wires }, null, mem);
+  let r = at(true, false, {});
+  assert.equal(r.levels.k, 1, 'Start setzt');
+  r = at(false, false, r.mem);
+  assert.equal(r.levels.k, 1, 'bleibt an, Stopp unbetätigt (Signal 1)');
+  r = at(false, true, r.mem);
+  assert.equal(r.levels.k, 0, 'Stopp betätigt (Signal 0) setzt zurück');
+  assert.equal(logikExprText({ parts, wires }, 'k'), 'K1 = M1: SR(S1, ¬S0)');
+  const rows = logikIoRows({ parts, wires });
+  assert.deepEqual(rows.map((x) => [x.name, x.contact, x.desc]), [['S0', 'NC', 'Taster Stopp'], ['S1', 'NO', ''], ['K1', '', '']]);
+  assert.deepEqual(logikIoRows({ parts: [{ id: 'a', type: 'in' }], wires: [] }), []);
+  assert.match(labSvg({ lab: 'logik', preset: { parts, wires } }), /Öffner – betätigt = 0/);
+});

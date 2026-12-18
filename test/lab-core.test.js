@@ -377,3 +377,19 @@ test('Logik: Eingänge als Öffner (Drahtbruchsicherheit) und Zuordnungstabelle'
   assert.deepEqual(logikIoRows({ parts: [{ id: 'a', type: 'in' }], wires: [] }), []);
   assert.match(labSvg({ lab: 'logik', preset: { parts, wires } }), /Öffner – betätigt = 0/);
 });
+
+test('Logik: Negation als Kreis am Eingang (wire.neg) statt NICHT-Glied', async () => {
+  const { logikStep, logikExprText, logikGoalCheck, logikSvg } = await import('../src/labs/lab-core.js');
+  const io = [{ id: 'a', type: 'in', label: 'A' }, { id: 'b', type: 'in', label: 'B' }, { id: 'q', type: 'out', label: 'Q1' }];
+  const withNeg = { parts: [...io, { id: 'g', type: 'and' }], wires: [{ from: 'a', to: 'g', pin: 0 }, { from: 'b', to: 'g', pin: 1, neg: true }, { from: 'g', to: 'q', pin: 0 }] };
+  const withNot = { parts: [...io, { id: 'g', type: 'and' }, { id: 'n', type: 'not' }], wires: [{ from: 'a', to: 'g', pin: 0 }, { from: 'b', to: 'n', pin: 0 }, { from: 'n', to: 'g', pin: 1 }, { from: 'g', to: 'q', pin: 0 }] };
+  const lv = (st, a, b) => logikStep({ ...st, parts: st.parts.map((p) => (p.id === 'a' ? { ...p, on: a } : p.id === 'b' ? { ...p, on: b } : p)) }).levels.q;
+  assert.equal(lv(withNeg, true, false), 1);
+  assert.equal(lv(withNeg, true, true), 0);
+  assert.equal(logikExprText(withNeg, 'q'), 'Q1 = A ∧ ¬B');
+  // Kreis und NICHT-Glied sind gleichwertig
+  assert.equal(logikGoalCheck({ ...withNeg, goal: withNot }).ok, true);
+  // Negation direkt vor dem Ausgang
+  assert.equal(logikExprText({ parts: io, wires: [{ from: 'a', to: 'q', pin: 0, neg: true }] }, 'q'), 'Q1 = ¬A');
+  assert.match(logikSvg(withNeg), /r="0.09"/);
+});

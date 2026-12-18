@@ -240,12 +240,34 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     const taken = wires().find((w) => w.to === inn.part.id && (w.pin ?? 0) === inn.pin);
     if (taken && fixedWire(taken)) { say('🔒 Dieser Eingang ist vorgegeben verdrahtet.'); return; }
     st.wires = wires().filter((w) => w !== taken);
-    st.wires.push({ from: out.part.id, to: inn.part.id, pin: inn.pin, ...(out.out ? { out: out.out } : {}) });
+    st.wires.push({ from: out.part.id, to: inn.part.id, pin: inn.pin, ...(out.out ? { out: out.out } : {}), ...(taken?.neg ? { neg: true } : {}) });
     changed();
   }
 
+  /** Negation (Kreis) am Eingang ein/aus – am Draht, der dort ankommt. */
+  let negMode = false;
+  function toggleNeg(pin) {
+    if (!pin || pin.kind !== 'in') { say('○ Negation: auf einen Eingang eines Bauteils ziehen (linke Seite).'); return false; }
+    const w = wires().find((x) => x.to === pin.part.id && (x.pin ?? 0) === pin.pin);
+    if (!w) { say('○ Erst einen Draht an diesen Eingang anschließen, dann negieren.'); return false; }
+    if (fixedWire(w)) { say('🔒 Dieser Eingang ist vorgegeben verdrahtet.'); return false; }
+    w.neg = !w.neg;
+    if (!w.neg) delete w.neg;
+    sel = `w${wires().indexOf(w)}`;
+    changed();
+    render();
+    say(w.neg ? '○ Eingang negiert' : 'Negation entfernt');
+    return true;
+  }
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    if (negMode) {
+      negMode = false;
+      negBtn?.classList.remove('lab-on');
+      e.preventDefault();
+      toggleNeg(hitPin(toGrid(e)));
+      return;
+    }
     // Fokus auf die Zeichenfläche, damit Entf/⌫ das Ausgewählte löscht (preventDefault verhindert ihn sonst).
     canvas.focus({ preventScroll: true });
     const g = toGrid(e);
@@ -314,6 +336,25 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   // Mit Zeitdiagramm dann auch keine Wahrheitstabelle: Sie verriete die Ausgänge, die gezeichnet werden sollen.
   const fixedAll = !teacher && !!st.lockAll;
   if (!fixedAll) palette.append(...PALETTE.map(([type, label, title]) => h('button', { type: 'button', class: 'lab-btn lab-gate', title: `${title} einfügen`, onclick: () => add(type) }, label)));
+  // ○ Negation: auf einen Eingang ziehen – oder antippen und dann den Eingang antippen. Spart das NICHT-Glied.
+  const negBtn = fixedAll ? null : h('button', { type: 'button', class: 'lab-btn lab-gate', style: 'touch-action:none', title: 'Negation (Kreis) an einem Eingang: auf den Eingang ziehen – oder antippen, dann den Eingang antippen. Nochmal = entfernen', onpointerdown: (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const btn = e.currentTarget;
+    const up = (ev) => {
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      document.body.style.cursor = '';
+      if (ev.type === 'pointercancel') return;
+      const over = document.elementFromPoint(ev.clientX, ev.clientY);
+      if (over && canvas.contains(over)) { toggleNeg(hitPin(toGrid(ev))); return; }
+      if (over && btn.contains(over)) { negMode = !negMode; btn.classList.toggle('lab-on', negMode); if (negMode) say('○ Jetzt den Eingang antippen, der negiert werden soll.'); }
+    };
+    document.body.style.cursor = 'crosshair';
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+  } }, '○ Negation');
+  if (negBtn) palette.append(negBtn);
   // Soll-Schaltung: Schüler prüfen ihre gebaute Schaltung (ohne die Lösung zu sehen); die Lehrkraft probiert es aus.
   const goalBtn = h('button', { type: 'button', class: 'lab-btn logik-goal-check', title: 'Gebaute Schaltung mit der Soll-Schaltung vergleichen', onclick: () => checkGoal() }, '✓ Schaltung prüfen');
   if (!fixedAll && !exam) palette.append(goalBtn);
@@ -389,7 +430,8 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     if (!sel) { selBar.replaceChildren(h('span', { class: 'lab-hint', text: st.timing ? `Teil oder Draht antippen zum Bearbeiten${simVisible() ? ' · Zeitpunkt im Diagramm zeigen/antippen = Pegel in der Schaltung' : ''}` : 'Teil oder Draht antippen zum Bearbeiten · Eingang antippen = schalten' })); return; }
     if (sel.startsWith('w') && !byId(sel)) {
       const w = wires()[Number(sel.slice(1))];
-      selBar.replaceChildren(h('span', { text: 'Draht ' }), w && !fixedWire(w) ? h('button', { type: 'button', class: 'lab-btn', onclick: removeSel }, '✕ Löschen') : h('span', { text: '🔒' }));
+      const negToggle = w && !fixedWire(w) ? h('button', { type: 'button', class: `lab-btn${w.neg ? ' lab-on' : ''}`, title: 'Negation (Kreis) am Eingang ein/aus', onclick: () => { w.neg = !w.neg; if (!w.neg) delete w.neg; changed(); render(); } }, '○ Negation') : null;
+      selBar.replaceChildren(h('span', { text: `Draht${w?.neg ? ' (negiert)' : ''} ` }), negToggle || '', w && !fixedWire(w) ? h('button', { type: 'button', class: 'lab-btn', onclick: removeSel }, '✕ Löschen') : h('span', { text: '🔒' }));
       return;
     }
     const p = byId(sel);

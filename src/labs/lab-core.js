@@ -1108,7 +1108,9 @@ export function logikStep(state, inputs = null, mem = {}, dt = 0) {
       const ins = [];
       for (let k = 0; k < logikShape(p).ins; k++) {
         const w = driver(p.id, k);
-        ins.push(w ? level(w.from, w.out ?? 0) : null);
+        // Negation am Eingang (Kreis, w.neg): Pegel umkehren – offen bleibt offen.
+        const v = w ? level(w.from, w.out ?? 0) : null;
+        ins.push(w?.neg && v !== null ? 1 - v : v);
       }
       return ins;
     };
@@ -1316,6 +1318,14 @@ export function logikSvg(state, { selected = null, pending = null, levels = null
     if (info.neg) s += `<circle cx="${r3(x + w + 0.08)}" cy="${r3(oy * u)}" r="0.08" fill="#ffffff" stroke="#222" stroke-width="0.03"/>`;
     if (p.label) s += text(x + w / 2, y + h + 0.32, p.label, { size: 0.28, anchor: 'middle', fill: '#555' });
     void i;
+  });
+  // Negation am Eingang (DIN EN 60617): kleiner Kreis direkt am Bauteil, über dem Draht.
+  wires.forEach((w) => {
+    const b = byId.get(w.to);
+    if (!w.neg || !b) return;
+    const [px, py] = logikPin(b, 'in', w.pin ?? 0);
+    const cx = b.type === 'out' ? px * u + 0.09 : num(b.x, 0) * u - 0.09;
+    s += `<circle cx="${r3(cx)}" cy="${r3(py * u)}" r="0.09" fill="#ffffff" stroke="#222" stroke-width="0.03"/>`;
   });
   if (pending) s += `<circle cx="${r3(pending[0] * u)}" cy="${r3(pending[1] * u)}" r="0.14" fill="#ffd54f" stroke="#c90" stroke-width="0.03"/>`;
   return `${s}</svg>`;
@@ -1527,20 +1537,22 @@ export function logikExprText(st, outId) {
   const byId = new Map(parts.map((p) => [p.id, p]));
   const OP = { and: ' ∧ ', or: ' ∨ ', xor: ' ⊕ ', nand: ' ∧ ', nor: ' ∨ ', xnor: ' ⊕ ' };
   const name = (p) => String(p.label ?? '').trim();
+  const negOf = (t) => `¬${/^[\w¬]+$/u.test(t) || /^\(.*\)$/u.test(t) ? t : `(${t})`}`;
+  const viaWire = (w, depth, top = false) => (w.neg ? negOf(expr(w.from, w.out ?? 0, depth)) : expr(w.from, w.out ?? 0, depth, top));
   const expr = (id, out = 0, depth = 0, top = false) => {
     const p = byId.get(id);
     if (!p || depth > 30) return '?';
     if (p.type === 'in') return name(p) || 'E';
     const ins = Array.from({ length: logikShape(p).ins }, (_, k) => {
       const w = wires.find((x) => x.to === id && (x.pin ?? 0) === k);
-      return w ? expr(w.from, w.out ?? 0, depth + 1) : '?';
+      return w ? viaWire(w, depth + 1) : '?';
     });
     if (p.type === 'out') return ins[0];
     if (logikHasMemory(p)) {
       const label = name(p) ? `${name(p)}: ` : '';
       return `${label}${p.type.toUpperCase()}(${ins.join(', ')})${out ? '.QD' : ''}`;
     }
-    if (p.type === 'not') return `¬${/^[\w¬]+$/u.test(ins[0]) || /^\(.*\)$/u.test(ins[0]) ? ins[0] : `(${ins[0]})`}`;
+    if (p.type === 'not') return negOf(ins[0]);
     const inner = ins.join(OP[p.type] || ' ? ');
     if (/^n(and|or)$|^xnor$/.test(p.type)) return `¬(${inner})`;
     return top ? inner : `(${inner})`;
@@ -1548,7 +1560,7 @@ export function logikExprText(st, outId) {
   const o = byId.get(outId);
   if (!o) return '';
   const w = wires.find((x) => x.to === outId && (x.pin ?? 0) === 0);
-  return `${name(o) || 'Q'} = ${w ? expr(w.from, w.out ?? 0, 0, true) : '? (nicht angeschlossen)'}`;
+  return `${name(o) || 'Q'} = ${w ? viaWire(w, 0, true) : '? (nicht angeschlossen)'}`;
 }
 
 /**

@@ -225,3 +225,42 @@ test('Logik: Zeitdiagramm zählt wie ein Quiz der Aufgabe (Aufgabenpunkte, halbe
   assert.equal(r.total, 4);
   assert.equal(r.score, 3); // 4 · 5/6 = 3,33 → 3
 });
+
+test('Logik: Zähler CTU, CTD, CTUD – Flanken, Rücksetzen, Laden, zwei Ausgänge, Zählerstand', async () => {
+  const c = await import('../src/labs/lab-core.js');
+  const ins = [{ id: 'a', type: 'in', label: 'S1' }, { id: 'b', type: 'in', label: 'S2' }];
+  const run = (part, wires, signals, steps = 10) => c.logikTiming({ timing: true, steps, parts: [...ins, part], wires, signals });
+  // CTU: zählt jede steigende Flanke an CU, R setzt zurück, Q ab CV ≥ PV
+  let r = run({ id: 'z', type: 'ctu', pv: 3, label: 'Z1' }, [{ from: 'a', to: 'z', pin: 0 }, { from: 'b', to: 'z', pin: 1 }], { a: '0101010101', b: '0000000110' });
+  assert.equal(r.levels.map((l) => l.z).join(''), '0000011000');
+  assert.deepEqual(r.levels.map((l) => l['z:cv']), [0, 1, 1, 2, 2, 3, 3, 0, 0, 1]);
+  // Dauer-1 zählt nur einmal
+  r = run({ id: 'z', type: 'ctu', pv: 1 }, [{ from: 'a', to: 'z', pin: 0 }], { a: '0111111111' });
+  assert.equal(r.levels.at(-1)['z:cv'], 1);
+  // CTD: LD lädt PV, zählt herunter, Q bei CV ≤ 0 (zu Beginn CV = 0 → Q = 1)
+  r = run({ id: 'z', type: 'ctd', pv: 2 }, [{ from: 'a', to: 'z', pin: 0 }, { from: 'b', to: 'z', pin: 1 }], { a: '0001010100', b: '0110000000' });
+  assert.equal(r.levels.map((l) => l.z).join(''), '1000011111');
+  assert.deepEqual(r.levels.map((l) => l['z:cv']), [0, 2, 2, 1, 1, 0, 0, -1, -1, -1]);
+  // CTUD: gleichzeitige Flanken heben sich auf, QD über out: 1
+  const part = { id: 'u', type: 'ctud', pv: 2, label: 'P' };
+  r = run(part, [{ from: 'a', to: 'u', pin: 0 }, { from: 'b', to: 'u', pin: 1 }], { a: '0101010101', b: '0000000110' });
+  assert.deepEqual(r.levels.map((l) => l['u:cv']), [0, 1, 1, 2, 2, 3, 3, 3, 3, 4]);
+  assert.equal(r.levels.map((l) => l.u).join(''), '0001111111');
+  assert.equal(r.levels.map((l) => l['u:1']).join(''), '1000000000');
+  assert.deepEqual(r.rows.outs.map((x) => [x.id, x.name]), [['u', 'P.QU'], ['u:1', 'P.QD']]);
+  assert.deepEqual(r.rows.vals.map((x) => x.name), ['P.CV']);
+  // QD verdrahtet auf einen Ausgang, gezeichnet und bewertet
+  const st = { timing: true, steps: 4, parts: [...ins, part, { id: 'q', type: 'out', label: 'H1' }],
+    wires: [{ from: 'b', to: 'u', pin: 1 }, { from: 'u', to: 'q', pin: 0, out: 1 }], signals: { b: '0000' }, answers: { q: '1111', u: '0000', 'u:1': '1111' } };
+  assert.equal(c.logikScore(st).fraction, 1);
+  // Zeichnung und Diagramm: Zählerstand nur in Simulation/Lösung
+  assert.match(c.logikSvg(st), /CTUD/);
+  assert.doesNotMatch(c.logikTimingSvg(st), /P\.CV/);
+  assert.match(c.logikTimingSvg(st, { outs: 'sim' }), /P\.CV/);
+  assert.match(c.labSvg({ lab: 'logik', preset: st }), /<svg/);
+  // Vorgabe prüfen
+  assert.deepEqual(c.labValidate({ lab: 'logik', preset: st }), []);
+  assert.match(c.labValidate({ lab: 'logik', preset: { ...st, parts: [...st.parts.slice(0, 2), { ...part, pv: 1.5 }, st.parts[3]] } }).join(), /pv/);
+  assert.match(c.labValidate({ lab: 'logik', preset: { ...st, wires: [{ from: 'a', to: 'q', pin: 0, out: 1 }] } }).join(), /out/);
+  assert.throws(() => c.logikTruthTable(st));
+});

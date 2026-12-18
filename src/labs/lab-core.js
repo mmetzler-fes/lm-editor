@@ -914,10 +914,20 @@ export const LOGIK_TYPES = {
   ton: { label: 'Einschaltverzögerung', sym: 'TON', pins: ['IN'], timer: true },
   tof: { label: 'Ausschaltverzögerung', sym: 'TOF', pins: ['IN'], timer: true },
   tp: { label: 'Impuls', sym: 'TP', pins: ['IN'], timer: true },
+  // Zähler nach IEC 61131-3: zählen bei steigender Flanke, PV = Vorgabewert (part.pv), CV = Zählerstand.
+  ctu: { label: 'Vorwärtszähler', sym: 'CTU', pins: ['CU', 'R'], outs: ['Q'], counter: true },
+  ctd: { label: 'Rückwärtszähler', sym: 'CTD', pins: ['CD', 'LD'], outs: ['Q'], counter: true },
+  ctud: { label: 'Vor-/Rückwärtszähler', sym: 'CTUD', pins: ['CU', 'CD', 'R', 'LD'], outs: ['QU', 'QD'], counter: true },
 };
 export const LOGIK_UNIT = 0.5;
 /** Teil mit eigenem Zustand (Flipflop, Zeitglied). */
-export const logikHasMemory = (part) => !!(LOGIK_TYPES[part?.type]?.mem || LOGIK_TYPES[part?.type]?.timer);
+export const logikHasMemory = (part) => !!(LOGIK_TYPES[part?.type]?.mem || LOGIK_TYPES[part?.type]?.timer || LOGIK_TYPES[part?.type]?.counter);
+/** Vorgabewert PV eines Zählers (ganze Zahl, Vorgabe 3). */
+export const logikPv = (part) => Math.min(Math.max(Math.round(num(Number(part?.pv), 3)), 0), 9999);
+/** Schlüssel eines Ausgangs in den Pegeln: erster Ausgang = Teil-ID, weitere „ID:1“ (QD am CTUD); Zählerstand „ID:cv“. */
+export const logikOutKey = (id, j = 0) => (j ? `${id}:${j}` : id);
+/** Namen der Ausgänge eines Teils (Gatter, Speicher: ['Q']). */
+export const logikOuts = (part) => LOGIK_TYPES[part?.type]?.outs || ['Q'];
 /** PT eines Zeitglieds in Sekunden (Vorgabe 2). */
 export const logikPt = (part) => Math.max(0, num(Number(part?.pt), 2));
 
@@ -927,6 +937,7 @@ export function logikShape(part) {
   if (!info) return { ins: 0, outs: 0, w: 2, h: 2 };
   if (part.type === 'in') return { ins: 0, outs: 1, w: 2, h: 2 };
   if (part.type === 'out') return { ins: 1, outs: 0, w: 2, h: 2 };
+  if (info.counter) return { ins: info.pins.length, outs: info.outs.length, w: 3, h: info.pins.length + 2 };
   if (info.pins) return { ins: info.pins.length, outs: 1, w: 3, h: 3 };
   const ins = info.fixed || Math.min(Math.max(Math.round(num(part.n, 2)), 2), 4);
   return { ins, outs: 1, w: 3, h: ins === 1 ? 2 : ins + 1 };
@@ -936,6 +947,7 @@ export function logikPin(part, kind, k = 0) {
   const sh = logikShape(part);
   const x = num(part.x, 0);
   const y = num(part.y, 0);
+  if (kind === 'out' && LOGIK_TYPES[part.type]?.counter) return [x + sh.w + 0.5, y + 1 + k];
   if (kind === 'out') return [x + sh.w + (part.type === 'in' ? 0 : 0.5), y + sh.h / 2];
   if (LOGIK_TYPES[part.type]?.pins) return [x - 0.5, y + 1 + k];
   return [x - (part.type === 'out' ? 0 : 0.5), sh.ins === 1 ? y + sh.h / 2 : y + 1 + k];
@@ -963,6 +975,8 @@ const GATE = {
 
 /** Ein Schritt eines Speichers/Zeitglieds: Eingänge (0/1/null), voriger Zustand m, vergangene Zeit dt (s). */
 function logikMemStep(p, ins, m, dt) {
+  // Zähler: offene Eingänge R/LD zählen als 0, offene Zähleingänge zählen nicht – sonst bliebe Q offen.
+  if (LOGIK_TYPES[p.type]?.counter) ins = ins.map((v) => v ?? 0);
   if (ins.includes(null)) return { q: null, m };
   const q0 = m.q === 1 ? 1 : 0;
   const PT = logikPt(p);
@@ -992,6 +1006,25 @@ function logikMemStep(p, ins, m, dt) {
       const q = run ? 1 : 0;
       return { q, m: { q, in: on, et, run } };
     }
+    case 'ctu': case 'ctd': case 'ctud': {
+      // Flanke: Eingang jetzt 1, im Schritt davor 0. R vor LD vor Zählen.
+      const PV = logikPv(p);
+      const up = p.type === 'ctu' ? ins[0] : p.type === 'ctud' ? ins[0] : 0;
+      const dn = p.type === 'ctd' ? ins[0] : p.type === 'ctud' ? ins[1] : 0;
+      const r = p.type === 'ctu' ? ins[1] : p.type === 'ctud' ? ins[2] : 0;
+      const ld = p.type === 'ctd' ? ins[1] : p.type === 'ctud' ? ins[3] : 0;
+      const upE = up === 1 && !m.up;
+      const dnE = dn === 1 && !m.dn;
+      let cv = Number.isFinite(m.cv) ? m.cv : 0;
+      if (r) cv = 0;
+      else if (ld) cv = PV;
+      else if (upE && !dnE) cv = Math.min(cv + 1, 32767);
+      else if (dnE && !upE) cv = Math.max(cv - 1, -32768);
+      const qu = cv >= PV ? 1 : 0;
+      const qd = cv <= 0 ? 1 : 0;
+      const qs = p.type === 'ctu' ? [qu] : p.type === 'ctd' ? [qd] : [qu, qd];
+      return { q: qs[0], qs, cv, m: { q: qs[0], qs, cv, up: up === 1, dn: dn === 1 } };
+    }
     default: return { q: null, m };
   }
 }
@@ -1010,7 +1043,10 @@ export function logikStep(state, inputs = null, mem = {}, dt = 0) {
   const memory = parts.filter(logikHasMemory);
   // Speicher sind Schnittstellen: Wer ihren Ausgang liest, bekommt die Annahme (guess); danach rechnen die
   // Speicher mit den Pegeln an ihren Eingängen neu – so lange, bis Annahme und Ergebnis übereinstimmen.
-  let guess = Object.fromEntries(memory.map((p) => [p.id, mem?.[p.id]?.q ?? 0]));
+  const outKeys = (p) => logikOuts(p).map((_, j) => logikOutKey(p.id, j));
+  const prevQ = (p, j) => (j ? mem?.[p.id]?.qs?.[j] : mem?.[p.id]?.q) ?? (LOGIK_TYPES[p.type]?.counter && (p.type === 'ctd' || j === 1) ? 1 : 0);
+  let guess = Object.fromEntries(memory.flatMap((p) => outKeys(p).map((key, j) => [key, prevQ(p, j)])));
+  let cvs = {};
   let memo;
   let next;
   for (let round = 0; round < 12; round++) {
@@ -1021,15 +1057,16 @@ export function logikStep(state, inputs = null, mem = {}, dt = 0) {
       const ins = [];
       for (let k = 0; k < logikShape(p).ins; k++) {
         const w = driver(p.id, k);
-        ins.push(w ? level(w.from) : null);
+        ins.push(w ? level(w.from, w.out ?? 0) : null);
       }
       return ins;
     };
-    const level = (id) => {
-      if (memo.has(id)) return memo.get(id);
+    const level = (id, j = 0) => {
       const p = byId.get(id);
       if (!p) return null;
-      if (logikHasMemory(p)) return guess[id];
+      if (logikHasMemory(p)) return guess[logikOutKey(id, j)] ?? null;
+      if (j) return null;
+      if (memo.has(id)) return memo.get(id);
       if (busy.has(id)) return null;
       busy.add(id);
       let v = null;
@@ -1049,18 +1086,22 @@ export function logikStep(state, inputs = null, mem = {}, dt = 0) {
     };
     for (const p of parts) if (!logikHasMemory(p)) level(p.id);
     const now = {};
+    cvs = {};
     for (const p of memory) {
       const r = logikMemStep(p, insOf(p), mem?.[p.id] || {}, dt);
-      now[p.id] = r.q;
+      (r.qs || [r.q]).forEach((q, j) => { now[logikOutKey(p.id, j)] = q; });
+      if (r.cv !== undefined) cvs[logikOutKey(p.id, 'cv')] = r.cv;
       next[p.id] = r.m;
     }
-    const stable = memory.every((p) => now[p.id] === guess[p.id]);
+    const stable = Object.keys(now).every((key) => now[key] === guess[key]);
     guess = now;
     if (stable) break;
   }
-  for (const p of memory) memo.set(p.id, guess[p.id]);
   const levels = {};
-  for (const p of parts) levels[p.id] = memo.get(p.id) ?? null;
+  for (const p of parts) levels[p.id] = logikHasMemory(p) ? guess[p.id] ?? null : memo.get(p.id) ?? null;
+  // weitere Ausgänge (QD) und Zählerstände (CV, eine Zahl)
+  for (const [key, v] of Object.entries(guess)) if (key.includes(':')) levels[key] = v ?? null;
+  Object.assign(levels, cvs);
   return { levels, mem: { ...(mem || {}), ...next } };
 }
 
@@ -1124,8 +1165,8 @@ export function logikSvg(state, { selected = null, pending = null, levels = null
     const a = byId.get(w.from);
     const b = byId.get(w.to);
     if (!a || !b) return;
-    const pts = logikWirePath(logikPin(a, 'out'), logikPin(b, 'in', w.pin ?? 0));
-    const v = lv[w.from];
+    const pts = logikWirePath(logikPin(a, 'out', w.out ?? 0), logikPin(b, 'in', w.pin ?? 0));
+    const v = lv[logikOutKey(w.from, w.out ?? 0)];
     if (selected === `w${i}`) s += `<polyline points="${pts.map((p) => `${r3(p[0] * u)},${r3(p[1] * u)}`).join(' ')}" fill="none" stroke="#ffd54f" stroke-width="0.18" opacity="0.8"/>`;
     s += `<polyline points="${pts.map((p) => `${r3(p[0] * u)},${r3(p[1] * u)}`).join(' ')}" fill="none" stroke="${levelColor(v)}" stroke-width="${v === 1 ? 0.05 : 0.035}" stroke-linejoin="round"/>`;
   });
@@ -1165,6 +1206,35 @@ export function logikSvg(state, { selected = null, pending = null, levels = null
     for (let k = 0; k < sh.ins; k++) {
       const [px, py] = logikPin(p, 'in', k);
       s += line(px * u, py * u, x, py * u, '#333', 0.03);
+    }
+    if (info.counter) {
+      // Zähler wie im FUP: Zähleingänge mit Flankendreieck, PV links mit Wert, Ausgänge rechts, CV mit Zählerstand.
+      const q = lv[p.id];
+      s += `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="${r3(h)}" fill="#ffffff" stroke="#222" stroke-width="0.04"/>`;
+      s += `<rect x="${r3(x)}" y="${r3(y)}" width="${r3(w)}" height="0.36" fill="${!neutral && q === 1 ? '#ffe0e0' : '#e6e9ee'}" stroke="#222" stroke-width="0.03"/>`;
+      s += text(x + w / 2, y + 0.29, info.sym, { size: 0.28, anchor: 'middle', fill: '#222', bold: true });
+      info.pins.forEach((name, k) => {
+        const py = (y / u + 1 + k) * u;
+        const edge = name === 'CU' || name === 'CD';
+        if (edge) s += `<polyline points="${r3(x)},${r3(py - 0.08)} ${r3(x + 0.1)},${r3(py)} ${r3(x)},${r3(py + 0.08)}" fill="none" stroke="#444" stroke-width="0.02"/>`;
+        s += text(x + (edge ? 0.14 : 0.07), py + 0.1, name, { size: 0.24, fill: '#444' });
+      });
+      const pvY = (y / u + 1 + sh.ins) * u;
+      s += line(x - 0.25, pvY, x, pvY, '#333', 0.03);
+      s += text(x + 0.07, pvY + 0.1, 'PV', { size: 0.24, fill: '#444' });
+      s += text(x - 0.3, pvY + 0.1, String(logikPv(p)), { size: 0.26, anchor: 'end', fill: '#1f3b73' });
+      info.outs.forEach((name, j) => {
+        const [ox, oy] = logikPin(p, 'out', j);
+        s += line(x + w, oy * u, ox * u, oy * u, '#333', 0.03);
+        s += text(x + w - 0.07, oy * u + 0.1, name, { size: 0.24, anchor: 'end', fill: '#444' });
+      });
+      const cvY = pvY;
+      const cv = lv[logikOutKey(p.id, 'cv')];
+      s += line(x + w, cvY, x + w + 0.25, cvY, '#333', 0.03);
+      s += text(x + w - 0.07, cvY + 0.1, 'CV', { size: 0.24, anchor: 'end', fill: '#444' });
+      if (!neutral && Number.isFinite(cv)) s += text(x + w + 0.3, cvY + 0.1, String(cv), { size: 0.26, fill: '#1f3b73', bold: true });
+      if (p.label) s += text(x + w / 2, y - 0.12, p.label, { size: 0.32, anchor: 'middle', fill: '#222', bold: true });
+      return;
     }
     const [ox, oy] = logikPin(p, 'out');
     s += line(x + w + (info.neg ? 0.16 : 0), oy * u, ox * u, oy * u, '#333', 0.03);
@@ -1213,8 +1283,20 @@ export function logikTimingRows(state) {
   const parts = Array.isArray(state?.parts) ? state.parts : [];
   const ins = parts.filter((p) => p.type === 'in').map((p, i) => ({ id: p.id, name: labelOf(p, i) })).sort(byName);
   const outs = parts.filter((p) => p.type === 'out').map((p, i) => ({ id: p.id, name: labelOf(p, i) }));
-  for (const p of parts) if (p.type !== 'in' && p.type !== 'out' && String(p.label ?? '').trim()) outs.push({ id: p.id, name: String(p.label).trim() });
-  return { ins, outs: outs.sort(byName) };
+  const vals = [];
+  for (const p of parts) {
+    const name = String(p.label ?? '').trim();
+    if (p.type === 'in' || p.type === 'out' || !name) continue;
+    const info = LOGIK_TYPES[p.type];
+    if (info?.counter) {
+      // CTUD: je Ausgang eine Zeile (Z1.QU, Z1.QD); Zählerstand CV nur zur Anzeige (Simulation, Lösung).
+      info.outs.forEach((o, j) => outs.push({ id: logikOutKey(p.id, j), name: info.outs.length > 1 ? `${name}.${o}` : name }));
+      vals.push({ id: logikOutKey(p.id, 'cv'), name: `${name}.CV` });
+    } else outs.push({ id: p.id, name });
+  }
+  // QU vor QD (wie am Baustein)
+  const key = (r) => ({ name: r.name.replace(/\.QU$/, '.Q1').replace(/\.QD$/, '.Q2') });
+  return { ins, outs: outs.sort((a, b) => byName(key(a), key(b))), vals: vals.sort(byName) };
 }
 
 /** Pegel eines Eingangs im Schritt k (aus signals, '1' = 1). */
@@ -1289,14 +1371,15 @@ export function logikAnswerText(st, which = 'answer', sim = logikTiming(st)) {
 }
 
 /** Maße des Zeitdiagramms (cm): Zeilenhöhe, Schrittbreite, Lage der Zeilen – auch für die Bedienung. */
-export function logikTimingGeom(state, width = 16) {
+export function logikTimingGeom(state, width = 16, { vals = false } = {}) {
   const st = state || {};
   const steps = logikSteps(st);
-  const { ins, outs } = logikTimingRows(st);
+  const { ins, outs, vals: valRows } = logikTimingRows(st);
   const x0 = 2.4;
   const cw = Math.min(1, Math.max(0.25, (width - x0 - 1) / steps));
   const rowH = 1.15;
-  const rows = [...ins.map((r) => ({ ...r, kind: 'in' })), ...outs.map((r) => ({ ...r, kind: 'out' }))].map((r, i) => ({ ...r, y: 0.25 + i * rowH }));
+  // Zählerstände (vals) stehen unten – mit und ohne sie liegen Ein- und Ausgänge gleich.
+  const rows = [...ins.map((r) => ({ ...r, kind: 'in' })), ...outs.map((r) => ({ ...r, kind: 'out' })), ...(vals ? valRows.map((r) => ({ ...r, kind: 'val' })) : [])].map((r, i) => ({ ...r, y: 0.25 + i * rowH }));
   const hasTimer = (Array.isArray(st.parts) ? st.parts : []).some((p) => LOGIK_TYPES[p.type]?.timer);
   const H = 0.25 + rows.length * rowH + (hasTimer ? 0.7 : 0.25);
   return { steps, x0, cw, rowH, rows, W: x0 + steps * cw + 0.9, H, hasTimer, hi: 0.3, lo: 0.85 };
@@ -1309,7 +1392,7 @@ export function logikTimingGeom(state, width = 16) {
  */
 export function logikTimingSvg(state, { sim = null, outs = 'answer', marks = null, cursor = null, edit = null, width = 16 } = {}) {
   const st = state || {};
-  const g = logikTimingGeom(st, width);
+  const g = logikTimingGeom(st, width, { vals: outs !== 'answer' });
   const res = sim || logikTiming(st);
   const { x0, cw, rowH, rows, steps } = g;
   const X = (k) => x0 + k * cw;
@@ -1339,6 +1422,22 @@ export function logikTimingSvg(state, { sim = null, outs = 'answer', marks = nul
   };
   rows.forEach((r) => {
     const y = r.y;
+    if (r.kind === 'val') {
+      // Zählerstand wie eine Busleitung: zwei Linien, an jedem Wechsel ein Kreuz, die Zahl in der Mitte.
+      s += text(0.2, y + (g.hi + g.lo) / 2 + 0.13, r.name, { size: 0.34 });
+      const vs = res.levels.map((lv) => lv[r.id]);
+      let k0 = 0;
+      for (let k = 1; k <= steps; k++) {
+        if (k < steps && vs[k] === vs[k0]) continue;
+        const a = X(k0);
+        const b = X(k);
+        const d = Math.min(0.12, (b - a) / 3);
+        s += `<path d="M${r3(a)},${r3((y + g.hi + y + g.lo) / 2)} L${r3(a + d)},${r3(y + g.hi)} L${r3(b - d)},${r3(y + g.hi)} L${r3(b)},${r3((y + g.hi + y + g.lo) / 2)} L${r3(b - d)},${r3(y + g.lo)} L${r3(a + d)},${r3(y + g.lo)} Z" fill="#f6f8fc" stroke="${blue}" stroke-width="0.035"/>`;
+        if (Number.isFinite(vs[k0])) s += text((a + b) / 2, y + (g.hi + g.lo) / 2 + 0.11, String(vs[k0]), { size: Math.min(0.32, (b - a) * 0.8), anchor: 'middle', fill: '#1f3b73', bold: true });
+        k0 = k;
+      }
+      return;
+    }
     // Achsen: senkrecht mit Pfeil, waagerecht mit Pfeil und t
     s += arrow(x0, y + g.lo + 0.05, x0, y + 0.02, '#222', 0.025, 0.12);
     s += arrow(x0 - 0.05, y + g.lo, X(steps) + 0.6, y + g.lo, '#222', 0.025, 0.12);
@@ -2368,6 +2467,14 @@ export function labValidate(block) {
       if (block.lab === 'logik' && Array.isArray(p.parts)) {
         for (const part of p.parts) if (!LOGIK_TYPES[part?.type]) { errors.push(`preset.parts: unbekannter Typ „${part?.type}“ (${Object.keys(LOGIK_TYPES).join(', ')}).`); break; }
         for (const part of p.parts) if (part?.pt !== undefined && !(Number(part.pt) >= 0 && Number(part.pt) <= 3600)) { errors.push(`preset.parts: pt (Zeit in s) von „${part.id}“ zwischen 0 und 3600.`); break; }
+        for (const part of p.parts) if (part?.pv !== undefined && !(Number.isInteger(Number(part.pv)) && Number(part.pv) >= 0 && Number(part.pv) <= 9999)) { errors.push(`preset.parts: pv (Vorgabewert des Zählers) von „${part.id}“ ganzzahlig 0 bis 9999.`); break; }
+        if (Array.isArray(p.wires)) {
+          const byId = new Map(p.parts.map((x) => [x?.id, x]));
+          for (const w of p.wires) {
+            const src = byId.get(w?.from);
+            if (w?.out !== undefined && !(Number.isInteger(w.out) && src && w.out >= 0 && w.out < logikOuts(src).length)) { errors.push(`preset.wires: out (Nummer des Ausgangs, 0 = erster) von ${w.from} → ${w.to} passt nicht – nur CTUD hat zwei (0 = QU, 1 = QD).`); break; }
+          }
+        }
       }
       if (block.lab === 'logik') {
         if (p.steps !== undefined && !(Number.isInteger(p.steps) && p.steps >= 2 && p.steps <= LOGIK_STEPS_MAX)) errors.push(`preset.steps: Rasterschritte im Zeitdiagramm, 2 bis ${LOGIK_STEPS_MAX}.`);

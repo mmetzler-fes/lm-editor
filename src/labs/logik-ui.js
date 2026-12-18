@@ -6,7 +6,7 @@
 // ⏱ Zeitdiagramm: Eingänge über der Zeit (zeichnen, 🎲 Zufall, .ods), darunter die Ausgänge – Schüler zeichnen
 // sie und prüfen gegen die Simulation. Rechnen und Zeichnen: lab-core.js.
 
-import { logikSvg, logikShape, logikPin, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg,
+import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg,
   logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, logikScore, logikAnswerText, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
 import { h, svgPoint, field, mountZoomViewport } from './labs.js';
 import { fullView } from './full.js';
@@ -16,7 +16,8 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 const PALETTE = [['in', 'Eingang', 'Schalter (0/1)'], ['out', 'Ausgang', 'Lampe'], ['and', '&', 'UND'], ['or', '≥1', 'ODER'], ['not', '1 ○', 'NICHT'],
   ['nand', '& ○', 'NAND'], ['nor', '≥1 ○', 'NOR'], ['xor', '=1', 'XOR (Exklusiv-ODER)'], ['xnor', '=1 ○', 'XNOR (Äquivalenz)'],
   ['sr', 'SR', 'SR-Flipflop, rücksetzdominant (S, R1)'], ['rs', 'RS', 'RS-Flipflop, setzdominant (R, S1)'],
-  ['ton', 'TON', 'Einschaltverzögerung'], ['tof', 'TOF', 'Ausschaltverzögerung'], ['tp', 'TP', 'Impuls']];
+  ['ton', 'TON', 'Einschaltverzögerung'], ['tof', 'TOF', 'Ausschaltverzögerung'], ['tp', 'TP', 'Impuls'],
+  ['ctu', 'CTU', 'Vorwärtszähler (CU, R; Q = CV ≥ PV)'], ['ctd', 'CTD', 'Rückwärtszähler (CD, LD; Q = CV ≤ 0)'], ['ctud', 'CTUD', 'Vor-/Rückwärtszähler (CU, CD, R, LD; QU, QD)']];
 
 export function mount(el, { state, mode, onChange, say = () => {}, exam = false }) {
   let st = clone(state);
@@ -110,7 +111,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   const nextLabel = (type) => {
     if (logikHasMemory({ type })) {
       const all = new Set(parts().map((p) => String(p.label ?? '').trim()));
-      const pre = LOGIK_TYPES[type].timer ? 'T' : 'Q';
+      const pre = LOGIK_TYPES[type].timer ? 'T' : LOGIK_TYPES[type].counter ? 'Z' : 'Q';
       for (let n = 1; n < 100; n++) if (!all.has(`${pre}${n}`)) return `${pre}${n}`;
     }
     const used = new Set(parts().filter((p) => p.type === type).map((p) => p.label));
@@ -143,6 +144,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const p = { id: uid(), type, x, y };
     if (type === 'in' || type === 'out' || logikHasMemory(p)) p.label = nextLabel(type);
     if (LOGIK_TYPES[type]?.timer) p.pt = 2;
+    if (LOGIK_TYPES[type]?.counter) p.pv = 3;
     if (!['in', 'out', 'not'].includes(type) && !LOGIK_TYPES[type]?.pins) p.n = 2;
     parts().push(p);
     sel = p.id;
@@ -177,7 +179,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   function hitPin(g) {
     for (const p of parts()) {
       const sh = logikShape(p);
-      if (sh.outs && near(g, logikPin(p, 'out'), 0.6)) return { part: p, kind: 'out' };
+      for (let j = 0; j < sh.outs; j++) if (near(g, logikPin(p, 'out', j), 0.6)) return { part: p, kind: 'out', out: j };
       for (let k = 0; k < sh.ins; k++) if (near(g, logikPin(p, 'in', k), 0.6)) return { part: p, kind: 'in', pin: k };
     }
     return null;
@@ -196,7 +198,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       const a = byId(w.from);
       const b = byId(w.to);
       if (!a || !b) return;
-      const pts = logikWirePath(logikPin(a, 'out'), logikPin(b, 'in', w.pin ?? 0));
+      const pts = logikWirePath(logikPin(a, 'out', w.out ?? 0), logikPin(b, 'in', w.pin ?? 0));
       for (let k = 1; k < pts.length; k++) {
         const [p, q] = [pts[k - 1], pts[k]];
         const dx = q[0] - p[0];
@@ -217,7 +219,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     const taken = wires().find((w) => w.to === inn.part.id && (w.pin ?? 0) === inn.pin);
     if (taken && fixedWire(taken)) { say('🔒 Dieser Eingang ist vorgegeben verdrahtet.'); return; }
     st.wires = wires().filter((w) => w !== taken);
-    st.wires.push({ from: out.part.id, to: inn.part.id, pin: inn.pin });
+    st.wires.push({ from: out.part.id, to: inn.part.id, pin: inn.pin, ...(out.out ? { out: out.out } : {}) });
     changed();
   }
 
@@ -230,7 +232,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     if (pin) {
       e.preventDefault();
       canvas.setPointerCapture(e.pointerId);
-      drag = { kind: 'wire', from: pin, start: pin.kind === 'out' ? logikPin(pin.part, 'out') : logikPin(pin.part, 'in', pin.pin) };
+      drag = { kind: 'wire', from: pin, start: pin.kind === 'out' ? logikPin(pin.part, 'out', pin.out || 0) : logikPin(pin.part, 'in', pin.pin) };
       pending = drag.start;
       render(false);
       return;
@@ -337,6 +339,15 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
         changed();
         render();
       }, { size: 4, disabled: fixed }), ' s'));
+    }
+    if (LOGIK_TYPES[p.type]?.counter) {
+      kids.push(h('label', { title: 'Vorgabewert PV (ganze Zahl)' }, ' PV ', field(String(logikPv(p)), (v) => {
+        const n = Number(v);
+        if (!(Number.isInteger(n) && n >= 0 && n <= 9999)) { say('PV: ganze Zahl von 0 bis 9999.'); render(); return; }
+        p.pv = n;
+        changed();
+        render();
+      }, { size: 4, disabled: fixed })));
     }
     if (!['in', 'out', 'not'].includes(p.type) && !LOGIK_TYPES[p.type]?.pins) {
       kids.push(h('label', {}, ' Eingänge ', h('select', { disabled: fixed, onchange: (e) => {

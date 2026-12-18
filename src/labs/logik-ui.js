@@ -56,13 +56,18 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     return { w: Math.max(w1, w2) * PX + 4, h: (h1 + h2) * PX + 12 };
   };
   /** Einpassen: auf der Seite in die Breite (höchstens 130 %), im Vollbild ganz sichtbar. */
-  function fitView() {
+  function fitView(e) {
     const vw = viewport.clientWidth;
     if (!vw) return;
     const n = natural();
     let z = (vw - 2) / n.w;
     if (full.isFull()) z = Math.min(z, (viewport.clientHeight - 2) / n.h);
     else z = Math.min(z, 1.3);
+    // Vom ResizeObserver: Beim Zoomen im Stift-Editor schwankt die Breite um ein, zwei Pixel. Passt die Schaltung
+    // noch hinein und ist höchstens 2 % kleiner als nötig, bleibt sie stehen – sonst ruckelte sie ein Bild nach dem
+    // Zoom noch einmal (Feedback 2026-12-18, iPad).
+    const cur = zoom.get();
+    if (e === 'resize' && !full.isFull() && cur * n.w <= vw && cur >= z * 0.98) return;
     zoom.zoomBy(z / zoom.get());
     viewport.scrollLeft = 0;
     viewport.scrollTop = 0;
@@ -73,7 +78,7 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
   viewport.addEventListener('wheel', (e) => { if (e.ctrlKey || e.metaKey) stopAuto(); }, { passive: true });
   viewport.addEventListener('touchstart', (e) => { if (e.touches.length > 1) stopAuto(); }, { passive: true });
   zoom.box.addEventListener('click', (e) => { if (e.target.classList.contains('lab-zoom-pct')) { autoFit = true; fitView(); } });
-  const resizeObs = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (autoFit) fitView(); }) : null;
+  const resizeObs = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (autoFit) fitView('resize'); }) : null;
   resizeObs?.observe(viewport);
 
   // ---------- Echtzeit (ohne Zeitdiagramm): Speicher und Zeitglieder ----------

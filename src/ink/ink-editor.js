@@ -2553,7 +2553,11 @@ const INK_CONTROL = '.ink-insert-mark, .ink-karo-handle, .ink-karo-tools, .ink-r
     // Das Dokument nur vergrößern, nicht neu aufbauen – Eingaben in Quizzen bleiben.
     if (pages[0]?.paper) {
       sizePage(pages[0]);
-      drawItems(0);
+      // Gleich hier nachmessen: Schrift bricht in der neuen Größe etwas anders um, das Blatt wird minimal breiter
+      // oder höher. Sonst holte das der ResizeObserver ein Bild später nach – das Blatt ruckelte nach dem Zoom
+      // noch einmal (Feedback 2026-12-18, iPad). Danach findet er nichts mehr zu ändern.
+      if (paperView && !pages[0].busy) reflowPaper();
+      else drawItems(0);
       placeRuler(true);
       place();
       return;

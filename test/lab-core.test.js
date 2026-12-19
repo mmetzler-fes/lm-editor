@@ -404,3 +404,31 @@ test('Logik nur bedienen: alte gespeicherte Verdrahtung kommt nicht zur geänder
   const own = labMerge('logik', { ...preset, wires: [{ from: 'f1', to: 'o2', pin: 0 }] }, { parts: [...parts, { id: 'x', type: 'in' }], wires: [{ from: 'x', to: 'o2', pin: 1 }] });
   assert.equal(own.wires.length, 2);
 });
+
+test('Logik: Rückkopplung über ein Zeitglied (Steinmühle) – Speicher fällt ab, Mühle aus, wie in der SPS', async () => {
+  const { logikStep, logikPlantIo, labSvg } = await import('../src/labs/lab-core.js');
+  const P = (id, type, extra = {}) => ({ id, type, x: 0, y: 0, ...extra });
+  const st = {
+    parts: [P('s0', 'in', { label: 'S0', contact: 'NC' }), P('s1', 'in', { label: 'S1' }), P('s2', 'in', { label: 'S2' }), P('q1', 'out', { label: 'Q1' }),
+      P('or1', 'or', { n: 2 }), P('xon', 'sr'), P('or2', 'or', { n: 3 }), P('xoff', 'sr'), P('t2', 'ton', { pt: 3 }), P('or3', 'or', { n: 2 }), P('m', 'sr')],
+    wires: [{ from: 's1', to: 'xon', pin: 0 }, { from: 's2', to: 'or1', pin: 0 }, { from: 's0', to: 'or1', pin: 1, neg: true }, { from: 'or1', to: 'xon', pin: 1 },
+      { from: 's2', to: 'xoff', pin: 0 }, { from: 't2', to: 'or2', pin: 0 }, { from: 's0', to: 'or2', pin: 1, neg: true }, { from: 's1', to: 'or2', pin: 2 },
+      { from: 'or2', to: 'xoff', pin: 1 }, { from: 'xoff', to: 't2', pin: 0 }, { from: 'xon', to: 'm', pin: 0 }, { from: 't2', to: 'or3', pin: 0 },
+      { from: 's0', to: 'or3', pin: 1, neg: true }, { from: 'or3', to: 'm', pin: 1 }, { from: 'm', to: 'q1', pin: 0 }],
+  };
+  for (const dt of [1, 0.05]) {
+    let mem = {};
+    const run = (s1, s2, t) => { let r; for (let i = 0; i < Math.round(t / dt); i++) { r = logikStep(st, { s0: 1, s1, s2 }, mem, dt); mem = r.mem; } return r.levels; };
+    run(1, 0, dt); run(0, 0, 2);
+    run(0, 1, dt);
+    assert.equal(run(0, 0, 2.5 - dt).q1, 1, `dt ${dt}: Nachlauf`);
+    const l = run(0, 0, 1);
+    assert.equal(l.q1, 0, `dt ${dt}: nach 3 s aus`);
+    assert.equal(l.xoff, 0);
+    assert.equal(run(0, 0, 3).q1, 0, `dt ${dt}: bleibt aus`);
+  }
+  // Anlage im Digitallabor: Zuordnungstabelle aus den Ein-/Ausgängen, Bild mit Anlage
+  assert.deepEqual(logikPlantIo(st).map((x) => `${x.kind}:${x.name}:${x.contact || ''}`), ['in:S0:NC', 'in:S1:NO', 'in:S2:NO', 'out:Q1:']);
+  const plant = { w: 6, h: 4, items: [{ id: 'l', type: 'lamp', x: 1, y: 1, w: 1, h: 1, out: 'Q1', label: 'Mühle' }] };
+  assert.match(labSvg({ type: 'lab', lab: 'logik', preset: { ...st, plant } }), /Mühle/);
+});

@@ -1053,6 +1053,18 @@ export function logikIoRows(state) {
   return io.some((r) => r.desc || r.contact === 'NC') ? io : [];
 }
 
+/**
+ * Anlage im Digitallabor (state.plant, wie in den SPS-Laboren): Die Eingänge und Ausgänge der Schaltung sind ihre
+ * Zuordnungstabelle – Name = Beschriftung, id = Teil. → [{ id, kind: 'in'|'out', name, contact, desc }]
+ */
+export function logikPlantIo(state) {
+  const parts = Array.isArray(state?.parts) ? state.parts : [];
+  return parts.filter((p) => (p.type === 'in' || p.type === 'out') && String(p.label ?? '').trim()).map((p) => ({
+    id: p.id, kind: p.type, name: String(p.label).trim(), type: 'BOOL', desc: String(p.desc ?? '').trim(),
+    ...(p.type === 'in' ? { contact: p.contact === 'NC' ? 'NC' : 'NO' } : {}),
+  }));
+}
+
 /** Zuordnungstabelle als SVG (Druck, Bild), Breite 12 cm. */
 export function logikIoSvg(state) {
   const rows = logikIoRows(state);
@@ -1086,7 +1098,7 @@ function logikStackSvg(top, bottom) {
   return `${svgOpen(W, h1 + GAP + h2)}<g transform="translate(${r3((W - w1) / 2)} 0)">${inner(top)}</g><g transform="translate(0 ${r3(h1 + GAP)})">${inner(bottom)}</g></svg>`;
 }
 
-export function logikStep(state, inputs = null, mem = {}, dt = 0) {
+export function logikStep(state, inputs = null, mem = {}, dt = 0, inner = false) {
   const parts = Array.isArray(state?.parts) ? state.parts : [];
   const wires = Array.isArray(state?.wires) ? state.wires : [];
   const byId = new Map(parts.map((p) => [p.id, p]));
@@ -1100,6 +1112,8 @@ export function logikStep(state, inputs = null, mem = {}, dt = 0) {
   let cvs = {};
   let memo;
   let next;
+  let first = null;
+  let stable = false;
   for (let round = 0; round < 12; round++) {
     memo = new Map();
     next = {};
@@ -1146,9 +1160,27 @@ export function logikStep(state, inputs = null, mem = {}, dt = 0) {
       if (r.cv !== undefined) cvs[logikOutKey(p.id, 'cv')] = r.cv;
       next[p.id] = r.m;
     }
-    const stable = Object.keys(now).every((key) => now[key] === guess[key]);
+    stable = Object.keys(now).every((key) => now[key] === guess[key]);
+    if (!round) first = { now, memo, next, cvs };
     guess = now;
     if (stable) break;
+  }
+  // Kein fester Zustand (Rückkopplung über einen Speicher, z. B. TIMER2.Q setzt xOff zurück, xOff startet TIMER2):
+  // Die Suche endete sonst zufällig im Zustand „Zeit zurückgesetzt“, und der Ausgang käme nie (Steinmühle
+  // 2026-12-19). Stattdessen nacheinander wie in einer Ereignis-Simulation: Die erste Runde gilt, ihre Folgen
+  // rechnen weitere Schritte ohne Zeit (dt = 0) im selben Augenblick – bis sich die Speicher nicht mehr ändern.
+  // Schaltungen mit festem Zustand rechnen wie bisher.
+  if (!stable && first) {
+    ({ now: guess, memo, next, cvs } = first);
+    if (!inner) {
+      let m = { ...(mem || {}), ...next };
+      for (let k = 0; k < 16; k++) {
+        const r = logikStep(state, inputs, m, 0, true);
+        const same = JSON.stringify(r.mem) === JSON.stringify(m);
+        m = r.mem;
+        if (same || k === 15) return r;
+      }
+    }
   }
   const levels = {};
   for (const p of parts) levels[p.id] = logikHasMemory(p) ? guess[p.id] ?? null : memo.get(p.id) ?? null;
@@ -2668,7 +2700,7 @@ export function labMerge(name, preset, state) {
     out.parts = (out.parts || []).map((p) => (p.type === 'in' && on.has(p.id) ? { ...p, on: on.get(p.id) } : p));
   }
   // SPS: vorgegebene Anlage (🔒) gilt, wie die Lehrkraft sie gebaut hat – Schüler bedienen sie nur.
-  if ((name === 'sps' || name === 'spspro') && base.plant?.locked) out.plant = JSON.parse(JSON.stringify(base.plant));
+  if ((name === 'sps' || name === 'spspro' || name === 'logik') && base.plant?.locked) out.plant = JSON.parse(JSON.stringify(base.plant));
   // SPS-Labor: Das HMI-Bild baut nur die Lehrkraft (Vorgabe) – Schüler bedienen es.
   if (name === 'sps') { if (base.hmi) out.hmi = JSON.parse(JSON.stringify(base.hmi)); else delete out.hmi; }
   if (name === 'spspro' && base.hmi?.locked) out.hmi = JSON.parse(JSON.stringify(base.hmi));
@@ -2731,7 +2763,7 @@ export function labValidate(block) {
         if (p.template !== undefined && !okPic(p.template)) errors.push('preset.template: { src: data:image/svg+xml;base64,… (draw.io-SVG), w, h } oder null.');
         if (p.solution !== undefined && !okPic(p.solution)) errors.push('preset.solution: Musterlösung als draw.io-SVG { src, w, h }.');
       }
-      if ((block.lab === 'sps' || block.lab === 'spspro') && p.plant !== undefined && (!p.plant || typeof p.plant !== 'object' || !Array.isArray(p.plant.items) || p.plant.items.length > 200)) {
+      if ((block.lab === 'sps' || block.lab === 'spspro' || block.lab === 'logik') && p.plant !== undefined && (!p.plant || typeof p.plant !== 'object' || !Array.isArray(p.plant.items) || p.plant.items.length > 200)) {
         errors.push('preset.plant: { w, h, items: [...] } mit höchstens 200 Elementen.');
       }
       if ((block.lab === 'sps' || block.lab === 'spspro') && p.hmi !== undefined && (!p.hmi || typeof p.hmi !== 'object' || !Array.isArray(p.hmi.items) || p.hmi.items.length > 200
@@ -2831,7 +2863,7 @@ function labSvgRaw(block, state = null, opts = {}) {
       case 'zeiger': return zeigerSvg(st, opts);
       case 'bode': return bodeSvg(st, opts);
       case 'ortskurve': return ortskurveSvg(st, opts);
-      case 'logik': return logikStackSvg(st.timing ? logikTimingPrintSvg(st, opts) : logikSvg(st, opts), logikIoSvg(st));
+      case 'logik': return logikStackSvg(st.timing ? logikTimingPrintSvg(st, opts) : st.plant && Array.isArray(st.plant.items) ? withPlant(logikSvg(st, opts), { ...st, io: logikPlantIo(st) }, opts) : logikSvg(st, opts), logikIoSvg(st));
       case 'regelkreis': return rkSvg(st);
       case 'struktogramm': return strukturSvg(st, opts);
       case 'sps': return withHmi(st.plant && Array.isArray(st.plant.items) ? spsWithPlant(st, opts) : spsAllSvg(st, opts), st, opts);

@@ -5,9 +5,13 @@
 // Wahrheitstabelle für bis zu 6 Eingänge. Flipflops (SR, RS) und Zeitglieder (TON, TOF, TP) laufen in Echtzeit.
 // ⏱ Zeitdiagramm: Eingänge über der Zeit (zeichnen, 🎲 Zufall, .ods), darunter die Ausgänge – Schüler zeichnen
 // sie und prüfen gegen die Simulation. Rechnen und Zeichnen: lab-core.js.
+// 🏭 Anlage (state.plant, wie in den SPS-Laboren, plant-ui.js): statt Zeitdiagramm die Schaltung an einer Anlage
+// sehen – die Beschriftungen der Eingänge und Ausgänge sind die Zuordnungstabelle (logikPlantIo).
 
 import { logikSvg, logikShape, logikPin, logikPv, logikWirePath, logikTruthTable, logikStep, logikHasMemory, logikPt, logikTiming, logikTimingSvg, logikGoalCheck, logikExamScore, logikFillSignals, logikCoverSignals, logikCoversAll, logikRng, logikIoRows,
-  logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, logikScore, logikAnswerText, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
+  logikTimingGeom, logikTimingCheck, logikTimingRows, logikSteps, logikDt, logikScore, logikAnswerText, logikInLevel, logikPlantIo, LOGIK_STEPS_MAX, LOGIK_TYPES, LOGIK_UNIT, LabError } from './lab-core.js';
+import { plantInit, plantStep, plantInputs, plantInputNames, plantUpgrade } from './plant-core.js';
+import { mountPlant } from './plant-ui.js';
 import { h, svgPoint, field, mountZoomViewport, svgToPng } from './labs.js';
 import { fullView, keepFullWhile } from './full.js';
 import { odsFromRows, rowsFromOds } from './logik-ods.js';
@@ -21,6 +25,7 @@ const PALETTE = [['in', 'Eingang', 'Schalter (0/1)'], ['out', 'Ausgang', 'Lampe'
 
 export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam = false }) {
   let st = clone(state);
+  plantUpgrade(st.plant);
   // Meldungen (✓ Prüfen, 🎲, .ods) stehen in der Kopfzeile des Labors – die bleibt beim Vollbild im Blatt zurück.
   // Darum im Vollbild zusätzlich in der eigenen Zeile oben (Feedback 2026-12-18).
   const fullStatus = h('span', { class: 'lab-status logik-full-status', role: 'status' });
@@ -61,6 +66,7 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   // Kopf: Bauteile, Auswahl, Zeitdiagramm-Knöpfe – im Vollbild in einer Zeile (CSS .sps-full .logik-head).
   const head = h('div', { class: 'logik-head' }, palette, selBar, diagBar);
   el.append(head, viewport, ioTable, diagOpts, table);
+  // (Die Anlage kommt unter die Schaltung – plantBox, siehe „🏭 Anlage“.)
   const PX = 50; // Bildschirmpunkte je cm bei 100 %
   let autoFit = true; // bis die Lehrkraft/der Schüler selbst zoomt: an die Breite anpassen
   const natural = () => {
@@ -103,17 +109,158 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   const hasTimers = () => parts().some((p) => LOGIK_TYPES[p.type]?.timer);
   function step() {
     const now = performance.now();
-    const r = logikStep(st, null, mem, (now - lastT) / 1000);
+    const r = logikStep(st, plantLevels(), mem, (now - lastT) / 1000);
     lastT = now;
     mem = r.mem;
     const changedLv = JSON.stringify(r.levels) !== JSON.stringify(levels);
     levels = r.levels;
     return changedLv;
   }
+  let tickMs = 0;
   function syncTicker() {
-    const want = !st.timing && hasTimers();
-    if (want && !ticker) { lastT = performance.now(); ticker = setInterval(() => { if (!el.isConnected) { clearInterval(ticker); ticker = null; return; } if (!drag && step()) render(false); }, 100); }
-    if (!want && ticker) { clearInterval(ticker); ticker = null; }
+    const run = plantRun && plantOn();
+    const want = !st.timing && (hasTimers() || run);
+    const ms = run ? 50 : 100; // mit Anlage: so fein wie im SPS-Labor (Bänder, Zylinder)
+    if (ticker && (!want || ms !== tickMs)) { clearInterval(ticker); ticker = null; }
+    if (want && !ticker) {
+      tickMs = ms;
+      lastT = performance.now();
+      plantT = lastT;
+      ticker = setInterval(() => {
+        if (!el.isConnected) { clearInterval(ticker); ticker = null; return; }
+        if (run) plantTick();
+        else if (!drag && step()) render(false);
+      }, ms);
+    }
+  }
+
+  // ---------- 🏭 Anlage ----------
+  // plant-ui.js sieht ein Gegenstück zum SPS-Labor: { plant, io } mit io aus den Eingängen/Ausgängen der Schaltung.
+  // Fehlende Symbole einer Bibliotheksanlage legt plantChanged als neue Eingänge (links) bzw. Ausgänge (rechts) an.
+  const plantBox = h('div', { class: 'logik-plant' });
+  const plantRunBar = h('div', { class: 'lab-row logik-plant-run' });
+  const plantHost = h('div', { class: 'plant-host logik-plant-host' });
+  plantBox.append(plantRunBar, plantHost);
+  const pAd = { plant: st.plant, io: [] };
+  const pressed = {}; // Taster der Anlage: Teil-ID → gedrückt (nur auf diesem Gerät, nicht im Dokument)
+  let plantOpen = false; // Lehrkraft: Bereich zum Anlegen einer Anlage aufgeklappt
+  let plantRun = false;
+  let world = null;
+  let plantT = 0;
+  const plantOn = () => !st.timing && !!pAd.plant;
+  /** Betätigt? Sensoren und Endlagen aus der laufenden Anlage, sonst Taster der Anlage oder der Schalter selbst. */
+  function actOf(p, fromPlant, byPlant) {
+    const n = String(p.label ?? '').trim();
+    return byPlant.has(n) ? !!fromPlant[n] : !!(pressed[p.id] || p.on);
+  }
+  /** Eingangspegel für logikStep (null ohne Anlage = wie bisher aus p.on). */
+  function plantLevels() {
+    if (!plantOn()) return null;
+    const fromPlant = world ? plantInputs(pAd.plant, world) : {};
+    const byPlant = plantInputNames(pAd.plant);
+    return Object.fromEntries(parts().filter((p) => p.type === 'in').map((p) => [p.id, logikInLevel({ contact: p.contact, on: actOf(p, fromPlant, byPlant) })]));
+  }
+  /** Schaltung zum Zeichnen: Eingänge so betätigt, wie die Anlage sie gerade schaltet. */
+  function viewSt() {
+    if (!plantOn()) return st;
+    const fromPlant = world ? plantInputs(pAd.plant, world) : {};
+    const byPlant = plantInputNames(pAd.plant);
+    return { ...st, parts: parts().map((p) => (p.type === 'in' ? { ...p, on: actOf(p, fromPlant, byPlant) } : p)) };
+  }
+  /** Pegel nach Namen für die Anlage (Lampen, Motoren, Zylinder hängen an den Ausgängen). */
+  function plantVars() {
+    const v = {};
+    for (const p of parts()) {
+      const n = String(p.label ?? '').trim();
+      if (n && (p.type === 'in' || p.type === 'out')) v[n] = levels?.[p.id] ? 1 : 0;
+    }
+    return v;
+  }
+  function plantTick() {
+    const now = performance.now();
+    const dt = Math.min(0.2, Math.max(0, (now - plantT) / 1000));
+    plantT = now;
+    world ||= plant.attach(plantInit(pAd.plant));
+    const ch = step();
+    plantStep(pAd.plant, world, plantVars(), dt);
+    plant.render(world, plantVars());
+    if (!drag && (ch || plantInputNames(pAd.plant).size)) render(false);
+  }
+  function startPlant() {
+    plantRun = true;
+    world = plant.attach(plantInit(pAd.plant));
+    syncTicker();
+    renderPlantArea();
+  }
+  function stopPlant(paint = true) {
+    plantRun = false;
+    world = null;
+    Object.keys(pressed).forEach((k) => delete pressed[k]);
+    syncTicker();
+    if (paint) { renderPlantArea(); render(false); }
+  }
+  function plantChanged() {
+    if (pAd.plant) st.plant = pAd.plant; else delete st.plant;
+    const have = new Set(parts().filter((p) => p.type === 'in' || p.type === 'out').map((p) => String(p.label ?? '').trim()));
+    const added = [];
+    for (const r of pAd.io) {
+      const n = String(r.name ?? '').trim();
+      if (!n || have.has(n) || (r.kind !== 'in' && r.kind !== 'out')) continue;
+      add(r.kind);
+      const p = parts()[parts().length - 1];
+      p.label = n;
+      if (r.desc) p.desc = String(r.desc);
+      if (r.kind === 'in' && r.contact === 'NC') p.contact = 'NC';
+      have.add(n);
+      added.push(n);
+    }
+    if (added.length) { sel = null; say(`🏭 Neu in der Schaltung: ${added.join(', ')}`); }
+    world = null;
+    changed();
+    render();
+  }
+  let pop = null;
+  const closePop = () => { pop?.remove(); pop = null; };
+  function openPop(e, title, ...rows) {
+    closePop();
+    el.style.position = 'relative';
+    const r = el.getBoundingClientRect();
+    const k = r.width / (el.offsetWidth || r.width || 1) || 1; // Zoom des Blatts (Stift-Editor)
+    const left = (e.clientX - r.left) / k;
+    const top = (e.clientY - r.top) / k + 12;
+    pop = h('div', { class: 'sps-pop', style: { left: `${Math.max(0, left)}px`, top: `${top}px` } },
+      h('div', { class: 'sps-pop-head' }, h('strong', { text: title }), h('button', { type: 'button', class: 'lab-mini', title: 'Schließen', onclick: closePop }, '✕')),
+      ...rows.filter(Boolean));
+    pop.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    el.appendChild(pop);
+    const pr = pop.getBoundingClientRect();
+    const maxX = window.innerWidth - 8;
+    if (pr.right > maxX) pop.style.left = `${Math.max(0, left + (maxX - pr.right) / k)}px`;
+    pop.querySelector('input, select')?.focus({ preventScroll: true });
+  }
+  const plant = mountPlant(plantHost, {
+    getSt: () => { pAd.io = logikPlantIo(st); return pAd; },
+    changed: plantChanged, pressed, teacher, say,
+    uid: (pre = 'x') => `${pre}${Math.random().toString(36).slice(2, 7)}`,
+    ioByName: (n) => logikPlantIo(st).find((x) => x.name === String(n ?? '').trim()) || null,
+    openPop, closePop,
+    running: () => plantRun,
+    onPress: (io, v) => {
+      pressed[io.id] = v;
+      if (plantRun) plantTick();
+      else { render(false); plant.render(world, plantVars()); }
+    },
+  });
+  function renderPlantArea() {
+    const show = !st.timing && !!(pAd.plant || (teacher && plantOpen));
+    plantBox.hidden = !show;
+    el.classList.toggle('logik-has-plant', show);
+    if (!show) { if (plantRun) stopPlant(false); return; }
+    plantRunBar.replaceChildren(...(pAd.plant ? [
+      h('button', { type: 'button', class: `lab-btn${plantRun ? ' lab-on' : ''}`, title: plantRun ? 'Anlage anhalten und in den Anfang zurücksetzen' : 'Anlage laufen lassen: Die Schaltung steuert sie, Sensoren schalten die Eingänge', onclick: () => (plantRun ? stopPlant() : startPlant()) }, plantRun ? '⏹ Stopp' : '▶ Anlage starten'),
+      h('span', { class: 'lab-hint', text: plantRun ? 'Taster an der Anlage bedienen – die Ausgänge der Schaltung steuern sie.' : teacher ? 'Aufbauen, solange die Anlage steht. Namen = Beschriftung der Eingänge und Ausgänge.' : '' }),
+    ] : []));
+    plant.render(world, plantVars());
   }
 
   // ---------- Zeitdiagramm ----------
@@ -358,6 +505,7 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
   // Soll-Schaltung: Schüler prüfen ihre gebaute Schaltung (ohne die Lösung zu sehen); die Lehrkraft probiert es aus.
   const goalBtn = h('button', { type: 'button', class: 'lab-btn logik-goal-check', title: 'Gebaute Schaltung mit der Soll-Schaltung vergleichen', onclick: () => checkGoal() }, '✓ Schaltung prüfen');
   if (!fixedAll && !exam) palette.append(goalBtn);
+  if (teacher) palette.append(h('button', { type: 'button', class: 'lab-btn', title: 'Anlage zur Schaltung (wie im SPS-Labor): aus der Bibliothek oder selbst bauen – statt Zeitdiagramm', onclick: () => { plantOpen = !plantOpen || !!pAd.plant; renderPlantArea(); plantBox.scrollIntoView?.({ block: 'nearest' }); } }, '🏭 Anlage'));
   if (!(fixedAll && st.timing)) palette.append(h('button', { type: 'button', class: 'lab-btn', title: 'Wahrheitstabelle zeigen/ausblenden', onclick: () => { showTable = !showTable; render(); } }, '▦ Tabelle'));
   palette.append(fullStatus);
   const viewTools = h('span', { class: 'logik-viewtools' }, zoom.box, fullBtn);
@@ -790,12 +938,12 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
       renderTiming();
     } else {
       step();
-      canvas.innerHTML = logikSvg(st, { selected: sel, pending, levels, live: true }); // live: betätigte Taster mit dickem Rand
+      canvas.innerHTML = logikSvg(viewSt(), { selected: sel, pending, levels, live: true }); // live: betätigte Taster mit dickem Rand
       for (const x of [diag, diagBar, diagOpts]) x.hidden = true;
     }
     sizeSvg(canvas);
     if (all && autoFit) requestAnimationFrame(fitView);
-    if (all) { renderSel(); renderTable(); renderIo(); if (st.timing) renderTimingBars(); renderGoal(); }
+    if (all) { renderSel(); renderTable(); renderIo(); if (st.timing) renderTimingBars(); renderGoal(); renderPlantArea(); }
   }
   /** ✓ Schaltung prüfen nur mit Soll-Schaltung; Lehrkraft sieht, ob eine gemerkt ist. */
   function renderGoal() {
@@ -824,12 +972,13 @@ export function mount(el, { state, mode, onChange, say: sayBar = () => {}, exam 
     };
   }
 
+  viewport.after(plantBox);
   syncTicker();
   render();
   return {
     answer,
     getState: () => clone(st),
-    setState: (s) => { st = clone(s); sel = null; sim = null; marks = null; mem = {}; levels = null; syncTicker(); render(); },
+    setState: (s) => { st = clone(s); plantUpgrade(st.plant); pAd.plant = st.plant; stopPlant(false); sel = null; sim = null; marks = null; mem = {}; levels = null; syncTicker(); render(); },
     destroy: () => { if (ticker) clearInterval(ticker); ticker = null; resizeObs?.disconnect(); full.destroy(); zoom.destroy(); el.replaceChildren(); },
   };
 }

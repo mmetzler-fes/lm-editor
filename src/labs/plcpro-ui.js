@@ -787,6 +787,16 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     return h('div', {}, host,
       ok ? h('div', { class: 'lab-row' },
         h('button', { type: 'button', class: 'lab-mini', title: 'Weitere Zuweisung (eigener Strang) in diesem Netzwerk', onclick: () => { (n.rungs ||= []).push({ id: uid('r'), src: null, coils: [{ op: '=', var: '' }] }); changed(); } }, '+ Zuweisung'),
+        h('button', { type: 'button', class: 'lab-mini', title: 'FB oder FC aufrufen (wie in TIA den Baustein ins Netzwerk ziehen) – ein leerer Strang wird dafür verwendet', onclick: (e) => {
+          const rs = (n.rungs ||= []);
+          // Leerer Strang (nichts belegt, wie in der Vorgabe): den nehmen statt einen weiteren anzuhängen
+          let r = rs.find((x) => !x.src && !(x.coils || []).some((c) => String(c.var ?? '').trim()));
+          if (!r) { r = { id: uid('r'), src: null, coils: [] }; rs.push(r); }
+          r.src = newCall(b);
+          r.coils = [];
+          changed();
+          popBox(b, n, r, '', e);
+        } }, '+ Bausteinaufruf'),
         h('details', { class: 'pro-as-scl', ontoggle: (e) => { if (e.target.open) code.textContent = fupToScl(st, n).code.replace(/^\/\/ !! /gm, '// ⚠ '); } }, h('summary', { text: 'als SCL' }), code)) : null);
   }
   /**
@@ -854,6 +864,25 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     }
     return { box };
   }
+  /**
+   * Bausteinaufruf (FB/FC): Gibt es nur einen aufrufbaren Baustein, ist er gleich gewählt – mit seinem Instanz-DB,
+   * falls einer da ist (Steinmühle 2026-12-19: Die leere Box „?“ musste man erst noch antippen, das fand niemand).
+   */
+  function newCall(b) {
+    const { box } = makeBox('CALL', null);
+    const callable = blocks().filter((x) => (x.type === 'FB' || x.type === 'FC') && x !== b);
+    if (callable.length === 1) setCallBlock(b, box, callable[0].name);
+    return { box };
+  }
+  function setCallBlock(b, box, name) {
+    box.block = name;
+    const cb = plcBlockByName(st, name);
+    if (cb?.type === 'FB' && !String(box.inst ?? '').trim()) {
+      const db = blocks().find((x) => x.type === 'DB' && lc(x.of) === lc(cb.name));
+      box.inst = b.type === 'FB' ? `#inst${cb.name}` : `"${db ? db.name : `${cb.name}_DB`}"`;
+    }
+    if (cb?.type === 'FC') delete box.inst;
+  }
   function boxPicker(onPick, menu = BOX_MENU) {
     return h('div', { class: 'pro-boxes' }, ...menu.map(([group, ops]) => h('div', { class: 'lab-row' }, h('span', { class: 'lab-label', text: `${group}:` }),
       ...ops.map((op) => h('button', { type: 'button', class: 'lab-mini pro-boxbtn', title: FUP_BOXES[op].label, onclick: () => onPick(op) }, op === 'CMP' ? 'CMP ≥' : op === 'CALL' ? 'FB/FC' : FUP_BOXES[op].sym)))));
@@ -878,7 +907,11 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
       h('div', { class: 'lab-row' }, ...operandField(b, pin?.var, (v) => set({ ...(pin?.neg ? { neg: true } : {}), var: v }), pinName === 'PT' ? 'T#3s' : pinName === 'PV' ? '5 oder #iSoll' : undefined)),
       boolPin ? h('label', { class: 'lab-check' }, h('input', { type: 'checkbox', checked: !!pin?.neg, onchange: (ev) => { const p = { ...(pin || { var: '' }) }; if (ev.target.checked) p.neg = true; else delete p.neg; set(p); } }), ' negiert (o)') : null,
       boolPin ? h('div', { class: 'lab-hint', text: 'Box davor einsetzen – der jetzige Eingang wird ihr erster Eingang:' }) : null,
-      boolPin ? boxPicker((op) => { set(makeBox(op, pin?.var || pin?.box ? pin : null)); closePop(); }) : null,
+      boolPin ? boxPicker((op) => {
+        if (op === 'CALL') { set(newCall(b)); popBox(b, n, r, path, e); return; } // gleich Baustein und Instanz wählen
+        set(makeBox(op, pin?.var || pin?.box ? pin : null));
+        closePop();
+      }) : null,
       h('div', { class: 'lab-row' },
         h('button', { type: 'button', class: 'lab-btn', onclick: closePop }, 'Fertig'),
         pin ? h('button', { type: 'button', class: 'lab-mini lab-del', onclick: () => { set(null); closePop(); } }, '✕ leeren') : null,
@@ -909,13 +942,15 @@ export function mount(el, { state, mode, onChange, say = () => {}, exam = false 
     if (box.op === 'CALL') {
       const callable = blocks().filter((x) => (x.type === 'FB' || x.type === 'FC') && x !== b);
       rows.push(h('div', { class: 'lab-row' }, h('span', { text: 'Baustein ' }), h('select', { onchange: (ev) => {
-        box.block = ev.target.value;
-        const cb = plcBlockByName(st, box.block);
-        if (cb?.type === 'FB' && !String(box.inst ?? '').trim()) box.inst = b.type === 'FB' ? `#inst${cb.name}` : `"${cb.name}_DB"`;
-        if (cb?.type === 'FC') delete box.inst;
-        re();
+        setCallBlock(b, box, ev.target.value);
+        changed();
+        popBox(b, n, r, path, e); // offen lassen: Instanz und Ausgänge gleich darunter
       } }, h('option', { value: '', selected: !box.block }, '–'), ...callable.map((x) => h('option', { value: x.name, selected: lc(box.block) === lc(x.name) }, plcBlockLabel(x))))));
       const cb = plcBlockByName(st, box.block);
+      if (!callable.length) rows.push(h('div', { class: 'lab-hint', text: 'Es gibt noch keinen FB oder FC – links unter Programmbausteine mit + anlegen.' }));
+      if (cb && !['input', 'output', 'inout'].some((sec) => plcVars(cb, sec).some((v) => v.name))) {
+        rows.push(h('div', { class: 'lab-hint', text: `${cb.name} hat noch keine Eingänge und Ausgänge: erst in ${plcBlockLabel(cb)} die Deklarationstabelle (Input, Output) ausfüllen – dann erscheinen sie hier an der Box.` }));
+      } else if (cb) rows.push(h('div', { class: 'lab-hint', text: 'Eingänge: an der Box links antippen und belegen (z. B. "S1" oder T#5s).' }));
       if (cb?.type === 'FB') {
         rows.push(h('div', { class: 'lab-row' }, h('span', { text: 'Instanz ' }), ...operandField(b, box.inst, (v) => { box.inst = v; changed(); }, b.type === 'FB' ? '#instStation' : `"${cb.name}_DB"`)));
         const dbName = /^"([^"]+)"$/.exec(String(box.inst ?? '').trim())?.[1];

@@ -2841,13 +2841,12 @@ export function labValidate(block) {
  * im Browser sieht das gleich aus.
  */
 export function svgPrintTexts(svg) {
-  return String(svg).replace(/<text\b([^>]*)>/g, (m, attrs) => {
+  const scale = (attrs, keys) => keys.reduce((a, k) => a.replace(new RegExp(`(\\s${k}=")(-?[\\d.]+)(")`), (_q, pre, v, post) => `${pre}${r3(Number(v) * 100)}${post}`), attrs);
+  return String(svg).replace(/<text\b([^>]*)>([\s\S]*?)<\/text>/g, (m, attrs, inner) => {
     if (/\btransform=/.test(attrs)) return m;
-    let a = attrs;
-    for (const k of ['x', 'y', 'font-size']) {
-      a = a.replace(new RegExp(`(\\s${k}=")(-?[\\d.]+)(")`), (_q, pre, v, post) => `${pre}${r3(Number(v) * 100)}${post}`);
-    }
-    return `<text transform="scale(0.01)"${a}>`;
+    // Tiefgestellte Indizes (<tspan dy font-size>, z. B. I_1) mit umrechnen – sonst bleiben sie winzig und fehlen im Druck.
+    const body = inner.replace(/<tspan\b([^>]*)>/g, (_t, ta) => `<tspan${scale(ta, ['x', 'y', 'dx', 'dy', 'font-size'])}>`);
+    return `<text transform="scale(0.01)"${scale(attrs, ['x', 'y', 'font-size'])}>${body}</text>`;
   });
 }
 

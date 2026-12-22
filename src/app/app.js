@@ -330,7 +330,11 @@ async function openSession(doc, { fileName = null, handle = null } = {}) {
     paper: {
       landscape: doc.spec.orientation === 'landscape',
       mount(el, { solutions }) {
-        el.appendChild(renderer.createTypePreview('document', { spec: specForView(doc), kind: doc.manifest.kind }, { blockIds: true, quizMode: true, embedModule }));
+        el.appendChild(renderer.createTypePreview('document', { spec: specForView(doc), kind: doc.manifest.kind }, {
+          // moduleId: Kennung der Datei – damit merkt sich dieses Gerät die Höhe der Simulationen, Labore und
+          // Quizze (doc/block-space.js), sonst sprang das Blatt bei jedem Öffnen.
+          blockIds: true, quizMode: true, embedModule, moduleId: doc.manifest.id || undefined, title: doc.manifest.title,
+        }));
         if (solutions) el.querySelector('.docspec')?.classList.remove('ds-hide-solutions');
       },
       // Kopfzeile der Druckvorlage, wenn LearningModules sie mitgegeben hat – ein/aus merkt sich dieses Gerät.

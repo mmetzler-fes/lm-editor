@@ -288,9 +288,16 @@ body.ink-open { overflow: hidden; }
   .ink-print-sheet .ds-quiz button.btn-sm, .ink-print-sheet .ds-quiz-size, .ink-print-sheet .ds-actions, .ink-print-sheet .ds-solutions-toggle { display: none !important; }
 }
 
-/* Seitenumbruch im Blatt: am Bildschirm eine gestrichelte Linie (wie in der Vorschau), im Druck nur der Umbruch. */
+/* Seitenumbruch im Blatt: am Bildschirm eine gestrichelte Linie, im Druck nur der Umbruch. */
 .lm-paper .ds-pagebreak-mark { border-top: 1px dashed #94a3b8; margin: 1.2em 0; text-align: center; line-height: 0; }
 .lm-paper .ds-pagebreak-mark span { background: #fff; color: #64748b; font-size: 9pt; padding: 0 8px; }
+/* Stift-Editor: über die ganze Blattbreite (Ränder aus paper.css) und so kräftig wie die berechneten Seitenwechsel (.ds-autobreak) – sonst
+   sah es aus, als gäbe es den eingefügten Umbruch nicht. Die Linie liegt über dem Blatt, die Höhe der Marke bleibt. */
+@media screen {
+  .ink-paper-host .lm-paper .ds-pagebreak-mark { position: static; border-top-color: transparent; }
+  .ink-paper-host .lm-paper .ds-pagebreak-mark::before { content: ""; position: absolute; left: -2.5cm; right: -2cm; border-top: 2px dashed #64748b; margin-top: -1px; pointer-events: none; }
+  .ink-paper-host .lm-paper .ds-pagebreak-mark span { position: relative; color: #475569; }
+}
 /* Berechnete Umbrüche (page-breaks.js): gestrichelte Linie mit „Seite n“ am Rand – auch ohne die Stile des Textbearbeitens. */
 .lm-paper .ds-autobreak { position: absolute; left: 0; right: 0; height: 0; border-top: 2px dashed #94a3b8; pointer-events: none; }
 .lm-paper .ds-autobreak span { position: absolute; right: 6px; top: -0.75em; background: #fff; color: #64748b; font-size: 9pt; padding: 0 6px; line-height: 1.5; }

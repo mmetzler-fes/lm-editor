@@ -282,7 +282,9 @@ export function drawLayer(sheet, layer, { className = '' } = {}) {
 export function removeInkView(view) {
   const wrap = view.querySelector(':scope .ink-view');
   if (!wrap) return;
+  const fixed = wrap.classList.contains('ink-view-fixed'); // Blatt des Gastgebers: bleibt stehen
   wrap._observer?.disconnect();
+  wrap._stand = null;
   const docEl = wrap.querySelector('.docspec');
   docEl?.querySelectorAll('.ink-print-layer, [data-inserted]').forEach((el) => el.remove());
   docEl?.querySelectorAll('.ds-karo[data-view-base]').forEach((k) => {
@@ -291,6 +293,7 @@ export function removeInkView(view) {
     k.className = k.dataset.viewClass;
     delete k.dataset.viewBase; delete k.dataset.viewWidth; delete k.dataset.viewClass;
   });
+  if (fixed) return;
   if (docEl) wrap.replaceWith(docEl); else wrap.remove();
 }
 
@@ -298,6 +301,8 @@ export function removeInkView(view) {
  * Beschriftung `stand` ({ bg: 'paper', layer }) über das Dokument in `view`
  * legen. `view` enthält das gerenderte Dokument (.docspec, mit Block-Hüllen
  * data-bid). Ein zweiter Aufruf ersetzt die vorige Beschriftung.
+ * Steht das Dokument schon auf einem Blatt des Gastgebers (`.ink-view-fixed`),
+ * kommt sie darauf; Format und Zoom bestimmt dann er.
  */
 export async function showInkView(view, stand, { landscape = false } = {}) {
   removeInkView(view);
@@ -306,14 +311,20 @@ export async function showInkView(view, stand, { landscape = false } = {}) {
   if (!docEl || !docEl.querySelector('[data-bid]')) return false;
   const layer = stand.layer;
 
-  const wrap = document.createElement('div');
-  wrap.className = 'ink-view';
-  wrap.title = 'Mit deiner Beschriftung aus „Mit Stift bearbeiten“';
-  const sheet = document.createElement('div');
-  sheet.className = `lm-paper${landscape ? ' lm-landscape' : ''}`;
-  docEl.replaceWith(wrap);
-  wrap.appendChild(sheet);
-  sheet.appendChild(docEl);
+  const fixed = docEl.closest('.ink-view-fixed');
+  const wrap = fixed || document.createElement('div');
+  const sheet = fixed ? docEl.closest('.lm-paper') : document.createElement('div');
+  if (fixed) {
+    landscape = sheet.classList.contains('lm-landscape');
+    wrap._stand = stand;
+  } else {
+    wrap.className = 'ink-view';
+    wrap.title = 'Mit deiner Beschriftung aus „Mit Stift bearbeiten“';
+    sheet.className = `lm-paper${landscape ? ' lm-landscape' : ''}`;
+    docEl.replaceWith(wrap);
+    wrap.appendChild(sheet);
+    sheet.appendChild(docEl);
+  }
 
   // Selbst Eingefügtes (⊕ im Editor): Schreibfelder und eigene Bausteine (Text, Tabelle, Bild).
   for (const ins of layer.inserts || []) {
@@ -354,6 +365,11 @@ export async function showInkView(view, stand, { landscape = false } = {}) {
   }
   try { await document.fonts?.ready; } catch (_) { /* ohne */ }
 
+  if (fixed) {
+    if (wrap._stand !== stand) return false; // inzwischen entfernt oder ersetzt
+    drawLayer(sheet, layer);
+    return true;
+  }
   // Messen in natürlicher Größe, dann verkleinern.
   wrap.style.zoom = '1';
   prepareTurned(sheet, { landscape });
@@ -367,4 +383,10 @@ export async function showInkView(view, stand, { landscape = false } = {}) {
   wrap._observer = new ResizeObserver(fit);
   wrap._observer.observe(view);
   return true;
+}
+
+/** Nach einem Wechsel hoch/quer: die Beschriftung auf dem Blatt des Gastgebers neu setzen. */
+export function redrawInkView(view) {
+  const stand = view.querySelector(':scope .ink-view-fixed')?._stand;
+  if (stand) void showInkView(view, stand);
 }

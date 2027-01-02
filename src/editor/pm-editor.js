@@ -1047,6 +1047,20 @@ function headingView({ node }) {
 }
 
 /**
+ * Eingebundenes Dokument: Seine Überschriften sind für sich gezeichnet und begännen je Dokument wieder bei 1 –
+ * hier zählen sie im Blatt weiter wie im Druck und für Schüler.
+ */
+function numberIncluded(dom, counters) {
+  if (dom?.nodeType !== 1) return;
+  for (const span of dom.querySelectorAll('.ds-heading > .ds-num')) {
+    const role = NUMBERED_ROLES.find((r) => span.parentElement.classList.contains(`ds-${r}`));
+    if (!role) continue;
+    const label = headingNumber(role, counters);
+    if (span.textContent !== label) span.textContent = label;
+  }
+}
+
+/**
  * Zahlen der Nummern-Objekte aktuell halten: läuft bei jeder Änderung einmal durchs ganze
  * Dokument (wie headingNumber in docspec.js, dieselbe Zählung) – nötig, weil sich die Nummer
  * einer Überschrift ändert, wenn sich eine andere davor einfügt oder verschiebt, nicht nur bei
@@ -1061,6 +1075,7 @@ const HeadingNumbers = Extension.create({
         const refresh = () => {
           const counters = [0, 0, 0];
           editorView.state.doc.descendants((node, pos) => {
+            if (node.type.name === 'include') { numberIncluded(editorView.nodeDOM(pos), counters); return; }
             if (node.type.name !== 'heading' || !NUMBERED_ROLES.includes(node.attrs.role)) return;
             const label = headingNumber(node.attrs.role, counters);
             const dom = editorView.nodeDOM(pos);

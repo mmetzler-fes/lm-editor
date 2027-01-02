@@ -9,7 +9,7 @@ if (linkedom) {
   globalThis.DOMParser = linkedom.DOMParser;
   globalThis.XMLSerializer = class { serializeToString(n) { return n.toString(); } };
 }
-const { splitGroupModel, svgTextLines, svgTextStyle, cssColorToHex, modelOf } = await import('../src/editor/drawio.js');
+const { splitGroupModel, svgShapes, svgTextLines, svgTextStyle, cssColorToHex, modelOf } = await import('../src/editor/drawio.js');
 
 const model = (cells) => `<mxfile host="LearningModules"><diagram id="lm" name="Grafik"><mxGraphModel><root>`
   + `<mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="lmtext" value="Text (Dokument)" style="" parent="0"/>${cells}</root></mxGraphModel></diagram></mxfile>`;
@@ -80,4 +80,22 @@ test('modelOf erzeugt echte draw.io-Textzellen neben Bildzellen', () => {
   ], { landscape: false, grid: 10 });
   assert.match(xml, /id="lm2" value="" style="shape=image;/);
   assert.match(xml, /id="lm3" value="%I0\.2" style="text;html=0;/);
+});
+
+test('SVG in einer einfachen Hülle: der Inhalt zählt, weißer Hintergrund nicht; LibreOffice-Gruppen bleiben ganz', { skip: !linkedom && 'linkedom fehlt' }, () => {
+  const root = (inner, attrs = '') => new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="-14 -14 448 248"${attrs}>${inner}</svg>`, 'image/svg+xml').documentElement;
+  const back = '<rect x="-14" y="-14" width="100%" height="100%" fill="#fff"/>';
+  const a = svgShapes(root(`${back}<g fill="none" stroke="#000"><line x1="0" y1="0" x2="9" y2="0"/><g transform="rotate(90)"><rect width="4" height="2"/></g><text>G</text></g>`, ' font-family="Arial"'));
+  assert.deepEqual(a.kids.map((k) => k.localName), ['line', 'g', 'text']);
+  assert.deepEqual(a.inherited, { 'font-family': 'Arial', fill: 'none', stroke: '#000' });
+  assert.equal(svgShapes(root('<g class="SlideGroup"><g><rect/><rect/></g></g>')).kids.length, 1);
+  assert.equal(svgShapes(root('<g transform="scale(2)"><rect/><rect/></g>')).kids.length, 1);
+  assert.equal(svgShapes(root('<rect width="40" height="20" fill="#fff"/><line/>')).kids.length, 2);
+});
+
+test('SVG-Text mit Tiefstellung bleibt Grafik, damit R₁ nicht zu R1 wird', { skip: !linkedom && 'linkedom fehlt' }, () => {
+  const doc = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg"><text font-size="16">R<tspan dy="4" font-size="11">1</tspan></text><text font-size="16">GND</text></svg>', 'image/svg+xml');
+  const [sub, plain] = [...doc.documentElement.getElementsByTagName('text')];
+  assert.equal(svgTextLines(sub), null);
+  assert.equal(svgTextLines(plain)[0].text, 'GND');
 });

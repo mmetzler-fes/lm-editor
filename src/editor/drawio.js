@@ -122,7 +122,9 @@ export function svgTextLines(textEl) {
   if (/rotate|skew|matrix/i.test(textEl.getAttribute?.('transform') || '')) return null;
   const paras = [...(textEl.querySelectorAll?.('tspan.TextParagraph') || [])];
   const nodes = paras.length ? paras : [textEl];
-  const stop = textEl.parentElement;
+  // Hoch- und Tiefstellungen (R₁ als verschobenes tspan) gingen als einfacher Text verloren – dann bleibt es Grafik.
+  if (!paras.length && textEl.querySelector?.('tspan[dy], tspan[baseline-shift]')) return null;
+  const stop = textEl.closest?.('svg')?.parentElement ?? textEl.parentElement;
   const out = [];
   for (const node of nodes) {
     const text = String(node.textContent || '').replace(/\r\n?/g, '\n').trim();
@@ -157,17 +159,48 @@ export function svgTextStyle(c) {
   ].join(';') + ';';
 }
 
+const MAX_PARTS = 150;
+const NO_SHAPE = /^(defs|style|metadata|title|desc|script)$/i;
+/** Diese Angaben einer Hülle gelten für ihren Inhalt weiter und lassen sich an jedes Teil weitergeben. */
+const INHERITED = /^(fill|stroke|color|font|text-anchor|letter-spacing|word-spacing)(-|$)/;
+
+/** Weiße Fläche über das ganze Bild: nur Hintergrund, in draw.io läge sie im Weg. */
+function isBackdrop(el, root) {
+  if (el.localName !== 'rect' || cssColorToHex(el.getAttribute('fill') === 'white' ? '#fff' : el.getAttribute('fill')) !== '#ffffff') return false;
+  const [, , w, h] = (root.getAttribute('viewBox') || `0 0 ${parseFloat(root.getAttribute('width'))} ${parseFloat(root.getAttribute('height'))}`).trim().split(/[\s,]+/).map(Number);
+  const covers = (name, full) => { const v = el.getAttribute(name) || ''; return (v.endsWith('%') ? parseFloat(v) / 100 : parseFloat(v) / full) >= 0.99; };
+  return covers('width', w) && covers('height', h);
+}
+
+/**
+ * Die Teile eines SVG und die geerbten Angaben ihrer Hüllen. Steckt alles in einer einfachen Gruppe (nur Strich,
+ * Füllung, Schrift), zählt ihr Inhalt; Gruppen mit Lage, Klasse oder Ausschnitt (LibreOffice) bleiben ganz.
+ */
+export function svgShapes(root) {
+  const inherited = {};
+  const take = (el) => { for (const a of [...el.attributes]) if (INHERITED.test(a.name)) inherited[a.name] = a.value; };
+  const inside = (el) => [...el.children].filter((c) => !NO_SHAPE.test(c.localName));
+  take(root);
+  let kids = inside(root).filter((c) => !isBackdrop(c, root));
+  while (kids.length === 1 && kids[0].localName === 'g' && [...kids[0].attributes].every((a) => INHERITED.test(a.name))) {
+    take(kids[0]);
+    kids = inside(kids[0]);
+  }
+  return { kids, inherited };
+}
+
 /**
  * Teile eines SVG: jedes sichtbare Element der obersten Ebene mit seinem Rahmen (getBBox) –
  * `<text>`-Elemente als direkt in draw.io bearbeitbare Textfelder, übrige Elemente als kleine SVGs.
- * Nur bei 2–40 Teilen (sonst ein Ganzes: LibreOffice-Zeichnungen sind eine Gruppe).
+ * Nur bei 2–150 Teilen (sonst ein Ganzes: LibreOffice-Zeichnungen sind eine Gruppe).
  */
-async function svgParts(svgText, show) {
+export async function svgParts(svgText, show) {
   const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
   const root = doc.documentElement;
   if (!root || root.nodeName.toLowerCase() !== 'svg') return null;
-  const kids = [...root.children].filter((c) => !/^(defs|style|metadata|title|desc|script)$/i.test(c.localName));
-  if (kids.length < 2 || kids.length > 40) return null;
+  const { kids, inherited } = svgShapes(root);
+  if (kids.length < 2 || kids.length > MAX_PARTS) return null;
+  const shell = Object.entries(inherited).map(([n, v]) => ` ${n}="${xmlEsc(v)}"`).join('');
   // Messen im Dokument (unsichtbar), in der Größe, in der das Bild gezeigt wird.
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;left:-10000px;top:0;visibility:hidden;';
@@ -182,7 +215,7 @@ async function svgParts(svgText, show) {
     const k = show.w / vbW; // viewBox-Einheiten → draw.io-Einheiten
     const defs = [...root.children].filter((c) => /^(defs|style)$/i.test(c.localName)).map((c) => new XMLSerializer().serializeToString(c)).join('');
     const ns = [...root.attributes].filter((a) => /^xmlns(:|$)/.test(a.name)).map((a) => ` ${a.name}="${a.value}"`).join('') || ' xmlns="http://www.w3.org/2000/svg"';
-    const liveKids = [...live.children].filter((c) => !/^(defs|style|metadata|title|desc|script)$/i.test(c.localName));
+    const liveKids = svgShapes(live).kids;
     // Auf dem Bildschirm messen (mit allen Transformationen) und in Einheiten des viewBox umrechnen.
     live.setAttribute('width', String(show.w));
     live.setAttribute('height', String(show.h));
@@ -225,7 +258,7 @@ async function svgParts(svgText, show) {
       const w = r.width * u + 2 * pad;
       const h = r.height * u + 2 * pad;
       const own = new XMLSerializer().serializeToString(kids[i]);
-      const svg = `<svg${ns} viewBox="${x} ${y} ${w} ${h}" width="${w}" height="${h}">${defs}${own}</svg>`;
+      const svg = `<svg${ns} viewBox="${x} ${y} ${w} ${h}" width="${w}" height="${h}">${defs}${shell ? `<g${shell}>${own}</g>` : own}</svg>`;
       parts.push({ src: `data:image/svg+xml;base64,${textToB64(svg)}`, x: (x - vbX) * k, y: (y - vbY) * k, w: w * k, h: h * k });
     });
     return parts.length >= 2 ? parts : null;
